@@ -214,6 +214,21 @@ pub trait PukaarCoreModule: Send + 'static {
     /// active members, linked to the old one. A new group that exists already is given back, not made twice.
     /// `{"ok":true,"convo"}`, or `error: …`.
     fn chat_group_again(&mut self, convo: String) -> String;
+    /// The projects of the members (ours first): `{"site","projects":[{id,name,tagline,description,repo,links,about,readme,
+    /// image_url,image_cid,fetched_ms,fetch_error,author,author_name,account,own}],"mine","max","can_add","why","saving","error"}`.
+    /// `image_url` is a file:// path to the cover on disk, or null; `showcase_image` gives the same cover as a data: URI.
+    fn showcase_list(&mut self) -> String;
+    /// Adds a project (no `id`) or changes one of ours, then publishes the whole list: `{"ok":true,"queued":id}`.
+    /// `project_json` is `{"id","name","tagline","description","repo":"github.com/owner/repo","links":[["live","https://…"]]}`.
+    /// Link kinds: live, code, slides, paper, files. GitHub is asked for the description, the README and the card in the
+    /// background; a failure is saved as `fetch_error`. At most 6 projects. Only an active member can.
+    fn showcase_save(&mut self, project_json: String) -> String;
+    /// Removes one of our projects and publishes the list (an empty one after the last): `{"ok":true,"queued":id}`.
+    fn showcase_remove(&mut self, id: String) -> String;
+    /// Asks GitHub again for one of our projects, at most once per 10 minutes: `{"ok":true,"queued":id}`.
+    fn showcase_refresh(&mut self, id: String) -> String;
+    /// A cover that a showcase names, as a `data:image/…;base64,…` URI, or `error: …`.
+    fn showcase_image(&mut self, cid: String) -> String;
     fn on_context_ready(&mut self, _ctx: &RustModuleContext) {}
 }
 
@@ -228,7 +243,7 @@ const PEER_PENDING_FOR: Duration = Duration::from_secs(30 * 60);
 const HEADS_EVERY: Duration = Duration::from_secs(60);
 /// Our open meeting messages go out again this often (Delivery gives no acknowledgement).
 const MEET_EVERY: Duration = Duration::from_secs(300);
-/// A node asks its peers for the profile announces that it lacks when it comes online, then this often.
+/// A node asks its peers for the profile and showcase announces that it lacks when it comes online, then this often.
 const ANNOUNCE_REQ_EVERY: Duration = Duration::from_secs(600);
 const ANSWER_EVERY: Duration = Duration::from_secs(10);
 /// Received events reach the disk at most this often (see `Shared::save_due`).
@@ -617,6 +632,7 @@ fn write_tick() {
             program,
             now_ms: now_ms(),
             broadcast: &broadcast,
+            http: &pukaar_logic::github::get,
         };
         // A panic must not freeze the queue for good.
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| queue::tick(&queue, &env))).is_err() {
@@ -695,6 +711,13 @@ fn on_wire(channel: &str, bytes: &[u8]) {
         Some(w @ Wire::AnnounceReq(_)) => {
             outbox.extend(node.on_announce_req(&w, now() / 60).iter().map(Wire::encode));
         }
+        // A member's new showcase file, and a peer that asks for the showcase announces that it lacks.
+        Some(Wire::ShowcaseAnnounce(a)) => {
+            node.on_showcase_announce(a);
+        }
+        Some(w @ Wire::ShowcaseReq(_)) => {
+            outbox.extend(node.on_showcase_req(&w, now() / 60).iter().map(Wire::encode));
+        }
         // A site file over Delivery, for a node whose Storage cannot reach the one that holds it.
         Some(w @ (Wire::BlobReq { .. } | Wire::BlobChunk { .. })) => {
             outbox.extend(node.on_blob(&w, now() / 60).iter().map(Wire::encode));
@@ -755,6 +778,7 @@ fn send_queued(site: &str) -> Result<(), String> {
         if last_announce_req.is_none_or(|t| t.elapsed() >= ANNOUNCE_REQ_EVERY) {
             *last_announce_req = Some(Instant::now());
             outbox.extend(node.announce_req().map(|w| w.encode()));
+            outbox.extend(node.showcase_req().map(|w| w.encode()));
         }
         if last_meet.is_none_or(|t| t.elapsed() >= MEET_EVERY) {
             *last_meet = Some(Instant::now());
@@ -1461,6 +1485,32 @@ impl PukaarCoreModule for Pukaar {
 
     fn chat_group_again(&mut self, convo: String) -> String {
         chat::group_again(&convo).map_or_else(err, |v| v.to_string())
+    }
+
+    fn showcase_list(&mut self) -> String {
+        read_with_queue(|n, q| ops::showcase_json(n, q).to_string()).unwrap_or_else(err)
+    }
+
+    fn showcase_save(&mut self, project_json: String) -> String {
+        let r = queued(|node, q, _| ops::showcase_save(node, q, &project_json, now_ms()));
+        flush();
+        id_reply(r)
+    }
+
+    fn showcase_remove(&mut self, id: String) -> String {
+        let r = queued(|node, q, _| ops::showcase_remove(node, q, &id, now_ms()));
+        flush();
+        id_reply(r)
+    }
+
+    fn showcase_refresh(&mut self, id: String) -> String {
+        let r = queued(|node, q, _| ops::showcase_refresh(node, q, &id, now_ms()));
+        flush();
+        id_reply(r)
+    }
+
+    fn showcase_image(&mut self, cid: String) -> String {
+        read_with_queue(|n, q| ops::showcase_image(n, q, &cid)).and_then(|r| r).unwrap_or_else(err)
     }
 
     fn meet_restore(&mut self, cid: String) -> String {
