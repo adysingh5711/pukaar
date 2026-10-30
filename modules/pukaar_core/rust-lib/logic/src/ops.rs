@@ -580,17 +580,21 @@ pub fn showcase_refresh(node: &Node, q: &mut Queue, id: &str, now: u64) -> Resul
     push_showcase(node, q, list, vec![id], vec![], now)
 }
 
-/// `showcase_list`: our projects first, then those of the other members. A cover is a file:// path to the blob on
-/// disk (`showcase_image` gives the same as a data: URI), or null while it has not arrived.
+/// `showcase_list`: our projects first, then those of the other members. A cover is `covers/<cid>`, a path that the
+/// page resolves in its own plugin folder (`showcase::covers_dir`), or null while it has not arrived.
 pub fn showcase_json(node: &Node, q: &Queue) -> Value {
     let me = node.me();
     let (_, mine) = own_showcase(node, q);
-    let dir = node.fetched.as_ref().and_then(|f| f.lock().unwrap().dir().map(std::path::Path::to_path_buf));
-    let cover = |p: &Project| {
-        let i = p.image.as_ref()?;
-        let path = dir.as_ref()?.join("blobs").join(&i.cid);
-        (!i.cid.is_empty() && path.exists()).then(|| format!("file://{}", path.display()))
-    };
+    let others = || node.showcase.iter().filter(|(u, _)| **u != node.account).flat_map(|(u, s)| s.projects.iter().map(move |p| (p, s.author, *u)));
+    let images: Vec<&showcase::Image> = mine.iter().chain(others().map(|(p, ..)| p)).filter_map(|p| p.image.as_ref()).collect();
+    let shown = node.fetched.as_ref().map_or_else(Vec::new, |f| {
+        let f = f.lock().unwrap();
+        let Some(dir) = f.dir().and_then(showcase::covers_dir) else { return vec![] };
+        let sha = |cid: &str| images.iter().find(|i| i.cid == cid).and_then(|i| hex::decode(&i.sha256).ok()?.try_into().ok());
+        let cids: Vec<&str> = images.iter().map(|i| i.cid.as_str()).collect();
+        showcase::sync_covers(&dir, &cids, |cid| f.cached(cid, &sha(cid)?))
+    });
+    let cover = |p: &Project| p.image.as_ref().filter(|i| shown.contains(&i.cid)).map(|i| format!("covers/{}", i.cid));
     let row = |p: &Project, author: &Key, user: &Key| {
         let mut v = json!(p);
         v["image_url"] = cover(p).into();
@@ -601,8 +605,7 @@ pub fn showcase_json(node: &Node, q: &Queue) -> Value {
         v["own"] = (*author == me).into();
         v
     };
-    let others = node.showcase.iter().filter(|(u, _)| **u != node.account).flat_map(|(u, s)| s.projects.iter().map(move |p| (p, s.author, *u)));
-    let projects: Vec<Value> = mine.iter().map(|p| row(p, &me, &node.account)).chain(others.map(|(p, a, u)| row(p, &a, &u))).collect();
+    let projects: Vec<Value> = mine.iter().map(|p| row(p, &me, &node.account)).chain(others().map(|(p, a, u)| row(p, &a, &u))).collect();
     let open = |e: &&crate::queue::Entry| e.site == node.store.site && matches!(e.intent, Intent::PublishShowcase { .. });
     let last = q.entries.iter().rfind(open);
     let member = view(node).is_ok_and(|v| v.active(&me).is_ok());
@@ -614,14 +617,15 @@ pub fn showcase_json(node: &Node, q: &Queue) -> Value {
     })
 }
 
-/// `showcase_image`: a cover that a showcase names, as a data: URI, after its SHA-256 is checked again.
-pub fn showcase_image(node: &Node, q: &Queue, cid: &str) -> Result<String, String> {
-    let (_, mine) = own_showcase(node, q);
-    let all = mine.iter().chain(node.showcase.values().flat_map(|s| s.projects.iter()));
-    let i = all.filter_map(|p| p.image.as_ref()).find(|i| i.cid == cid).ok_or("no such cover")?;
-    let sha: Key = hex::decode(&i.sha256).ok().and_then(|b| b.try_into().ok()).ok_or("bad cover hash")?;
-    let bytes = node.fetched.as_ref().and_then(|f| f.lock().unwrap().cached(cid, &sha)).ok_or("the cover has not arrived yet")?;
-    Ok(showcase::data_uri(&i.mime, &bytes))
+/// `showcase_cover`: check a file picked in the form, as `showcase_save` would, and copy it where the page can show it.
+/// `{"ok":true,"image_url":"covers/preview-…"}` (null when this host has no plugin folder), or the error for the form.
+pub fn showcase_cover(node: &Node, path: &str) -> Result<Value, String> {
+    let dir = node.fetched.as_ref().and_then(|f| f.lock().unwrap().dir().and_then(showcase::covers_dir));
+    let url = match dir {
+        Some(d) => Some(format!("covers/{}", showcase::preview_cover(&d, path)?)),
+        None => showcase::read_cover(path).map(|_| None)?,
+    };
+    Ok(json!({ "ok": true, "image_url": url }))
 }
 
 // ---- batches and status ----

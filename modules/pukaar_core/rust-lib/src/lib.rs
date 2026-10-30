@@ -216,7 +216,7 @@ pub trait PukaarCoreModule: Send + 'static {
     fn chat_group_again(&mut self, convo: String) -> String;
     /// The projects of the members (ours first): `{"site","projects":[{id,name,tagline,description,repo,links,about,readme,
     /// image_url,image_cid,cover_custom,fetched_ms,fetch_error,author,author_name,account,own}],"mine","max","can_add","why","saving","error"}`.
-    /// `image_url` is a file:// path to the cover on disk, or null; `showcase_image` gives the same cover as a data: URI.
+    /// `image_url` is `covers/<cid>`, in the folder of the installed pukaar_ui where the page may load it, or null.
     fn showcase_list(&mut self) -> String;
     /// Adds a project (no `id`) or changes one of ours, then publishes the whole list: `{"ok":true,"queued":id}`.
     /// `project_json` is `{"id","name","tagline","description","repo":"github.com/owner/repo","links":[["live","https://…"]],
@@ -229,8 +229,9 @@ pub trait PukaarCoreModule: Send + 'static {
     fn showcase_remove(&mut self, id: String) -> String;
     /// Asks GitHub again for one of our projects, at most once per 10 minutes: `{"ok":true,"queued":id}`.
     fn showcase_refresh(&mut self, id: String) -> String;
-    /// A cover that a showcase names, as a `data:image/…;base64,…` URI, or `error: …`.
-    fn showcase_image(&mut self, cid: String) -> String;
+    /// Checks a cover file picked in the form, as `showcase_save` will, and copies it where the page can show it:
+    /// `{"ok":true,"image_url":"covers/preview-…"}` (null on a host with no plugin folder), or `error: …` in words.
+    fn showcase_cover(&mut self, path: String) -> String;
     fn on_context_ready(&mut self, _ctx: &RustModuleContext) {}
 }
 
@@ -1511,8 +1512,8 @@ impl PukaarCoreModule for Pukaar {
         id_reply(r)
     }
 
-    fn showcase_image(&mut self, cid: String) -> String {
-        read_with_queue(|n, q| ops::showcase_image(n, q, &cid)).and_then(|r| r).unwrap_or_else(err)
+    fn showcase_cover(&mut self, path: String) -> String {
+        read(|n| ops::showcase_cover(n, &path)).and_then(|r| r).map_or_else(err, |v| v.to_string())
     }
 
     fn meet_restore(&mut self, cid: String) -> String {

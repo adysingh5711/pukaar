@@ -413,17 +413,49 @@ pub fn fetch_github(get: Get, repo: &str) -> Fetch {
     f
 }
 
-/// A data: URI of an image, the fallback when the page cannot load a file:// path.
-pub fn data_uri(mime: &str, b: &[u8]) -> String {
-    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut s = format!("data:{mime};base64,");
-    for c in b.chunks(3) {
-        let n = (u32::from(c[0]) << 16) | (u32::from(*c.get(1).unwrap_or(&0)) << 8) | u32::from(*c.get(2).unwrap_or(&0));
-        for i in 0..4 {
-            s.push(if i <= c.len() { A[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+/// The one file of `covers` that is not a CID: the image picked in the form, before it is saved.
+const PREVIEW: &str = "preview-";
+
+/// Where the page may load covers from: `covers` in the installed `pukaar_ui`. Basecamp's QML sandbox opens local
+/// files only under the plugin's own folder (no data: URIs, nothing else on disk), and the core's data dir is
+/// `<user dir>/module_data/pukaar_core/<instance>`, so the plugin is `<user dir>/plugins/pukaar_ui`. None when that
+/// folder is not there (a test, another host): the page then shows the monogram.
+pub fn covers_dir(data_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    let ui = data_dir.ancestors().nth(3)?.join("plugins").join("pukaar_ui");
+    ui.is_dir().then(|| ui.join("covers"))
+}
+
+/// Put the covers named by `cids` in `dir` and remove every other file there but the preview, so a reinstalled UI
+/// (an empty folder) gets them again. `bytes` gives a cover that is missing, already checked against its SHA-256;
+/// only a PNG, JPEG or WebP of at most `MAX_IMAGE` is written, under a CID that cannot name another path.
+/// Returns the CIDs that are on disk.
+pub fn sync_covers(dir: &std::path::Path, cids: &[&str], bytes: impl Fn(&str) -> Option<Vec<u8>>) -> Vec<String> {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if !n.starts_with(PREVIEW) && !cids.contains(&n.as_str()) {
+            let _ = std::fs::remove_file(e.path());
         }
     }
-    s
+    let ok = |c: &str| !c.is_empty() && c.len() <= 128 && c.bytes().all(|b| b.is_ascii_alphanumeric());
+    let put = |c: &str| {
+        let b = bytes(c).filter(|b| b.len() <= MAX_IMAGE && sniff(b).is_some());
+        b.is_some_and(|b| std::fs::create_dir_all(dir).is_ok() && crate::persist::write_atomic(&dir.join(c), &b).is_ok())
+    };
+    cids.iter().copied().filter(|c| ok(c) && (dir.join(c).is_file() || put(c))).map(str::to_string).collect()
+}
+
+/// A file picked in the form, before it is saved: `read_cover` (its errors go to the form as they are), then a copy in
+/// `dir` as the one preview, whose name changes with the bytes (the page caches an image by its URL). Gives that name.
+pub fn preview_cover(dir: &std::path::Path, path: &str) -> Result<String, String> {
+    let (b, _) = read_cover(path)?;
+    let name = format!("{PREVIEW}{}", &hex::encode(Sha256::digest(&b))[..16]);
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if e.file_name().to_string_lossy().starts_with(PREVIEW) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    std::fs::create_dir_all(dir).and_then(|()| crate::persist::write_atomic(&dir.join(&name), &b)).map_err(|e| format!("Could not show the image: {e}"))?;
+    Ok(name)
 }
 
 #[cfg(test)]
@@ -477,9 +509,6 @@ mod tests {
         assert_eq!(sniff(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("image/jpeg"));
         assert_eq!(sniff(b"RIFF\0\0\0\0WEBPVP8 "), Some("image/webp"));
         assert_eq!(sniff(b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>"), None);
-        assert_eq!(data_uri("image/png", b"Man"), "data:image/png;base64,TWFu");
-        assert_eq!(data_uri("image/png", b"Ma"), "data:image/png;base64,TWE=");
-        assert_eq!(data_uri("image/png", b"M"), "data:image/png;base64,TQ==");
     }
 
     #[test]
@@ -561,6 +590,39 @@ mod tests {
         assert!(read_cover(&dir.join("none.png").display().to_string()).unwrap_err().starts_with("No image file at"));
         assert!(read_cover(&dir.display().to_string()).unwrap_err().starts_with("No image file at"), "a folder");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn covers_go_to_the_plugin_folder_and_the_rest_is_pruned() {
+        let user = std::env::temp_dir().join(format!("pukaar-covers-{}", new_id()));
+        let data = user.join("module_data/pukaar_core/abc123");
+        std::fs::create_dir_all(&data).unwrap();
+        assert_eq!(covers_dir(&data), None, "no installed UI");
+        std::fs::create_dir_all(user.join("plugins/pukaar_ui")).unwrap();
+        let dir = covers_dir(&data).unwrap();
+        assert_eq!(dir, user.join("plugins/pukaar_ui/covers"));
+        let png = [&b"\x89PNG\r\n\x1a\n"[..], &[1; 10]].concat();
+        let bytes = |c: &str| match c {
+            "zSvg" => Some(b"<svg/>".to_vec()),
+            "zBig" => Some([&png[..], &vec![0; MAX_IMAGE]].concat()),
+            "zGone" => None,
+            _ => Some(png.clone()),
+        };
+        let picked = dir.parent().unwrap().join("pick.png");
+        std::fs::write(&picked, &png).unwrap();
+        let preview = preview_cover(&dir, &picked.display().to_string()).unwrap();
+        assert!(preview_cover(&dir, "/no/such.png").unwrap_err().starts_with("No image file at"));
+        std::fs::write(dir.join("zOld"), &png).unwrap();
+        let on_disk = sync_covers(&dir, &["zA", "zSvg", "zBig", "zGone", "../x", "zA"], bytes);
+        assert_eq!(on_disk, ["zA", "zA"]);
+        assert_eq!(std::fs::read(dir.join("zA")).unwrap(), png);
+        let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        assert_eq!(left, [preview.clone(), "zA".into()], "zOld pruned, the preview kept");
+        std::fs::write(&picked, [&png[..], b"2"].concat()).unwrap();
+        let next = preview_cover(&dir, &picked.display().to_string()).unwrap();
+        assert!(next != preview && !dir.join(&preview).exists() && dir.join(next).exists(), "one preview, renamed with its bytes");
+        std::fs::remove_dir_all(&user).unwrap();
     }
 
     #[test]
