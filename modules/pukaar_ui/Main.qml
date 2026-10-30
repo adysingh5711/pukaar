@@ -6107,14 +6107,22 @@ Item {
                         readonly property bool isNew: !p.id
                         readonly property bool may: root.approved && (!isNew || !showPage.full)
                         property var linkText: ({})   // what each link field holds, by kind
+                        property bool githubCover: false   // "Use the GitHub card instead": the picked cover goes on save
+                        readonly property string coverPath: formCover.text.trim()
+                        readonly property bool custom: !githubCover && (coverPath !== "" || !!p.cover_custom)
+                        // The preview: the file being picked (a refused file:// read shows the monogram), else the cover now.
+                        readonly property var coverNow: coverPath !== "" ? { name: formName.text, image_url: coverPath.indexOf("file://") === 0 ? coverPath : "file://" + coverPath }
+                            : githubCover || !p.id ? { name: formName.text } : p
                         function linkOf(k) { var l = (p.links || []).filter(function (x) { return x[0] === k })[0]; return l ? l[1] : "" }
                         onPChanged: {
                             formName.text = p.name || ""; formTag.text = p.tagline || ""; formDesc.text = p.description || ""
                             formRepo.text = p.repo ? "github.com/" + p.repo : ""
+                            formCover.text = ""; githubCover = false
                         }
                         function save() {
                             var links = root.linkKinds.map(function (k) { return [k, String(showForm.linkText[k] || "").trim()] }).filter(function (l) { return l[1] !== "" })
-                            var form = { id: p.id || "", name: formName.text, tagline: formTag.text, description: formDesc.text, repo: formRepo.text, links: links }
+                            var form = { id: p.id || "", name: formName.text, tagline: formTag.text, description: formDesc.text, repo: formRepo.text, links: links,
+                                         cover_path: showForm.coverPath, github_cover: showForm.githubCover }
                             var was = p.id
                             root.run("showcase_save", [JSON.stringify(form)], function () { root.showEdit = null; root.showId = was || "" })
                         }
@@ -6142,6 +6150,40 @@ Item {
                             FormRow {
                                 label: "GitHub repository"; sub: "optional"
                                 FramedField { id: formRepo; Layout.fillWidth: true; enabled: showForm.may; maximumLength: 200; placeholderText: "github.com/owner/repo"; Accessible.name: "GitHub repository" }
+                            }
+                            // A path field, not a file dialog: no picker is used anywhere in the module, and the core reads the file.
+                            FormRow {
+                                label: "Cover image"; sub: "optional, PNG, JPEG or WebP up to 200 KiB"
+                                RowLayout {
+                                    Layout.fillWidth: true; spacing: 12
+                                    Cover {
+                                        Layout.alignment: Qt.AlignTop; Layout.preferredWidth: 128; Layout.preferredHeight: 68
+                                        radius: root.radii.card; border.color: root.t.bd
+                                        project: showForm.coverNow; monoSize: 20; decodeWidth: 256
+                                        RoundMask { z: 2; behind: root.t.well }
+                                        Rectangle { z: 3; anchors.fill: parent; radius: root.radii.card; color: "transparent"; border.color: root.t.bd }
+                                    }
+                                    ColumnLayout {
+                                        Layout.fillWidth: true; spacing: 6
+                                        FramedField {
+                                            id: formCover
+                                            Layout.fillWidth: true; enabled: showForm.may; maximumLength: 1000
+                                            placeholderText: "/Users/you/Pictures/cover.png"; Accessible.name: "Cover image file"
+                                            onTextChanged: if (text.trim() !== "") showForm.githubCover = false
+                                        }
+                                        Help {
+                                            text: showForm.coverPath !== "" ? "Pukaar reads this file when you save. It becomes the cover, and a refresh from GitHub keeps it."
+                                                : showForm.githubCover ? "When you save, your image goes and Pukaar reads the GitHub card again."
+                                                : showForm.p.cover_custom ? "Your own image is the cover. A refresh from GitHub keeps it."
+                                                : "Type the full path of an image on this device. Without one, the cover is the card of the GitHub repository."
+                                        }
+                                        FramedButton {
+                                            visible: showForm.custom; enabled: showForm.may
+                                            text: "Use GitHub card instead"
+                                            onClicked: { formCover.text = ""; showForm.githubCover = true }
+                                        }
+                                    }
+                                }
                             }
                             Heading { text: "Links" }
                             Help { text: "Addresses that start with https://. Files are links too: nothing is uploaded." }

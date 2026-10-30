@@ -215,11 +215,13 @@ pub trait PukaarCoreModule: Send + 'static {
     /// `{"ok":true,"convo"}`, or `error: …`.
     fn chat_group_again(&mut self, convo: String) -> String;
     /// The projects of the members (ours first): `{"site","projects":[{id,name,tagline,description,repo,links,about,readme,
-    /// image_url,image_cid,fetched_ms,fetch_error,author,author_name,account,own}],"mine","max","can_add","why","saving","error"}`.
+    /// image_url,image_cid,cover_custom,fetched_ms,fetch_error,author,author_name,account,own}],"mine","max","can_add","why","saving","error"}`.
     /// `image_url` is a file:// path to the cover on disk, or null; `showcase_image` gives the same cover as a data: URI.
     fn showcase_list(&mut self) -> String;
     /// Adds a project (no `id`) or changes one of ours, then publishes the whole list: `{"ok":true,"queued":id}`.
-    /// `project_json` is `{"id","name","tagline","description","repo":"github.com/owner/repo","links":[["live","https://…"]]}`.
+    /// `project_json` is `{"id","name","tagline","description","repo":"github.com/owner/repo","links":[["live","https://…"]],
+    /// "cover_path","github_cover"}`. `cover_path` (optional) is a local PNG, JPEG or WebP of at most 200 KiB that the core
+    /// reads: it becomes the cover and GitHub's card never replaces it. `github_cover: true` goes back to the card.
     /// Link kinds: live, code, slides, paper, files. GitHub is asked for the description, the README and the card in the
     /// background; a failure is saved as `fetch_error`. At most 6 projects. Only an active member can.
     fn showcase_save(&mut self, project_json: String) -> String;
