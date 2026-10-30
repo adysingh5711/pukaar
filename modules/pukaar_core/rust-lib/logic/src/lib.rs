@@ -8,6 +8,8 @@ pub mod chain;
 pub mod checkpoint;
 pub mod event;
 pub mod fetch;
+#[cfg(feature = "http")]
+pub mod github;
 pub mod identity;
 pub mod joinreq;
 pub mod lezkey;

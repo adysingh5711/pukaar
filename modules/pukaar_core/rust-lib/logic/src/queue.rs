@@ -677,6 +677,8 @@ pub struct Env<'a> {
     pub now_ms: u64,
     /// Put a wire message on the outbox of the module.
     pub broadcast: &'a dyn Fn(Wire),
+    /// HTTP GET for the showcase fetch (`github::get` in the module).
+    pub http: crate::showcase::Get<'a>,
 }
 
 impl Env<'_> {

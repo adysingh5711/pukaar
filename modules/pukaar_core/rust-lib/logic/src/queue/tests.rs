@@ -140,6 +140,8 @@ pub(crate) struct World {
     pub(crate) out: Mutex<Vec<Wire>>,
     pub(crate) q: Mutex<Queue>,
     pub(crate) dir: std::path::PathBuf,
+    /// The fake GitHub: (url, accept, cap) -> bytes.
+    pub(crate) http: Box<dyn Fn(&str, &str, usize) -> Result<Vec<u8>, String> + Send + Sync>,
 }
 
 impl Drop for World {
@@ -201,6 +203,7 @@ impl World {
             out: Mutex::new(vec![]),
             q: Mutex::new(Queue::load(&dir)),
             dir,
+            http: Box::new(|_, _, _| Err("offline".into())),
         };
         w.put_site(&w.site.clone());
         w.put_member(&w.creator.clone());
@@ -248,6 +251,7 @@ impl World {
             program: PROGRAM,
             now_ms: now,
             broadcast: &broadcast,
+            http: &*self.http,
         };
         tick(&self.q, &env);
     }
