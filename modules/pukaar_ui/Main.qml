@@ -4,6 +4,7 @@ pragma ComponentBehavior: Bound
 import QtCore
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import QtQuick.Shapes
 
@@ -1799,17 +1800,14 @@ Item {
         radius: r + 6; color: "transparent"; border.width: 6; border.color: behind
     }
 
-    // A project's cover: its image, else its monogram on a stage tone. The image is the file:// path of the blob on disk
-    // first, and the core's data: URI (showcase_image) if that does not load. Not tested in Basecamp yet: whether its
-    // QML Image may read file:// paths of the module data dir (the fallback covers a refusal). A peer's image only ever goes
-    // through Image, decoded at `decodeWidth` at most and off the UI thread.
+    // A project's cover: its image, else its monogram on a stage tone. The image is `covers/<cid>`, which the core copies
+    // into this plugin's folder: Basecamp's sandbox lets the page open files there only (no data: URIs). A peer's image
+    // only ever goes through Image, decoded at `decodeWidth` at most and off the UI thread.
     component Cover: Rectangle {
         id: cov
         property var project: ({})
         property int monoSize: 34
         property int decodeWidth: 640
-        property string src: project.image_url || ""
-        property bool fellBack: false
         readonly property var tone: root.toneOf(project.name)
         color: tone.bg
         clip: true
@@ -1823,15 +1821,10 @@ Item {
         Image {
             id: img
             anchors.fill: parent
-            source: cov.src
+            source: cov.project.image_url || ""
             asynchronous: true
             fillMode: Image.PreserveAspectCrop
             sourceSize.width: cov.decodeWidth
-            onStatusChanged: {
-                if (status !== Image.Error || cov.fellBack || !cov.project.image_cid) return
-                cov.fellBack = true
-                root.call("showcase_image", [cov.project.image_cid], function (d) { if (typeof d === "string" && d.indexOf("data:image/") === 0) cov.src = d })
-            }
         }
     }
 
@@ -6110,9 +6103,21 @@ Item {
                         property bool githubCover: false   // "Use the GitHub card instead": the picked cover goes on save
                         readonly property string coverPath: formCover.text.trim()
                         readonly property bool custom: !githubCover && (coverPath !== "" || !!p.cover_custom)
-                        // The preview: the file being picked (a refused file:// read shows the monogram), else the cover now.
-                        readonly property var coverNow: coverPath !== "" ? { name: formName.text, image_url: coverPath.indexOf("file://") === 0 ? coverPath : "file://" + coverPath }
+                        property string coverPreview: ""   // `covers/preview-…` from showcase_cover, once the picked file passed its checks
+                        property string coverError: ""
+                        // The preview: the file being picked (the monogram until it passed), else the cover now.
+                        readonly property var coverNow: coverPath !== "" ? { name: formName.text, image_url: coverPreview }
                             : githubCover || !p.id ? { name: formName.text } : p
+                        // The checks of showcase_save, at once: missing file, over 200 KiB, not a PNG, JPEG or WebP.
+                        function checkCover() {
+                            var path = showForm.coverPath
+                            if (path === "") return
+                            root.call("showcase_cover", [path], function (r) {
+                                if (path !== showForm.coverPath) return
+                                showForm.coverError = root.failed(r) ? r.replace(/^error: /, "") : ""
+                                showForm.coverPreview = !root.failed(r) && r && r.image_url ? r.image_url : ""
+                            })
+                        }
                         function linkOf(k) { var l = (p.links || []).filter(function (x) { return x[0] === k })[0]; return l ? l[1] : "" }
                         onPChanged: {
                             formName.text = p.name || ""; formTag.text = p.tagline || ""; formDesc.text = p.description || ""
@@ -6151,7 +6156,7 @@ Item {
                                 label: "GitHub repository"; sub: "optional"
                                 FramedField { id: formRepo; Layout.fillWidth: true; enabled: showForm.may; maximumLength: 200; placeholderText: "github.com/owner/repo"; Accessible.name: "GitHub repository" }
                             }
-                            // A path field, not a file dialog: no picker is used anywhere in the module, and the core reads the file.
+                            // A file dialog or a typed path; either way the core reads the file, the page only passes the path.
                             FormRow {
                                 label: "Cover image"; sub: "optional, PNG, JPEG or WebP up to 200 KiB"
                                 RowLayout {
@@ -6169,18 +6174,38 @@ Item {
                                             id: formCover
                                             Layout.fillWidth: true; enabled: showForm.may; maximumLength: 1000
                                             placeholderText: "/Users/you/Pictures/cover.png"; Accessible.name: "Cover image file"
-                                            onTextChanged: if (text.trim() !== "") showForm.githubCover = false
+                                            onTextChanged: { showForm.coverPreview = ""; showForm.coverError = ""; if (text.trim() !== "") showForm.githubCover = false }
+                                            onEditingFinished: showForm.checkCover()
                                         }
+                                        Note { visible: showForm.coverError !== ""; text: showForm.coverError; color: root.t.danger }
                                         Help {
                                             text: showForm.coverPath !== "" ? "Pukaar reads this file when you save. It becomes the cover, and a refresh from GitHub keeps it."
                                                 : showForm.githubCover ? "When you save, your image goes and Pukaar reads the GitHub card again."
                                                 : showForm.p.cover_custom ? "Your own image is the cover. A refresh from GitHub keeps it."
-                                                : "Type the full path of an image on this device. Without one, the cover is the card of the GitHub repository."
+                                                : "Choose an image on this device, or type its full path. Without one, the cover is the card of the GitHub repository."
                                         }
-                                        FramedButton {
-                                            visible: showForm.custom; enabled: showForm.may
-                                            text: "Use GitHub card instead"
-                                            onClicked: { formCover.text = ""; showForm.githubCover = true }
+                                        RowLayout {
+                                            spacing: 8
+                                            FramedButton {
+                                                enabled: showForm.may
+                                                text: "Choose image…"; Accessible.name: "Choose a cover image file"
+                                                onClicked: coverDialog.open()
+                                            }
+                                            FramedButton {
+                                                visible: showForm.custom; enabled: showForm.may
+                                                text: "Use GitHub card instead"
+                                                onClicked: { formCover.text = ""; showForm.githubCover = true }
+                                            }
+                                        }
+                                        FileDialog {
+                                            id: coverDialog
+                                            title: "Choose a cover image"
+                                            nameFilters: ["Images (*.png *.jpg *.jpeg *.webp)"]
+                                            currentFolder: StandardPaths.writableLocation(StandardPaths.PicturesLocation)
+                                            onAccepted: {
+                                                formCover.text = decodeURIComponent(selectedFile.toString().replace(/^file:\/\//, ""))
+                                                showForm.checkCover()
+                                            }
                                         }
                                     }
                                 }
