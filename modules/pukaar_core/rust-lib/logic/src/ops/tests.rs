@@ -1061,3 +1061,38 @@ fn only_an_active_member_adds_projects_and_the_caps_hold() {
     let v = showcase_json(&n, &q);
     assert_eq!((v["mine"].as_u64(), v["can_add"].as_bool(), v["projects"][0]["own"].as_bool()), (Some(5), Some(true), Some(true)));
 }
+
+#[test]
+fn a_picked_cover_goes_with_the_job_stays_on_edits_and_gives_way_to_the_github_card() {
+    let w = World::new();
+    let mut q = locked(&w);
+    let n = node(&w, 1);
+    let path = std::env::temp_dir().join(format!("pukaar-ops-cover-{}.png", showcase::new_id()));
+    let png = [&b"\x89PNG\r\n\x1a\n"[..], &[3; 16]].concat();
+    std::fs::write(&path, &png).unwrap();
+    let job = |q: &Queue, id: u64| q.entries.iter().find(|e| e.id == id).map(|e| (e.intent.clone(), e.blobs.clone())).unwrap();
+    let bad = json!({ "name": "Tap", "cover_path": "/no/such/cover.png" }).to_string();
+    assert!(showcase_save(&n, &mut q, &bad, NOW).unwrap_err().starts_with("No image file at"));
+    let add = json!({ "name": "Tap", "repo": "asha/tap", "cover_path": path.display().to_string() }).to_string();
+    let id = showcase_save(&n, &mut q, &add, NOW).unwrap();
+    let (Intent::PublishShowcase { projects, fetch, .. }, blobs) = job(&q, id) else { panic!() };
+    let (p, img) = (&projects[0], projects[0].image.clone().unwrap());
+    assert_eq!((p.cover_custom, img.cid.as_str(), img.sha256.clone(), fetch.len()), (true, "", hex::encode(crate::event::sha256(&png)), 1), "GitHub is still read for the text");
+    assert_eq!(blobs, vec![Blob::new(png.clone())]);
+    // An edit that does not touch the cover (or the repository) keeps it, with its bytes, and does not ask GitHub.
+    let edit = json!({ "id": p.id, "name": "Tap 2", "repo": "asha/tap" }).to_string();
+    let id = showcase_save(&n, &mut q, &edit, NOW).unwrap();
+    let (Intent::PublishShowcase { projects, .. }, blobs) = job(&q, id) else { panic!() };
+    assert_eq!((projects[0].name.as_str(), projects[0].image.as_ref(), projects[0].cover_custom, blobs.len()), ("Tap 2", Some(&img), true, 1));
+    // So does another repository: only the GitHub text goes.
+    let moved = json!({ "id": p.id, "name": "Tap 2", "repo": "asha/tap2" }).to_string();
+    let id = showcase_save(&n, &mut q, &moved, NOW).unwrap();
+    let (Intent::PublishShowcase { projects, .. }, _) = job(&q, id) else { panic!() };
+    assert_eq!((projects[0].image.as_ref(), projects[0].cover_custom), (Some(&img), true));
+    // "Use the GitHub card instead": the picked cover goes and GitHub is asked again.
+    let card = json!({ "id": p.id, "name": "Tap 2", "repo": "asha/tap2", "github_cover": true }).to_string();
+    let id = showcase_save(&n, &mut q, &card, NOW).unwrap();
+    let (Intent::PublishShowcase { projects, fetch, .. }, blobs) = job(&q, id) else { panic!() };
+    assert_eq!((projects[0].image.is_none(), projects[0].cover_custom, fetch, blobs.len()), (true, false, vec![p.id.clone()], 0));
+    std::fs::remove_file(&path).unwrap();
+}

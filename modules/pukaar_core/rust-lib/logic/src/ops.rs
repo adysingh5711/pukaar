@@ -471,12 +471,19 @@ pub fn own_showcase(node: &Node, q: &Queue) -> (u64, Vec<Project>) {
 }
 
 /// Queue a new version of the whole list. A job that has not asked GitHub yet is replaced, and this one asks for it.
-fn push_showcase(node: &Node, q: &mut Queue, projects: Vec<Project>, mut fetch: Vec<String>, now: u64) -> Result<u64, String> {
+/// A cover that is not in Storage yet goes with its bytes: from `blobs` (a picked cover), or from the job that held them.
+fn push_showcase(node: &Node, q: &mut Queue, projects: Vec<Project>, mut fetch: Vec<String>, mut blobs: Vec<Blob>, now: u64) -> Result<u64, String> {
     view(node)?.active(&node.me()).map_err(|_| SHOWCASE_MEMBERS_ONLY.to_string())?;
     let projects = showcase::check(&showcase::Body { projects })?.projects;
     let site = node.store.site;
+    let sha = |b: &Blob| hex::encode(crate::event::sha256(&b.bytes));
+    let pending: Vec<&str> = projects.iter().filter_map(|p| p.image.as_ref()).filter(|i| i.cid.is_empty()).map(|i| i.sha256.as_str()).collect();
+    let held = q.entries.iter().filter(|e| e.site == site && matches!(e.intent, Intent::PublishShowcase { .. })).flat_map(|e| &e.blobs);
+    let carry: Vec<Blob> = held.filter(|b| pending.contains(&sha(b).as_str()) && !blobs.iter().any(|x| x.bytes == b.bytes)).map(|b| Blob::new(b.bytes.clone())).collect();
+    blobs.extend(carry);
     q.entries.retain(|e| match &e.intent {
-        Intent::PublishShowcase { fetch: f, .. } if e.site == site && e.state == St::Preparing && !f.is_empty() && e.blobs.is_empty() => {
+        // `fetch` is emptied once GitHub was asked: a job with a picked cover in `blobs` is replaced too.
+        Intent::PublishShowcase { fetch: f, .. } if e.site == site && e.state == St::Preparing && !f.is_empty() => {
             fetch.extend(f.iter().filter(|id| projects.iter().any(|p| p.id == **id)).cloned());
             false
         }
@@ -485,10 +492,12 @@ fn push_showcase(node: &Node, q: &mut Queue, projects: Vec<Project>, mut fetch: 
     let announced = node.fetched.as_ref().and_then(|f| f.lock().unwrap().showcase_announce_of(&node.me())).map_or(0, |a| a.version);
     q.showcase_version = q.showcase_version.max(own_showcase(node, q).0).max(announced) + 1;
     fetch.dedup();
-    Ok(q.push(site, Intent::PublishShowcase { version: q.showcase_version, projects, fetch }, St::Preparing, vec![], now))
+    Ok(q.push(site, Intent::PublishShowcase { version: q.showcase_version, projects, fetch }, St::Preparing, blobs, now))
 }
 
 /// `showcase_save`: add a project (no `id`) or change one of ours. GitHub is asked when the repository is new or changed.
+/// `cover_path` is a local image that becomes the cover (GitHub's card never replaces it); `github_cover` drops it and
+/// asks GitHub for the card again. Without either, an edit keeps the cover that the project has.
 pub fn showcase_save(node: &Node, q: &mut Queue, json: &str, now: u64) -> Result<u64, String> {
     #[derive(serde::Deserialize)]
     struct Form {
@@ -503,32 +512,47 @@ pub fn showcase_save(node: &Node, q: &mut Queue, json: &str, now: u64) -> Result
         repo: String,
         #[serde(default)]
         links: Vec<showcase::Link>,
+        #[serde(default)]
+        cover_path: String,
+        #[serde(default)]
+        github_cover: bool,
     }
     let f: Form = serde_json::from_str(json).map_err(|_| "a project needs a name, and links as [kind, address] pairs".to_string())?;
+    let cover = (!f.cover_path.trim().is_empty()).then(|| showcase::read_cover(&f.cover_path)).transpose()?;
     let (_, mut list) = own_showcase(node, q);
     let repo = showcase::parse_repo(&f.repo)?;
     let links = f.links.iter().filter(|(_, u)| !u.trim().is_empty()).cloned().collect();
     let edit = Project { name: f.name, tagline: f.tagline, description: f.description, repo: repo.clone(), links, ..Default::default() };
     let n = list.len();
-    let fetch = match list.iter_mut().find(|p| !f.id.is_empty() && p.id == f.id) {
+    let (p, ask) = match list.iter_mut().find(|p| !f.id.is_empty() && p.id == f.id) {
         Some(p) => {
             let changed = p.repo != repo;
-            *p = Project { id: p.id.clone(), ..edit };
+            // What we fetched (and the cover) stays: the form has only what the member typed.
+            (p.name, p.tagline, p.description, p.repo, p.links) = (edit.name, edit.tagline, edit.description, edit.repo, edit.links);
             if changed {
-                // Another repository: what we fetched for the old one goes.
-                (p.about, p.readme, p.image, p.fetched_ms, p.fetch_error) = (String::new(), String::new(), None, 0, None);
+                // Another repository: what we fetched for the old one goes, but not a cover the member picked.
+                (p.about, p.readme, p.fetched_ms, p.fetch_error) = (String::new(), String::new(), 0, None);
             }
-            if changed && !repo.is_empty() { vec![p.id.clone()] } else { vec![] }
+            if f.github_cover || (changed && !p.cover_custom) {
+                (p.image, p.cover_custom) = (None, false);
+            }
+            (p, changed || f.github_cover)
         }
         None if !f.id.is_empty() => return Err("no such project of yours".into()),
         None if n >= MAX_PROJECTS => return Err(format!("You have {MAX_PROJECTS} projects, the most allowed. Remove one to add another.")),
         None => {
-            let id = showcase::new_id();
-            list.push(Project { id: id.clone(), ..edit });
-            if repo.is_empty() { vec![] } else { vec![id] }
+            list.push(Project { id: showcase::new_id(), ..edit });
+            (list.last_mut().expect("just pushed"), true)
         }
     };
-    push_showcase(node, q, list, fetch, now)
+    let fetch = if ask && !repo.is_empty() { vec![p.id.clone()] } else { vec![] };
+    let mut blobs = vec![];
+    if let Some((bytes, mime)) = cover {
+        let sha256 = hex::encode(crate::event::sha256(&bytes));
+        (p.image, p.cover_custom) = (Some(showcase::Image { cid: String::new(), sha256, mime: mime.into() }), true);
+        blobs.push(Blob::new(bytes));
+    }
+    push_showcase(node, q, list, fetch, blobs, now)
 }
 
 /// `showcase_remove`: the list without this project. The last one gone publishes an empty list.
@@ -539,7 +563,7 @@ pub fn showcase_remove(node: &Node, q: &mut Queue, id: &str, now: u64) -> Result
     if list.len() == n {
         return Err("no such project of yours".into());
     }
-    push_showcase(node, q, list, vec![], now)
+    push_showcase(node, q, list, vec![], vec![], now)
 }
 
 /// `showcase_refresh`: ask GitHub again for one project, at most once per `REFRESH_EVERY_MS`.
@@ -553,7 +577,7 @@ pub fn showcase_refresh(node: &Node, q: &mut Queue, id: &str, now: u64) -> Resul
         return Err("This project was refreshed less than 10 minutes ago. Try again later.".into());
     }
     let id = p.id.clone();
-    push_showcase(node, q, list, vec![id], now)
+    push_showcase(node, q, list, vec![id], vec![], now)
 }
 
 /// `showcase_list`: our projects first, then those of the other members. A cover is a file:// path to the blob on

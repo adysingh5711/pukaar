@@ -1146,4 +1146,15 @@ fn a_showcase_project_saves_when_github_fails_and_a_cover_goes_up_before_the_fil
     assert_eq!((got.about.as_str(), got.fetch_error, img.mime.as_str()), ("Fixes taps", None, "image/png"));
     assert_eq!((w.store.get(&img.cid), img.sha256), (png.clone(), hex::encode(sha256(&png))));
     assert!(w.sent().is_empty(), "a showcase is no chain write");
+    // A cover that the member picked wins over the card, and a refresh reads the text again but keeps it.
+    let mine = [&b"\x89PNG\r\n\x1a\n"[..], &[2; 32]].concat();
+    let custom = showcase::Image { cid: String::new(), sha256: hex::encode(sha256(&mine)), mime: "image/png".into() };
+    let p = Project { image: Some(custom), cover_custom: true, ..p.clone() };
+    let id = w.push(Intent::PublishShowcase { version: 3, projects: vec![p.clone()], fetch: vec![p.id.clone()] }, St::Preparing, vec![Blob::new(mine.clone())]);
+    w.tick(T0 + 2_000);
+    assert_eq!(w.entry(id).state, St::Done);
+    let Some(Wire::ShowcaseAnnounce(a)) = w.out.lock().unwrap().pop() else { panic!("a showcase announce") };
+    let got = showcase::open(&showcase::from_bytes(&w.store.get(&a.cid)).unwrap(), &w.fetched.lock().unwrap().site_keys()).unwrap().projects.remove(0);
+    let img = got.image.unwrap();
+    assert_eq!((got.about.as_str(), got.cover_custom, w.store.get(&img.cid)), ("Fixes taps", true, mine));
 }

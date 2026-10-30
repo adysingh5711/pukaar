@@ -1004,7 +1004,8 @@ fn prepare_publish(env: &Env, e: &mut Entry, body: profile::Body, version: u64) 
 }
 
 /// The showcase in three steps, each kept in the entry so that a retry does not repeat it: fetch GitHub for the
-/// projects in `fetch` (once, a failure is noted in the project and the job goes on), upload the covers, then seal
+/// projects in `fetch` (once, a failure is noted in the project and the job goes on), upload the covers (a picked
+/// cover comes in `e.blobs` from `ops::showcase_save`), then seal
 /// the list under the site key, upload it and announce it.
 fn prepare_showcase(env: &Env, e: &mut Entry, mut projects: Vec<Project>, version: u64, fetch: Vec<String>) -> Result<(), String> {
     let site = env.chain.lock().unwrap().snapshot().0.ok_or("waiting for the chain")?;
@@ -1022,7 +1023,8 @@ fn prepare_showcase(env: &Env, e: &mut Entry, mut projects: Vec<Project>, versio
             (p.fetched_ms, p.fetch_error) = (env.now_ms, f.error);
             p.about = f.about.unwrap_or(std::mem::take(&mut p.about));
             p.readme = f.readme.unwrap_or(std::mem::take(&mut p.readme));
-            if let Some((bytes, mime)) = f.image {
+            // A cover that the member picked stays: only the GitHub text is new.
+            if let Some((bytes, mime)) = f.image.filter(|_| !p.cover_custom) {
                 p.image = Some(showcase::Image { cid: String::new(), sha256: hex::encode(sha256(&bytes)), mime: mime.into() });
                 e.blobs.push(Blob::new(bytes));
             }
