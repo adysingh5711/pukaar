@@ -67,6 +67,9 @@ pub struct Project {
     pub readme: String,
     #[serde(default)]
     pub image: Option<Image>,
+    /// The member picked `image`: a GitHub fetch keeps it. Absent in files from before custom covers.
+    #[serde(default)]
+    pub cover_custom: bool,
     #[serde(default)]
     pub fetched_ms: u64,
     #[serde(default)]
@@ -173,6 +176,29 @@ pub fn sniff(b: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// A cover that the member picked: a local file (a path, `file://` or `~/` allowed) of at most `MAX_IMAGE` bytes,
+/// a PNG, JPEG or WebP by its first bytes. The errors go to the form as they are.
+pub fn read_cover(path: &str) -> Result<(Vec<u8>, &'static str), String> {
+    let path = path.trim();
+    let path = path.strip_prefix("file://").unwrap_or(path);
+    let path = match path.strip_prefix("~/") {
+        Some(rest) => format!("{}/{rest}", std::env::var("HOME").unwrap_or_default()),
+        None => path.to_string(),
+    };
+    let too_big = |n: u64| format!("The image is {} KiB. The limit is {} KiB: pick a smaller image.", n.div_ceil(1024), MAX_IMAGE / 1024);
+    let m = std::fs::metadata(&path).ok().filter(std::fs::Metadata::is_file);
+    let m = m.ok_or_else(|| format!("No image file at {path}. Type the full path of a PNG, JPEG or WebP file."))?;
+    if m.len() > MAX_IMAGE as u64 {
+        return Err(too_big(m.len()));
+    }
+    let b = std::fs::read(&path).map_err(|e| format!("Could not read {path}: {e}"))?;
+    if b.len() > MAX_IMAGE {
+        return Err(too_big(b.len() as u64));
+    }
+    let mime = sniff(&b).ok_or("The cover must be a PNG, JPEG or WebP image. SVG and other types are refused.")?;
+    Ok((b, mime))
+}
+
 /// A README as plain text: no HTML tags, no `![alt](src)` images, no control characters except new lines, at
 /// most three new lines in a row, cut to `MAX_README` bytes on a character boundary.
 // ponytail: a bare `<` in prose eats the text up to the next `>`. A real Markdown parser if READMEs read badly.
@@ -234,7 +260,8 @@ pub fn check_project(p: &Project) -> Result<Project, String> {
         return Err("bad README text".into());
     }
     if let Some(i) = &p.image {
-        let cid_ok = !i.cid.is_empty() && i.cid.len() <= crate::profile::MAX_CID && i.cid.bytes().all(|b| b.is_ascii_alphanumeric());
+        // No CID yet: the cover is on its way to Storage in our own job. A received file must name one (`open`).
+        let cid_ok = i.cid.len() <= crate::profile::MAX_CID && i.cid.bytes().all(|b| b.is_ascii_alphanumeric());
         if !cid_ok || i.sha256.len() != 64 || hex::decode(&i.sha256).is_err() || !MIMES.contains(&i.mime.as_str()) {
             return Err("bad cover image".into());
         }
@@ -250,6 +277,7 @@ pub fn check_project(p: &Project) -> Result<Project, String> {
         about: line("GitHub description", &p.about, MAX_ABOUT)?,
         readme,
         image: p.image.clone(),
+        cover_custom: p.cover_custom && p.image.is_some(),
         fetched_ms: p.fetched_ms,
         fetch_error: p.fetch_error.as_deref().map(|e| line("error", e, MAX_ERROR)).transpose()?,
     })
@@ -333,6 +361,9 @@ pub fn open(e: &Envelope, site_keys: &BTreeMap<u64, Key>) -> Result<Body, String
     let sk = site_keys.get(&e.key_epoch).ok_or_else(|| format!("no site key for epoch {}", e.key_epoch))?;
     let boxed = [hex::decode(&e.nonce).map_err(|_| "bad nonce hex")?, hex::decode(&e.ciphertext).map_err(|_| "bad ciphertext hex")?].concat();
     let body: Body = serde_json::from_slice(&decrypt(sk, &boxed)?).map_err(|e| format!("bad showcase body: {e}"))?;
+    if body.projects.iter().any(|p| p.image.as_ref().is_some_and(|i| i.cid.is_empty())) {
+        return Err("bad cover image".into());
+    }
     check(&body)
 }
 
@@ -481,6 +512,9 @@ mod tests {
         assert_eq!(open(&e, &keys).unwrap(), check(&body).unwrap());
         assert!(open(&e, &BTreeMap::from([(1, [8u8; 32])])).is_err(), "wrong site key");
         assert!(open(&e, &BTreeMap::new()).is_err(), "no site key");
+        let no_cid = Image { cid: String::new(), sha256: "0".repeat(64), mime: "image/png".into() };
+        let pending = build(&sk(2), &[0xAA; 32], &[0xBB; 32], 3, 1, &Body { projects: vec![Project { image: Some(no_cid), ..project("Tap") }] }, &keys[&1]).unwrap();
+        assert!(open(&pending, &keys).is_err(), "a received cover names its CID");
         for t in [Envelope { version: 4, ..e.clone() }, Envelope { user: hex::encode([0xCC; 32]), ..e.clone() }, Envelope { pukaar_key: hex::encode(sk(3).verifying_key().to_bytes()), ..e.clone() }] {
             assert!(verify(&t).is_err());
         }
@@ -508,6 +542,43 @@ mod tests {
         let body = Body { projects: (0..MAX_PROJECTS).map(|_| Project { id: new_id(), ..full.clone() }).collect() };
         let n = to_bytes(&build(&sk(2), &[0xAA; 32], &[0xBB; 32], 1, 1, &body, &[7; 32]).unwrap()).len();
         assert!(n < crate::sync::MAX_FALLBACK / 2, "{n} bytes");
+    }
+
+    #[test]
+    fn a_picked_cover_is_read_checked_and_capped() {
+        let dir = std::env::temp_dir().join(format!("pukaar-cover-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = [&b"\x89PNG\r\n\x1a\n"[..], &[0; 10]].concat();
+        let at = |name: &str, b: &[u8]| {
+            let p = dir.join(name);
+            std::fs::write(&p, b).unwrap();
+            p.display().to_string()
+        };
+        assert_eq!(read_cover(&format!("file://{}", at("a.png", &png))).unwrap(), (png.clone(), "image/png"));
+        assert!(read_cover(&at("a.svg", b"<svg/>")).unwrap_err().contains("PNG, JPEG or WebP"));
+        let big = [&png[..], &vec![0; MAX_IMAGE]].concat();
+        assert_eq!(read_cover(&at("big.png", &big)).unwrap_err(), "The image is 201 KiB. The limit is 200 KiB: pick a smaller image.");
+        assert!(read_cover(&dir.join("none.png").display().to_string()).unwrap_err().starts_with("No image file at"));
+        assert!(read_cover(&dir.display().to_string()).unwrap_err().starts_with("No image file at"), "a folder");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_from_before_custom_covers_still_verifies_and_opens() {
+        let keys = BTreeMap::from([(1, [7u8; 32])]);
+        let img = Image { cid: "zb1".into(), sha256: "0".repeat(64), mime: "image/png".into() };
+        let mut e = build(&sk(2), &[0xAA; 32], &[0xBB; 32], 1, 1, &Body { projects: vec![Project { image: Some(img), ..project("Tap") }] }, &keys[&1]).unwrap();
+        // The body as an older version wrote it: no `cover_custom`.
+        let boxed = [hex::decode(&e.nonce).unwrap(), hex::decode(&e.ciphertext).unwrap()].concat();
+        let mut j: serde_json::Value = serde_json::from_slice(&decrypt(&keys[&1], &boxed).unwrap()).unwrap();
+        j["projects"][0].as_object_mut().unwrap().remove("cover_custom").unwrap();
+        let boxed = encrypt(&keys[&1], &serde_json::to_vec(&j).unwrap());
+        (e.nonce, e.ciphertext) = (hex::encode(&boxed[..24]), hex::encode(&boxed[24..]));
+        e.sig_ed = hex::encode(sk(2).sign(&sig_message(&e).unwrap()).to_bytes());
+        let p = open(&from_bytes(&to_bytes(&e)).unwrap(), &keys).unwrap().projects.remove(0);
+        assert!(p.image.is_some() && !p.cover_custom);
+        // A custom flag without an image means nothing.
+        assert!(!check_project(&Project { cover_custom: true, ..project("Tap") }).unwrap().cover_custom);
     }
 
     #[test]
