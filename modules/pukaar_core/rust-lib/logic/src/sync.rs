@@ -87,6 +87,10 @@ pub enum Wire {
     ChatAddr(AddrMsg),
     /// A member's signed ask to the others to send `ChatAddr` again (`chatbook`). An active member answers.
     ChatAsk(AskMsg),
+    /// A member's signed announce of a new showcase file (`showcase`), under `showcase::ANNOUNCE_DOMAIN`.
+    ShowcaseAnnounce(profile::Announce),
+    /// `AnnounceReq` for showcase announces: a peer answers with `ShowcaseAnnounce` for each newer or missing one.
+    ShowcaseReq(Vec<(Key, u64)>),
 }
 
 impl Wire {
@@ -117,7 +121,8 @@ impl Wire {
             Wire::JoinDecline { sig, .. } => sig.len() == 64,
             Wire::Meet(b) => !b.is_empty() && b.len() <= MAX_MEET_BYTES,
             Wire::Busy(b) => b.sig.len() == 64 && b.body.ranges.len() <= MAX_RANGES,
-            Wire::AnnounceReq(held) => held.len() <= MAX_ANNOUNCES,
+            Wire::AnnounceReq(held) | Wire::ShowcaseReq(held) => held.len() <= MAX_ANNOUNCES,
+            Wire::ShowcaseAnnounce(a) => a.well_formed(),
             Wire::ChatAddr(a) => a.sig.len() == 64 && !a.body.addr.is_empty() && a.body.addr.len() <= MAX_ADDR,
             Wire::ChatAsk(a) => a.sig.len() == 64,
             Wire::Heads(_) | Wire::ChainPending { .. } => true,

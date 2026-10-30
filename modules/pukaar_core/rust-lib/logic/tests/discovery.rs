@@ -615,5 +615,6 @@ fn a_flood_of_announce_requests_gets_few_answers_and_junk_is_refused() {
     assert_eq!(rest.len(), 40 - first.len());
     // Too long a list is not a wire message.
     let too_many: Vec<(Key, u64)> = (0..=pukaar_logic::fetch::MAX_ANNOUNCES as u8).map(|n| ([n; 32], 1)).collect();
-    assert!(Wire::decode(&Wire::AnnounceReq(too_many).encode()).is_none());
+    assert!(Wire::decode(&Wire::AnnounceReq(too_many.clone()).encode()).is_none());
+    assert!(Wire::decode(&Wire::ShowcaseReq(too_many).encode()).is_none());
 }
