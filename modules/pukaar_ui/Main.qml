@@ -101,6 +101,26 @@ Item {
         if (!ms) return ""
         return new Date(ms).toDateString() === new Date().toDateString() ? when(ms / 1000, "HH:mm") : when(ms / 1000, "d MMM")
     }
+    // ---- Showcase (showcase_list): up to 6 projects of each member, sealed for the members of the site ----
+    property var showcase: ({ projects: [], mine: 0, max: 6, can_add: false })
+    property string showId: ""           // the project whose details are open, "" = the collection
+    property var showEdit: null          // the form: {} to add, a project of ours to edit, null = closed
+    readonly property var linkKinds: ["live", "code", "slides", "paper", "files"]   // the order of every link row
+    readonly property var linkMeta: ({ live: { title: "Live demo", icon: "website" }, code: { title: "Source code", icon: "code" },
+                                       slides: { title: "Slides", icon: "slides" }, paper: { title: "Paper", icon: "paper" }, files: { title: "Files", icon: "files" } })
+    // A project's links in the fixed order. With no code link, its GitHub repository is the code link.
+    function projectLinks(p) {
+        var l = (p.links || []).slice()
+        if (p.repo && !l.some(function (x) { return x[0] === "code" })) l.push(["code", "https://github.com/" + p.repo])
+        return linkKinds.reduce(function (out, k) { return out.concat(l.filter(function (x) { return x[0] === k })) }, [])
+    }
+    // A project with no cover: its monogram on one of the stage tones, the same tone every time for the same name.
+    function toneOf(name) {
+        var h = 0, s = String(name || "")
+        for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0
+        return [t.progress, t.awaiting, t.resolved, t.reported, { fg: t.accent, bg: t.accentBg }][Math.abs(h) % 5]
+    }
+    function openProject(id) { showId = id; showEdit = null; openPage("showcase") }
     // ---- another member's profile (member_profile): a row of People opens it ----
     property string viewKey: ""          // the member whose page is open
     property var viewed: null            // member_profile of viewKey, or {error} once the core refused
@@ -150,7 +170,7 @@ Item {
     }
     Timer { interval: 15000; running: root.inSite && root.approved; repeat: true; triggeredOnStart: true; onTriggered: root.checkReminders() }
     // ---- shell (design/proposal/NOTES.md section 3) ----
-    readonly property var pages: ["home", "board", "report", "people", "places", "proof", "profile", "history", "meet", "member", "messages"]   // the StackLayout's children, in order
+    readonly property var pages: ["home", "board", "report", "people", "places", "proof", "profile", "history", "meet", "member", "messages", "showcase"]   // the StackLayout's children, in order
     property string page: "home"
     // Meeting requests that wait for our answer: the sidebar's Meetings pill and a Home row.
     readonly property int meetAsks: (meets.meetings || []).filter(function (m) { return m.status === "proposed" && m.my_answer === "pending" }).length
@@ -166,6 +186,7 @@ Item {
         { label: "Messages", icon: "cmt", page: "messages", dot: chat.unread === true && page !== "messages",
           about: "Private chats with one member or a small group." },
         { label: "Meetings", icon: "bell", page: "meet", count: meetAsks, about: "Find a time to meet one member, or up to eight." },
+        { label: "Showcase", icon: "showcase", page: "showcase", about: "Projects that members built, with their demo, code and slides." },
         { label: "Places", icon: "pin", page: "places",
           about: "The " + plural(locations.length, "place") + " in this site, in " + plural(groupsOf(locations).length, "group") + "." }
     ].filter(function (e) { return approved || ["report", "meet", "messages"].indexOf(e.page) < 0 })
@@ -387,6 +408,7 @@ Item {
             ["list_issues", [], function (l) { if (Array.isArray(l)) issues = l }]
         ]
         if (page === "member" && viewKey) steps.push(["member_profile", [viewKey], applyViewed])
+        if (page === "showcase") steps.push(["showcase_list", [], function (v) { if (v && Array.isArray(v.projects)) showcase = v }])
         if (page === "messages" && approved) {
             steps.push(["chat_threads", [], applyChat])
             if (chatWith) steps.push(["chat_messages", [chatWith], applyChatMessages(chatWith)])
@@ -436,7 +458,7 @@ Item {
                                         confirming: "confirming", included: "on the chain", rejected: "rejected" })
     readonly property var kindText: ({ create_site: "Site", approve: "Approval", set_role: "Role change", revoke: "Revoke",
         set_profile: "Profile update", staff_name: "Staff name", profile: "Profile", set_details: "Site details", set_places: "Places change",
-        super_admin_add: "Super admin change", super_admin_remove: "Super admin change", super_admin_transfer: "Super admin change", anchor: "Anchor", backup: "Meetings backup" })
+        super_admin_add: "Super admin change", super_admin_remove: "Super admin change", super_admin_transfer: "Super admin change", anchor: "Anchor", backup: "Meetings backup", showcase: "Showcase" })
     // The held kinds that Send changes sends: approvals, role changes, revokes and profile refreshes.
     readonly property var batchKinds: ["approve", "set_role", "revoke", "set_profile"]
     readonly property var writes: chain.writes || []
@@ -491,7 +513,7 @@ Item {
         // a refusal is saved on disk: after a restart, show it only while it is fresh (a refused site stays until "Start again")
         if (w.state === "rejected") return w.kind === "create_site" || (w.age_s || 0) < 600
         return (w.kind === "create_site" ? true
-            : (w.accounts || []).length === 0 && w.kind !== "profile" && isLive(w))
+            : (w.accounts || []).length === 0 && w.kind !== "profile" && w.kind !== "showcase" && isLive(w))
     }).slice(-3)
     function dismiss(id) { var d = Object.assign({}, dismissed); d[id] = true; dismissed = d }
     // Delivery, chain and Storage as one status each: {name, site, tone, state, detail}. The tone is "ok" (green),
@@ -808,7 +830,13 @@ Item {
         link: "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71",
         shield: "M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z",
         hist: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2",
-        prog: "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0"
+        prog: "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0",
+        // Showcase links (design/mockup-explorations/07-showcase.html); a live demo uses `website`.
+        code: "M9 8l-4 4 4 4M15 8l4 4-4 4",
+        slides: "M5.5 5h13a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1 -1.5 1.5h-13a1.5 1.5 0 0 1 -1.5 -1.5v-8a1.5 1.5 0 0 1 1.5 -1.5zM9 20h6M12 16v4",
+        paper: "M7 4h8l4 4v12H7zM15 4v4h4M10 13h6M10 16h4",
+        files: "M4 7h6l2 2h8v10H4z",
+        showcase: "M4 3h6a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-6a1 1 0 0 1 -1 -1v-6a1 1 0 0 1 1 -1zM14 3h6a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-6a1 1 0 0 1 -1 -1v-6a1 1 0 0 1 1 -1zM4 13h6a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-6a1 1 0 0 1 -1 -1v-6a1 1 0 0 1 1 -1zM14 13h6a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-6a1 1 0 0 1 -1 -1v-6a1 1 0 0 1 1 -1z"
     })
     readonly property var iconFills: ({ prog: "M12 6a6 6 0 0 1 0 12z" })
     // A named icon, `size` px square, drawn in `color`.
@@ -1760,6 +1788,128 @@ Item {
         property alias delegate: meetRows.delegate
         Heading { Layout.topMargin: 0; text: mp.title }
         ColumnLayout { Layout.fillWidth: true; spacing: 0; Repeater { id: meetRows } }
+    }
+
+    // Rounds the corners of what lies under it (a cover image): a ring in the colour `behind` whose inner edge is a rounded
+    // rectangle of radius `r`. A Rectangle does not clip to its radius, and the module has no effects import to mask with.
+    component RoundMask: Rectangle {
+        property color behind: root.t.page
+        property real r: root.radii.card
+        anchors { fill: parent; margins: -6 }
+        radius: r + 6; color: "transparent"; border.width: 6; border.color: behind
+    }
+
+    // A project's cover: its image, else its monogram on a stage tone. The image is the file:// path of the blob on disk
+    // first, and the core's data: URI (showcase_image) if that does not load. Not tested in Basecamp yet: whether its
+    // QML Image may read file:// paths of the module data dir (the fallback covers a refusal). A peer's image only ever goes
+    // through Image, decoded at `decodeWidth` at most and off the UI thread.
+    component Cover: Rectangle {
+        id: cov
+        property var project: ({})
+        property int monoSize: 34
+        property int decodeWidth: 640
+        property string src: project.image_url || ""
+        property bool fellBack: false
+        readonly property var tone: root.toneOf(project.name)
+        color: tone.bg
+        clip: true
+        Accessible.ignored: true
+        Label {
+            visible: img.status !== Image.Ready
+            anchors.centerIn: parent
+            text: root.initials(cov.project.name) || "?"; textFormat: Text.PlainText
+            color: cov.tone.fg; font.pointSize: root.px(cov.monoSize); font.weight: Font.Bold
+        }
+        Image {
+            id: img
+            anchors.fill: parent
+            source: cov.src
+            asynchronous: true
+            fillMode: Image.PreserveAspectCrop
+            sourceSize.width: cov.decodeWidth
+            onStatusChanged: {
+                if (status !== Image.Error || cov.fellBack || !cov.project.image_cid) return
+                cov.fellBack = true
+                root.call("showcase_image", [cov.project.image_cid], function (d) { if (typeof d === "string" && d.indexOf("data:image/") === 0) cov.src = d })
+            }
+        }
+    }
+
+    // One card of the Showcase collection: the cover (16:8.5) with the site's name on it, the name, two lines of tagline
+    // (or the GitHub description), then the link icons in the fixed order, four at most and "+N more".
+    component ShowcaseCard: AbstractButton {
+        id: card
+        property var project: ({})
+        readonly property var links: root.projectLinks(project)
+        readonly property var kinds: root.linkKinds.filter(function (k) { return card.links.some(function (l) { return l[0] === k }) }).slice(0, 4)
+        readonly property int more: links.length - kinds.length
+        readonly property string line: project.tagline || project.about || ""
+        padding: 0
+        hoverEnabled: true
+        focusPolicy: Qt.StrongFocus
+        Accessible.name: (project.name || "") + (line ? ". " + line : "")
+        Keys.onReturnPressed: clicked()
+        Keys.onEnterPressed: clicked()
+        HoverHandler { cursorShape: Qt.PointingHandCursor }
+        background: Rectangle { radius: root.radii.card; color: root.t.card }
+        contentItem: ColumnLayout {
+            spacing: 0
+            Cover {
+                Layout.fillWidth: true; Layout.preferredHeight: width * 8.5 / 16
+                project: card.project
+                Rectangle {   // the site's name, bottom left
+                    x: 10; y: parent.height - height - 10
+                    width: siteName.implicitWidth + 18; height: siteName.implicitHeight + 2; radius: root.radii.tag
+                    color: root.t.card; border.color: root.t.bd
+                    visible: siteName.text !== ""
+                    Label { id: siteName; anchors.centerIn: parent; text: root.info.name || ""; textFormat: Text.PlainText; color: root.t.muted; font.pointSize: root.sizes.cap }
+                }
+                Rule { anchors.bottom: parent.bottom; width: parent.width }
+            }
+            ColumnLayout {
+                Layout.fillWidth: true; Layout.fillHeight: true; Layout.margins: root.gaps.pad
+                spacing: 6
+                Label {
+                    Layout.fillWidth: true; text: card.project.name || ""; textFormat: Text.PlainText
+                    wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
+                    font.pointSize: root.sizes.h3; font.weight: Font.DemiBold
+                }
+                Label {
+                    id: tagline
+                    Layout.fillWidth: true; Layout.minimumHeight: 2 * tagMetrics.lineSpacing
+                    text: card.line || "No description yet"; textFormat: Text.PlainText
+                    wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight; verticalAlignment: Text.AlignTop
+                    color: card.line ? root.t.muted : root.t.ph; font.italic: !card.line; font.pointSize: root.sizes.small
+                    FontMetrics { id: tagMetrics; font: tagline.font }
+                }
+                Item { Layout.fillHeight: true }
+                RowLayout {
+                    Layout.fillWidth: true; Layout.topMargin: 2
+                    spacing: 6
+                    Repeater {
+                        model: card.kinds
+                        delegate: Rectangle {
+                            id: hint
+                            required property string modelData
+                            readonly property bool live: modelData === "live"
+                            implicitWidth: 28; implicitHeight: 28; radius: root.radii.ctl
+                            color: live ? root.t.resolved.bg : root.t.hover
+                            Icon { anchors.centerIn: parent; name: root.linkMeta[hint.modelData].icon; size: 15; color: hint.live ? root.t.resolved.fg : root.t.fg }
+                        }
+                    }
+                    Item { Layout.fillWidth: true }
+                    Label { visible: card.more > 0; text: "+" + card.more + " more"; color: root.t.muted; font.pointSize: root.sizes.cap }
+                }
+            }
+        }
+        RoundMask { z: 2; behind: root.t.page }
+        Rectangle {   // the outline over the cover, accent ring on keyboard focus
+            z: 3
+            anchors.fill: parent; radius: root.radii.card; color: "transparent"
+            border.width: card.visualFocus ? 2 : 1
+            border.color: card.visualFocus ? root.t.focus : card.hovered ? root.t.ctlBd : root.t.bd
+            Behavior on border.color { EasedColor {} }
+        }
     }
 
     // Harbor's .role: a role tag, accent for a super admin.
@@ -5755,6 +5905,272 @@ Item {
                                         }
                                     }
                                     Help { when: !root.chatGroup && !chatPage.hasAddress; delay: 3000; text: "Their chat address has not arrived yet. Your message waits in the queue and goes out when it arrives." }
+                                }
+                            }
+                        }
+                    }
+                }
+                // Showcase: what the members built, each member up to 6 projects in one file sealed for the members of the site.
+                // The collection, the details of one project, and the form for our own. A peer's text is plain text only, and a
+                // link opens only after the confirm step (as on a member's page).
+                TabPage {
+                    id: showPage
+                    objectName: "showcasePage"
+                    enabled: !root.syncing
+                    maxWidth: 1200
+                    gap: root.gaps.gutter
+                    readonly property var all: root.showcase.projects || []
+                    readonly property var open: root.showId ? all.filter(function (p) { return p.id === root.showId })[0] || null : null
+                    readonly property bool editing: root.showEdit !== null
+                    readonly property bool full: (root.showcase.mine || 0) >= (root.showcase.max || 6)
+                    readonly property string fullText: "You have " + (root.showcase.max || 6) + " projects, the most allowed. Remove one to add another."
+                    property int filter: 0           // 0 all, 1 with a live demo, 2 with slides
+                    readonly property var shown: {
+                        var q = showSearch.text.trim().toLowerCase(), want = ["", "live", "slides"][filter]
+                        return all.filter(function (p) {
+                            var hay = [p.name, p.tagline, p.about, p.author_name].join(" ").toLowerCase()
+                            return (!q || hay.indexOf(q) >= 0) && (!want || (p.links || []).some(function (l) { return l[0] === want }))
+                        })
+                    }
+
+                    // ---- the collection ----
+                    ColumnLayout {
+                        visible: !showPage.open && !showPage.editing
+                        Layout.fillWidth: true
+                        spacing: root.gaps.gutter
+                        PageHead { title: "Showcase"; lede: "Projects that members of " + root.esc(root.info.name || "this site") + " built. Open one for its description, code and slides." }
+                        GridLayout {
+                            Layout.fillWidth: true
+                            columns: root.compactRows ? 1 : 3; columnSpacing: 12; rowSpacing: 8
+                            FramedField {
+                                id: showSearch
+                                Layout.fillWidth: true
+                                leftPadding: 34
+                                placeholderText: "Search projects"; Accessible.name: "Search projects"
+                                Icon { x: 11; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 16; color: root.t.ph }
+                            }
+                            Segmented {
+                                name: "Filter"
+                                options: ["All " + showPage.all.length, "Live demo", "Slides"]
+                                current: showPage.filter
+                                onPicked: function (i) { showPage.filter = i }
+                            }
+                            ActionButton {
+                                text: "Add project"; kind: "primary"; iconName: "plus"
+                                allowed: !!root.showcase.can_add
+                                onClicked: root.showEdit = ({})
+                            }
+                        }
+                        Help { visible: !!root.showcase.why; text: root.showcase.why || "" }
+                        Help { visible: root.approved && showPage.full; text: showPage.fullText }
+                        Help { visible: !!root.showcase.saving; text: "Saving your projects. The other members see the change in a minute or two." }
+                        Help { visible: !!root.showcase.error; color: root.t.danger; text: "Your last change was not saved: " + (root.showcase.error || "") }
+                        GridLayout {
+                            id: showGrid
+                            Layout.fillWidth: true
+                            columns: Math.max(1, Math.floor((width + root.gaps.gutter) / (280 + root.gaps.gutter)))
+                            columnSpacing: root.gaps.gutter; rowSpacing: root.gaps.gutter
+                            Repeater {
+                                model: showPage.shown
+                                delegate: ShowcaseCard {
+                                    required property var modelData
+                                    project: modelData
+                                    Layout.fillWidth: true; Layout.fillHeight: true
+                                    Layout.preferredWidth: (showGrid.width - (showGrid.columns - 1) * root.gaps.gutter) / showGrid.columns
+                                    onClicked: root.openProject(modelData.id)
+                                }
+                            }
+                        }
+                        Blank {
+                            visible: showPage.shown.length === 0
+                            icon: "showcase"
+                            title: showPage.all.length ? "No project matches" : "No projects yet"
+                            text: showPage.all.length ? "Try another word, or another filter."
+                                : !root.approved ? "The projects of the members show here once an admin approves you."
+                                : "Add what you built: its name, one line on what it does, its GitHub repository and its links."
+                        }
+                    }
+
+                    // ---- one project ----
+                    ColumnLayout {
+                        id: showDetail
+                        visible: !!showPage.open && !showPage.editing
+                        Layout.fillWidth: true
+                        spacing: root.gaps.gutter
+                        readonly property var p: showPage.open || ({})
+                        readonly property var links: root.projectLinks(p)
+                        readonly property string about: p.description || p.readme || p.about || ""
+                        property int linkIndex: -1   // the link whose confirm step is open
+                        property bool copied: false
+                        readonly property string url: linkIndex >= 0 && linkIndex < links.length ? root.socialUrl(links[linkIndex][1]) : ""
+                        readonly property string forId: root.showId
+                        onForIdChanged: { linkIndex = -1; copied = false }
+                        LinkButton { text: "‹  All projects"; Accessible.name: "Back to all projects"; onClicked: root.showId = "" }
+                        ColumnLayout {
+                            Layout.fillWidth: true; spacing: 4
+                            Label { Layout.fillWidth: true; wrapMode: Text.Wrap; textFormat: Text.PlainText; text: showDetail.p.name || ""; font.pointSize: root.sizes.h1; font.weight: Font.DemiBold }
+                            Label { visible: !!showDetail.p.tagline; Layout.fillWidth: true; wrapMode: Text.Wrap; textFormat: Text.PlainText; text: showDetail.p.tagline || ""; color: root.t.muted; font.pointSize: root.sizes.body }
+                        }
+                        Flow {   // the links in the fixed order; the first one is the main button
+                            visible: showDetail.links.length > 0
+                            Layout.fillWidth: true; spacing: 8
+                            Repeater {
+                                model: showDetail.links
+                                delegate: FramedButton {
+                                    required property var modelData
+                                    required property int index
+                                    readonly property var meta: root.linkMeta[modelData[0]] || { title: modelData[0], icon: "link" }
+                                    kind: index === 0 ? "primary" : "default"
+                                    text: meta.title; iconName: meta.icon
+                                    Accessible.name: meta.title + ": " + modelData[1]
+                                    onClicked: { showDetail.linkIndex = showDetail.linkIndex === index ? -1 : index; showDetail.copied = false }
+                                }
+                            }
+                        }
+                        ColumnLayout {   // the confirm step of a link
+                            visible: showDetail.url !== ""
+                            Layout.fillWidth: true; spacing: 6
+                            Help { text: "This opens " + showDetail.url + " in your browser. Open only links that you trust." }
+                            RowLayout {
+                                spacing: 8
+                                ActionButton { text: "Open link"; kind: "primary"; onClicked: Qt.openUrlExternally(showDetail.url) }
+                                FramedButton { text: showDetail.copied ? "Copied URL" : "Copy URL"; iconName: "copy"; onClicked: { root.copyText(showDetail.url); showDetail.copied = true } }
+                                FramedButton { text: "Cancel"; onClicked: showDetail.linkIndex = -1 }
+                            }
+                        }
+                        Flow {   // our own project: edit, read GitHub again, remove
+                            visible: !!showDetail.p.own
+                            Layout.fillWidth: true; spacing: 8
+                            ActionButton { text: "Edit"; onClicked: root.showEdit = showDetail.p }
+                            ActionButton {
+                                text: "Refresh from GitHub"; iconName: "update"
+                                allowed: !!showDetail.p.repo && Date.now() - (showDetail.p.fetched_ms || 0) >= 600000
+                                onClicked: root.run("showcase_refresh", [showDetail.p.id])
+                            }
+                            ConfirmButton {
+                                text: "Remove"; kind: "danger"
+                                effect: "This project goes from the showcase for every member."
+                                confirmText: "Remove project"
+                                onConfirmed: root.run("showcase_remove", [showDetail.p.id], function () { root.showId = "" })
+                            }
+                        }
+                        Help {
+                            visible: !!showDetail.p.repo
+                            text: showDetail.p.fetch_error ? "GitHub could not be read: " + showDetail.p.fetch_error + ". The project is saved without it."
+                                : showDetail.p.fetched_ms ? "Read from github.com/" + showDetail.p.repo + " on " + root.when(showDetail.p.fetched_ms / 1000, "d MMM HH:mm") + "."
+                                : showDetail.p.own ? "GitHub is read in the background." : ""
+                        }
+                        GridLayout {
+                            Layout.fillWidth: true
+                            columns: root.compactRows ? 1 : 2; columnSpacing: root.gaps.gutter; rowSpacing: root.gaps.gutter
+                            ColumnLayout {
+                                Layout.alignment: Qt.AlignTop; Layout.fillWidth: true; Layout.preferredWidth: 115
+                                spacing: root.gaps.gutter
+                                Panel {
+                                    Heading { Layout.topMargin: 0; text: "About" }
+                                    Note {   // plain text only: a peer wrote it (or GitHub did)
+                                        text: showDetail.about || "No description yet."
+                                        color: showDetail.about ? root.t.fg : root.t.ph; font.italic: !showDetail.about
+                                    }
+                                }
+                                Panel {
+                                    Heading { Layout.topMargin: 0; text: "Built by" }
+                                    WhoChip {
+                                        text: root.who(showDetail.p.author || "", showDetail.p.author_name)
+                                        ident: showDetail.p.author || ""
+                                        Accessible.name: "Open the page of " + text
+                                        onClicked: root.showMember(showDetail.p.author)
+                                    }
+                                }
+                            }
+                            Panel {
+                                pad: 12
+                                Layout.alignment: Qt.AlignTop; Layout.fillWidth: true; Layout.preferredWidth: 100
+                                Cover {
+                                    Layout.fillWidth: true; Layout.preferredHeight: width * 9 / 16
+                                    radius: root.radii.card; border.color: root.t.bd
+                                    project: showDetail.p; monoSize: 56; decodeWidth: 1280
+                                    RoundMask { z: 2; behind: root.t.well }
+                                    Rectangle { z: 3; anchors.fill: parent; radius: root.radii.card; color: "transparent"; border.color: root.t.bd }
+                                }
+                            }
+                        }
+                    }
+
+                    // ---- the form for our own project ----
+                    ColumnLayout {
+                        id: showForm
+                        visible: showPage.editing
+                        Layout.fillWidth: true
+                        spacing: root.gaps.gutter
+                        readonly property var p: root.showEdit || ({})
+                        readonly property bool isNew: !p.id
+                        readonly property bool may: root.approved && (!isNew || !showPage.full)
+                        property var linkText: ({})   // what each link field holds, by kind
+                        function linkOf(k) { var l = (p.links || []).filter(function (x) { return x[0] === k })[0]; return l ? l[1] : "" }
+                        onPChanged: {
+                            formName.text = p.name || ""; formTag.text = p.tagline || ""; formDesc.text = p.description || ""
+                            formRepo.text = p.repo ? "github.com/" + p.repo : ""
+                        }
+                        function save() {
+                            var links = root.linkKinds.map(function (k) { return [k, String(showForm.linkText[k] || "").trim()] }).filter(function (l) { return l[1] !== "" })
+                            var form = { id: p.id || "", name: formName.text, tagline: formTag.text, description: formDesc.text, repo: formRepo.text, links: links }
+                            var was = p.id
+                            root.run("showcase_save", [JSON.stringify(form)], function () { root.showEdit = null; root.showId = was || "" })
+                        }
+                        LinkButton { text: "‹  Back"; Accessible.name: "Back without saving"; onClicked: root.showEdit = null }
+                        PageHead {
+                            title: showForm.isNew ? "Add a project" : "Edit project"
+                            lede: "The members of this site see it. Pukaar reads the description, the README and the preview card of the GitHub repository once, and again when you refresh."
+                        }
+                        Panel {
+                            pad: 26; spacing: 14
+                            Help { visible: !root.approved; text: root.showcase.why || "Only approved members can add projects. An admin has not approved you yet." }
+                            Help { visible: root.approved && showForm.isNew && showPage.full; text: showPage.fullText }
+                            FormRow {
+                                label: "Name"; sub: "required, up to 80 characters"
+                                FramedField { id: formName; Layout.fillWidth: true; enabled: showForm.may; maximumLength: 80; Accessible.name: "Project name" }
+                            }
+                            FormRow {
+                                label: "Tagline"; sub: "one line on what it does, up to 140 characters"
+                                FramedField { id: formTag; Layout.fillWidth: true; enabled: showForm.may; maximumLength: 140; Accessible.name: "Tagline" }
+                            }
+                            FormRow {
+                                label: "Description"; sub: "up to 1000 characters"
+                                FramedTextArea { id: formDesc; enabled: showForm.may; maxLength: 1000; boxHeight: 120; wrap: TextEdit.Wrap; name: "Description" }
+                            }
+                            FormRow {
+                                label: "GitHub repository"; sub: "optional"
+                                FramedField { id: formRepo; Layout.fillWidth: true; enabled: showForm.may; maximumLength: 200; placeholderText: "github.com/owner/repo"; Accessible.name: "GitHub repository" }
+                            }
+                            Heading { text: "Links" }
+                            Help { text: "Addresses that start with https://. Files are links too: nothing is uploaded." }
+                            Repeater {
+                                model: root.linkKinds
+                                delegate: FormRow {
+                                    id: linkRow
+                                    required property string modelData
+                                    label: root.linkMeta[modelData].title; compact: true
+                                    FramedField {
+                                        id: linkField
+                                        Layout.fillWidth: true; enabled: showForm.may; maximumLength: 200
+                                        placeholderText: "https://"; Accessible.name: linkRow.label + " link"
+                                        text: showForm.linkOf(linkRow.modelData)
+                                        onTextChanged: showForm.linkText[linkRow.modelData] = text
+                                        Connections { target: showForm; function onPChanged() { linkField.text = showForm.linkOf(linkRow.modelData) } }
+                                    }
+                                }
+                            }
+                            Flow {
+                                Layout.fillWidth: true; Layout.topMargin: 6; spacing: 8
+                                ActionButton { text: showForm.isNew ? "Add project" : "Save changes"; kind: "primary"; allowed: showForm.may && formName.text.trim() !== ""; onClicked: showForm.save() }
+                                FramedButton { text: "Cancel"; onClicked: root.showEdit = null }
+                                ConfirmButton {
+                                    visible: !showForm.isNew
+                                    text: "Remove"; kind: "danger"
+                                    effect: "This project goes from the showcase for every member."
+                                    confirmText: "Remove project"
+                                    onConfirmed: root.run("showcase_remove", [showForm.p.id], function () { root.showEdit = null; root.showId = "" })
                                 }
                             }
                         }

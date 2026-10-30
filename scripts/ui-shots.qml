@@ -229,8 +229,33 @@ Window {
                      threads: [thread(group, "Water team", { group: true, members: 3, pending: 0, unread: true }),
                                thread(keys.resident, names.resident), thread(keys.steward, names.steward)] }
         }
+        // showcase_list as ops.rs showcase_json shapes it: covers from a file (the Pukaar logo), monograms, and one with
+        // more links than a card shows.
+        function showcaseList() {
+            var p = function (id, name, tag, who, links, extra) {
+                return Object.assign({ id: id.repeat(32), name: name, tagline: tag, description: "", repo: "", links: links, about: "", readme: "",
+                    image: null, image_url: null, image_cid: null, fetched_ms: 0, fetch_error: null, author: keys[who], author_name: names[who],
+                    account: "acct", own: who === viewer }, extra || {})
+            }
+            var gh = function (r) { return ["code", "https://github.com/" + r] }
+            return { site: "Dhun Camp", mine: 2, max: 6, can_add: state !== "pending", saving: false, error: null,
+                     why: state === "pending" ? "Only approved members can add projects. An admin has not approved you yet." : null,
+                     projects: state === "pending" ? [] : [
+                p("a", "Pukaar", "A community accountability fixer where residents confirm the fix.", "admin", [["live", "https://pukaar.app"], gh("adysingh5711/pukaar")],
+                  { repo: "adysingh5711/pukaar", image_url: Qt.resolvedUrl("../public/brand/pukaar-logo-color.png"), image_cid: "zb1", fetched_ms: (now - 3600) * 1000,
+                    description: "Residents report what is broken and where. A steward picks it up, and the fix counts only when the person who reported it confirms it.\n\nEvery report is signed and kept on every device, so nothing goes missing." }),
+                p("b", "Pump log", "", "admin", [gh("asha/pump-log")], { repo: "asha/pump-log", about: "A log of every pump repair in the camp, with the parts used.",
+                  fetched_ms: (now - 7200) * 1000, fetch_error: "README: 404 Not Found" }),
+                p("c", "Persona-Guard", "", "steward", [["live", "https://persona-guard.app"], gh("disha/persona-guard"), ["paper", "https://arxiv.org/abs/2604.26360"]]),
+                p("d", "Bosphorus", "Lending market on the Logos Execution Zone: isolated markets, private owners, zero-knowledge proofs on your own GPU.", "resident",
+                  [gh("meera/bosphorus"), ["files", "https://drive.example.org/bosphorus"]]),
+                p("e", "Desci Collaboration", "Data collection for open research, part of unblock research.", "admin2",
+                  [gh("kiran/desci"), ["code", "https://github.com/kiran/desci-ui"], ["files", "https://f.example.org/1"], ["files", "https://f.example.org/2"], ["slides", "https://s.example.org"], ["paper", "https://p.example.org"]]),
+                p("f", "Awaaz", "Anonymous voice speak-up rooms on Logos Messaging. No accounts, no servers.", "resident", [["slides", "https://slides.example.org/awaaz"]])] }
+        }
         function reply(method, a) {
             switch (method) {
+            case "showcase_list": return showcaseList()
             case "chain_status": return { key: "ok", writes: [], waiting: 0, refresh_waiting: 0, balance_lepta: 2500000000, floor_lepta: 1046608, low_lepta: 2093216 }
             case "chat_threads": return chatThreads()
             case "chat_messages": return { messages: chats[a[0]] || [] }
@@ -282,6 +307,13 @@ Window {
             [800, 1400].forEach(function (w) { ["proof", "board", "history"].forEach(function (p) { out.push({ state: "resident", width: w, page: p, anchor: a }) }) })
         })
         ;[800, 1400].forEach(function (w) { out.push({ state: "admin", width: w, page: "places", rows: true, panels: confirmJobs }) })
+        // Showcase: the collection, a project's details, the form of our own project, and a joiner who waits.
+        ;[800, 1400].forEach(function (w) {
+            out.push({ state: "admin", width: w, page: "showcase" })
+            out.push({ state: "admin", width: w, page: "showcase", project: "a".repeat(32), tag: "details" })
+            out.push({ state: "admin", width: w, page: "showcase", edit: "a".repeat(32), tag: "form" })
+            out.push({ state: "pending", width: w, page: "showcase" })
+        })
         // Meetings: no new meeting (backup settings open), then with two people chosen, from the narrowest to a wide window.
         ;[800, 900, 1100, 1400, 1800].forEach(function (w) {
             out.push({ state: "admin", width: w, page: "meet", tag: "meetings" })
@@ -316,6 +348,9 @@ Window {
         else if (j.chat) { v.applyChat(logos.reply("chat_threads")); v.openChat(j.chat) }
         else if (j.page !== "first-run") v.openPage(j.page)
         v.meetGuests = (j.guests || []).map(function (w) { return logos.member(w) })
+        if (j.page === "showcase") v.showcase = logos.reply("showcase_list")
+        v.showId = j.project || ""
+        v.showEdit = j.edit ? v.showcase.projects.filter(function (p) { return p.id === j.edit })[0] : null
         if (j.page === "proof") v.checkpoint = logos.reply("checkpoint_now")
         var rows = find(v, "placesPage")
         if (rows) find(rows, "showRetired").checked = !!j.rows
