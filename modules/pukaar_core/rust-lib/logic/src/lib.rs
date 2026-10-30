@@ -20,6 +20,7 @@ pub mod profile;
 pub mod queue;
 pub mod reducer;
 pub mod rpc;
+pub mod showcase;
 pub mod store;
 pub mod sync;
 pub mod writes;

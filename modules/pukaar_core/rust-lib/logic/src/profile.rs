@@ -376,11 +376,16 @@ pub const MAX_CID: usize = 128;
 pub const MAX_INLINE_PROFILE: usize = 4096;
 
 impl Announce {
-    fn message(&self) -> Vec<u8> {
-        [ANNOUNCE_DOMAIN, &self.site, &self.author, &self.version.to_be_bytes(), &self.sha256, self.cid.as_bytes()].concat()
+    fn message(&self, domain: &[u8]) -> Vec<u8> {
+        [domain, &self.site, &self.author, &self.version.to_be_bytes(), &self.sha256, self.cid.as_bytes()].concat()
     }
 
     pub fn sign(author: &SigningKey, site: Key, version: u64, cid: &str, sha256: [u8; 32]) -> Announce {
+        Announce::sign_in(ANNOUNCE_DOMAIN, author, site, version, cid, sha256)
+    }
+
+    /// `sign` under another domain: the showcase announce (`showcase::ANNOUNCE_DOMAIN`) uses the same shape.
+    pub fn sign_in(domain: &[u8], author: &SigningKey, site: Key, version: u64, cid: &str, sha256: [u8; 32]) -> Announce {
         let mut a = Announce {
             site,
             author: author.verifying_key().to_bytes(),
@@ -389,7 +394,7 @@ impl Announce {
             sha256,
             sig: Vec::new(),
         };
-        a.sig = author.sign(&a.message()).to_bytes().to_vec();
+        a.sig = author.sign(&a.message(domain)).to_bytes().to_vec();
         a
     }
 
@@ -399,12 +404,16 @@ impl Announce {
     }
 
     pub fn verify(&self) -> Result<(), String> {
+        self.verify_in(ANNOUNCE_DOMAIN)
+    }
+
+    pub fn verify_in(&self, domain: &[u8]) -> Result<(), String> {
         if !self.well_formed() {
-            return Err("bad profile announce size".into());
+            return Err("bad announce size".into());
         }
         let vk = VerifyingKey::from_bytes(&self.author).map_err(|_| "bad author key")?;
         let sig = Signature::from_slice(&self.sig).map_err(|_| "bad signature bytes")?;
-        vk.verify_strict(&self.message(), &sig).map_err(|_| "bad profile announce signature".to_string())
+        vk.verify_strict(&self.message(domain), &sig).map_err(|_| "bad announce signature".to_string())
     }
 }
 
