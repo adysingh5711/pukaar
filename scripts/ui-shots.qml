@@ -36,6 +36,7 @@ Window {
         property string state: "none"
         property string anchor: "recent"     // site_info last_anchor: recent, never, stale or mismatch
         property bool former: false          // r2 was removed: their reports and timeline entries say so
+        property int count: 0                // showcase_list gives this many projects (the fixture's, repeated); 0 = as they are
         // Fixed within each half hour, so two runs in the same half hour give the same pixels.
         readonly property int now: Math.floor(Date.now() / 1800000) * 1800
         readonly property string site: "5173".repeat(16)
@@ -253,9 +254,13 @@ Window {
                   [gh("kiran/desci"), ["code", "https://github.com/kiran/desci-ui"], ["files", "https://f.example.org/1"], ["files", "https://f.example.org/2"], ["slides", "https://s.example.org"], ["paper", "https://p.example.org"]]),
                 p("f", "Awaaz", "Anonymous voice speak-up rooms on Logos Messaging. No accounts, no servers.", "resident", [["slides", "https://slides.example.org/awaaz"]])] }
         }
+        function sized(l, n) {
+            l.projects = Array.from({ length: n }, function (_, i) { return Object.assign({}, l.projects[i % l.projects.length], { id: (i + "z").repeat(16) }) })
+            return l
+        }
         function reply(method, a) {
             switch (method) {
-            case "showcase_list": return showcaseList()
+            case "showcase_list": return count ? sized(showcaseList(), count) : showcaseList()
             case "chain_status": return { key: "ok", writes: [], waiting: 0, refresh_waiting: 0, balance_lepta: 2500000000, floor_lepta: 1046608, low_lepta: 2093216 }
             case "chat_threads": return chatThreads()
             case "chat_messages": return { messages: chats[a[0]] || [] }
@@ -314,6 +319,8 @@ Window {
             out.push({ state: "admin", width: w, page: "showcase", edit: "a".repeat(32), tag: "form" })
             out.push({ state: "pending", width: w, page: "showcase" })
         })
+        // The grid with 1, 2, 3 and 7 projects, narrow to wide: three cards a row at most, a lone card a third wide.
+        ;[800, 1100, 1400].forEach(function (w) { [1, 2, 3, 7].forEach(function (n) { out.push({ state: "admin", width: w, page: "showcase", count: n, tag: n + "-projects" }) }) })
         // Meetings: no new meeting (backup settings open), then with two people chosen, from the narrowest to a wide window.
         ;[800, 900, 1100, 1400, 1800].forEach(function (w) {
             out.push({ state: "admin", width: w, page: "meet", tag: "meetings" })
@@ -348,6 +355,7 @@ Window {
         else if (j.chat) { v.applyChat(logos.reply("chat_threads")); v.openChat(j.chat) }
         else if (j.page !== "first-run") v.openPage(j.page)
         v.meetGuests = (j.guests || []).map(function (w) { return logos.member(w) })
+        logos.count = j.count || 0
         if (j.page === "showcase") v.showcase = logos.reply("showcase_list")
         v.showId = j.project || ""
         v.showEdit = j.edit ? v.showcase.projects.filter(function (p) { return p.id === j.edit })[0] : null

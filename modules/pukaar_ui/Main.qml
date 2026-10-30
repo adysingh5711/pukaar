@@ -210,6 +210,7 @@ Item {
     // Four board columns (160 each, 12 apart) + the 400 px pane, its 8 px gap and the content's 16 px
     // margins need 1116 px of content; below that the pane replaces the board instead of squeezing it.
     readonly property int columnsWidth: 4 * 160 + 3 * 12
+    readonly property int cardMin: 280   // the narrowest Showcase card; a row holds three at most
     readonly property bool narrow: width - sidebarWidth < columnsWidth + 8 + 400 + 2 * 16
 
     // ---- design tokens (design/06-harbor.html): the only place a colour or a size is spelled out ----
@@ -5961,15 +5962,19 @@ Item {
                         GridLayout {
                             id: showGrid
                             Layout.fillWidth: true
-                            columns: Math.max(1, Math.floor((width + root.gaps.gutter) / (280 + root.gaps.gutter)))
+                            // At most three a row, each a third of it (or a half, or the whole on a narrow window), never wider:
+                            // a lone card keeps its size instead of filling the row. Sized from the page's width, not the grid's,
+                            // which shrinks to the cards when none of them fills.
+                            readonly property real room: parent ? parent.width : 0
+                            columns: Math.min(3, Math.max(1, Math.floor((room + root.gaps.gutter) / (root.cardMin + root.gaps.gutter))))
                             columnSpacing: root.gaps.gutter; rowSpacing: root.gaps.gutter
                             Repeater {
                                 model: showPage.shown
                                 delegate: ShowcaseCard {
                                     required property var modelData
                                     project: modelData
-                                    Layout.fillWidth: true; Layout.fillHeight: true
-                                    Layout.preferredWidth: (showGrid.width - (showGrid.columns - 1) * root.gaps.gutter) / showGrid.columns
+                                    Layout.fillHeight: true
+                                    Layout.preferredWidth: (showGrid.room - (showGrid.columns - 1) * root.gaps.gutter) / showGrid.columns
                                     onClicked: root.openProject(modelData.id)
                                 }
                             }
@@ -6079,8 +6084,9 @@ Item {
                             Panel {
                                 pad: 12
                                 Layout.alignment: Qt.AlignTop; Layout.fillWidth: true; Layout.preferredWidth: 100
+                                Layout.maximumWidth: 2 * root.cardMin + root.gaps.gutter   // two cards wide at most, on a one-column page too
                                 Cover {
-                                    Layout.fillWidth: true; Layout.preferredHeight: width * 9 / 16
+                                    Layout.fillWidth: true; Layout.preferredHeight: width * 8.5 / 16
                                     radius: root.radii.card; border.color: root.t.bd
                                     project: showDetail.p; monoSize: 56; decodeWidth: 1280
                                     RoundMask { z: 2; behind: root.t.well }
