@@ -78,7 +78,7 @@ A card opens the project's page: its links in a fixed order (live demo, source c
 |---|---|
 | Who can add | Any approved member, up to six projects. A person who waits for approval sees the page with a plain explanation, and the form is off. Admins cannot hide projects in this version |
 | GitHub | From `github.com/owner/repo`, your app reads the repository description, the README (as plain text, at most 4000 bytes) and GitHub's preview card, from fixed GitHub addresses only. It never opens your demo, slides or paper links. If GitHub cannot be read, the project is saved anyway with the reason |
-| Cover | GitHub's preview card of the repository (PNG, JPEG or WebP, at most 200 KiB). A project with no repository has no cover |
+| Cover | An image file on your device that you name in the form, else GitHub's preview card of the repository (PNG, JPEG or WebP, at most 200 KiB); a refresh from GitHub never replaces your own image, and Use GitHub card instead goes back to the card |
 | Who sees it | Your projects travel as one signed file, sealed with the site key, in Logos Storage. Only members of the site can open it. Every change publishes a new version that replaces the older one |
 | How it travels | The file and each cover are in Logos Storage. A signed announce on Delivery tells the members, and a member who was offline asks for what it missed. Each app checks the SHA-256 and the signature, and accepts the file only from an active member whose key matches the chain |
 
