@@ -339,11 +339,12 @@ pub fn open(e: &Envelope, site_keys: &BTreeMap<u64, Key>) -> Result<Body, String
 /// One HTTP GET: (url, Accept header, most bytes to read). The module uses `github::get`, tests a fake.
 pub type Get<'a> = &'a dyn Fn(&str, &str, usize) -> Result<Vec<u8>, String>;
 
-/// What `fetch_github` found. `error` is the first failure: the project is saved anyway.
+/// What `fetch_github` found. `None` is a step that failed: the project keeps what it had. `error` is the first
+/// failure: the project is saved anyway.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Fetch {
-    pub about: String,
-    pub readme: String,
+    pub about: Option<String>,
+    pub readme: Option<String>,
     /// The bytes and the type of the GitHub card.
     pub image: Option<(Vec<u8>, &'static str)>,
     pub error: Option<String>,
@@ -363,11 +364,11 @@ pub fn fetch_github(get: Get, repo: &str) -> Fetch {
     match get(&format!("https://api.github.com/repos/{repo}"), "application/vnd.github+json", MAX_API)
         .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).map_err(|_| "GitHub sent no repository data".to_string()))
     {
-        Ok(v) => f.about = v["description"].as_str().map(|d| d.chars().filter(|c| !c.is_control()).take(MAX_ABOUT).collect::<String>().trim().to_string()).unwrap_or_default(),
+        Ok(v) => f.about = Some(v["description"].as_str().map(|d| d.chars().filter(|c| !c.is_control()).take(MAX_ABOUT).collect::<String>().trim().to_string()).unwrap_or_default()),
         Err(e) => fail(&mut f, format!("GitHub: {e}")),
     }
     match get(&format!("https://api.github.com/repos/{repo}/readme"), "application/vnd.github.raw", MAX_API) {
-        Ok(b) => f.readme = clean_readme(&b),
+        Ok(b) => f.readme = Some(clean_readme(&b)),
         Err(e) => fail(&mut f, format!("README: {e}")),
     }
     match get(&format!("https://opengraph.githubassets.com/1/{repo}"), "image/png,image/jpeg,image/webp", MAX_IMAGE + 1) {
@@ -522,7 +523,7 @@ mod tests {
             }
         };
         let f = fetch_github(&get, "https://github.com/asha/tap.git");
-        assert_eq!((f.about.as_str(), f.readme.as_str(), f.error.as_deref()), ("Fixes taps", "", Some("README: 404")));
+        assert_eq!((f.about.as_deref(), f.readme.as_deref(), f.error.as_deref()), (Some("Fixes taps"), None, Some("README: 404")));
         assert_eq!(f.image.unwrap().1, "image/png");
         assert_eq!(*urls.lock().unwrap(), ["https://api.github.com/repos/asha/tap", "https://api.github.com/repos/asha/tap/readme", "https://opengraph.githubassets.com/1/asha/tap"]);
         let svg = |_: &str, _: &str, _: usize| Ok(b"<svg/>".to_vec());

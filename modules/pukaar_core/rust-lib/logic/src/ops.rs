@@ -13,6 +13,7 @@ use crate::joinreq;
 use crate::lezkey::{derive_lez_secret, lez_account_id};
 use crate::node::{fingerprint, parse_id, Node};
 use crate::profile::{self, About};
+use crate::showcase::{self, Project, MAX_PROJECTS};
 use crate::sync::Wire;
 use crate::queue::{ApproveReq, Blob, Intent, Prof, ProfReq, Queue, RevokeReq, St, REQUEST_VALID_MS};
 use crate::rpc::{self, get_account, rank_name, Rpc};
@@ -450,6 +451,153 @@ pub fn place_edit(node: &Node, q: &mut Queue, req: Place, now: u64) -> Result<u6
         }
     };
     Ok(q.push(node.store.site, Intent::Places { ops: vec![op] }, St::Preparing, vec![], now))
+}
+
+// ---- showcase ----
+
+/// Why a member who waits for approval (or was removed) cannot add projects.
+pub const SHOWCASE_MEMBERS_ONLY: &str = "Only approved members can add projects. An admin has not approved you yet.";
+/// GitHub is asked again for one project at most this often.
+pub const REFRESH_EVERY_MS: u64 = 10 * 60 * 1000;
+
+/// Our newest list: the newest showcase job that did not fail, or the file that the fetchers read.
+pub fn own_showcase(node: &Node, q: &Queue) -> (u64, Vec<Project>) {
+    let read = node.showcase.get(&node.account).filter(|s| s.author == node.me()).map(|s| (s.version, s.projects.clone()));
+    let jobs = q.entries.iter().filter(|e| e.site == node.store.site && e.state != St::Rejected).filter_map(|e| match &e.intent {
+        Intent::PublishShowcase { version, projects, .. } => Some((*version, projects.clone())),
+        _ => None,
+    });
+    read.into_iter().chain(jobs).max_by_key(|(v, _)| *v).unwrap_or_default()
+}
+
+/// Queue a new version of the whole list. A job that has not asked GitHub yet is replaced, and this one asks for it.
+fn push_showcase(node: &Node, q: &mut Queue, projects: Vec<Project>, mut fetch: Vec<String>, now: u64) -> Result<u64, String> {
+    view(node)?.active(&node.me()).map_err(|_| SHOWCASE_MEMBERS_ONLY.to_string())?;
+    let projects = showcase::check(&showcase::Body { projects })?.projects;
+    let site = node.store.site;
+    q.entries.retain(|e| match &e.intent {
+        Intent::PublishShowcase { fetch: f, .. } if e.site == site && e.state == St::Preparing && !f.is_empty() && e.blobs.is_empty() => {
+            fetch.extend(f.iter().filter(|id| projects.iter().any(|p| p.id == **id)).cloned());
+            false
+        }
+        _ => true,
+    });
+    let announced = node.fetched.as_ref().and_then(|f| f.lock().unwrap().showcase_announce_of(&node.me())).map_or(0, |a| a.version);
+    q.showcase_version = q.showcase_version.max(own_showcase(node, q).0).max(announced) + 1;
+    fetch.dedup();
+    Ok(q.push(site, Intent::PublishShowcase { version: q.showcase_version, projects, fetch }, St::Preparing, vec![], now))
+}
+
+/// `showcase_save`: add a project (no `id`) or change one of ours. GitHub is asked when the repository is new or changed.
+pub fn showcase_save(node: &Node, q: &mut Queue, json: &str, now: u64) -> Result<u64, String> {
+    #[derive(serde::Deserialize)]
+    struct Form {
+        #[serde(default)]
+        id: String,
+        name: String,
+        #[serde(default)]
+        tagline: String,
+        #[serde(default)]
+        description: String,
+        #[serde(default)]
+        repo: String,
+        #[serde(default)]
+        links: Vec<showcase::Link>,
+    }
+    let f: Form = serde_json::from_str(json).map_err(|_| "a project needs a name, and links as [kind, address] pairs".to_string())?;
+    let (_, mut list) = own_showcase(node, q);
+    let repo = showcase::parse_repo(&f.repo)?;
+    let links = f.links.iter().filter(|(_, u)| !u.trim().is_empty()).cloned().collect();
+    let edit = Project { name: f.name, tagline: f.tagline, description: f.description, repo: repo.clone(), links, ..Default::default() };
+    let n = list.len();
+    let fetch = match list.iter_mut().find(|p| !f.id.is_empty() && p.id == f.id) {
+        Some(p) => {
+            let changed = p.repo != repo;
+            *p = Project { id: p.id.clone(), ..edit };
+            if changed {
+                // Another repository: what we fetched for the old one goes.
+                (p.about, p.readme, p.image, p.fetched_ms, p.fetch_error) = (String::new(), String::new(), None, 0, None);
+            }
+            if changed && !repo.is_empty() { vec![p.id.clone()] } else { vec![] }
+        }
+        None if !f.id.is_empty() => return Err("no such project of yours".into()),
+        None if n >= MAX_PROJECTS => return Err(format!("You have {MAX_PROJECTS} projects, the most allowed. Remove one to add another.")),
+        None => {
+            let id = showcase::new_id();
+            list.push(Project { id: id.clone(), ..edit });
+            if repo.is_empty() { vec![] } else { vec![id] }
+        }
+    };
+    push_showcase(node, q, list, fetch, now)
+}
+
+/// `showcase_remove`: the list without this project. The last one gone publishes an empty list.
+pub fn showcase_remove(node: &Node, q: &mut Queue, id: &str, now: u64) -> Result<u64, String> {
+    let (_, mut list) = own_showcase(node, q);
+    let n = list.len();
+    list.retain(|p| p.id != id);
+    if list.len() == n {
+        return Err("no such project of yours".into());
+    }
+    push_showcase(node, q, list, vec![], now)
+}
+
+/// `showcase_refresh`: ask GitHub again for one project, at most once per `REFRESH_EVERY_MS`.
+pub fn showcase_refresh(node: &Node, q: &mut Queue, id: &str, now: u64) -> Result<u64, String> {
+    let (_, list) = own_showcase(node, q);
+    let p = list.iter().find(|p| p.id == id).ok_or("no such project of yours")?;
+    if p.repo.is_empty() {
+        return Err("This project has no GitHub repository.".into());
+    }
+    if now.saturating_sub(p.fetched_ms) < REFRESH_EVERY_MS {
+        return Err("This project was refreshed less than 10 minutes ago. Try again later.".into());
+    }
+    let id = p.id.clone();
+    push_showcase(node, q, list, vec![id], now)
+}
+
+/// `showcase_list`: our projects first, then those of the other members. A cover is a file:// path to the blob on
+/// disk (`showcase_image` gives the same as a data: URI), or null while it has not arrived.
+pub fn showcase_json(node: &Node, q: &Queue) -> Value {
+    let me = node.me();
+    let (_, mine) = own_showcase(node, q);
+    let dir = node.fetched.as_ref().and_then(|f| f.lock().unwrap().dir().map(std::path::Path::to_path_buf));
+    let cover = |p: &Project| {
+        let i = p.image.as_ref()?;
+        let path = dir.as_ref()?.join("blobs").join(&i.cid);
+        (!i.cid.is_empty() && path.exists()).then(|| format!("file://{}", path.display()))
+    };
+    let row = |p: &Project, author: &Key, user: &Key| {
+        let mut v = json!(p);
+        v["image_url"] = cover(p).into();
+        v["image_cid"] = p.image.as_ref().map(|i| i.cid.clone()).into();
+        v["author"] = hex::encode(author).into();
+        v["author_name"] = node.names.get(author).cloned().into();
+        v["account"] = b58(user).into();
+        v["own"] = (*author == me).into();
+        v
+    };
+    let others = node.showcase.iter().filter(|(u, _)| **u != node.account).flat_map(|(u, s)| s.projects.iter().map(move |p| (p, s.author, *u)));
+    let projects: Vec<Value> = mine.iter().map(|p| row(p, &me, &node.account)).chain(others.map(|(p, a, u)| row(p, &a, &u))).collect();
+    let open = |e: &&crate::queue::Entry| e.site == node.store.site && matches!(e.intent, Intent::PublishShowcase { .. });
+    let last = q.entries.iter().rfind(open);
+    let member = view(node).is_ok_and(|v| v.active(&me).is_ok());
+    json!({
+        "site": node.config.name, "projects": projects, "mine": mine.len(), "max": MAX_PROJECTS,
+        "can_add": member && mine.len() < MAX_PROJECTS, "why": if member { Value::Null } else { SHOWCASE_MEMBERS_ONLY.into() },
+        "saving": last.is_some_and(|e| !matches!(e.state, St::Done | St::Rejected)),
+        "error": last.filter(|e| e.state == St::Rejected).and_then(|e| e.reason.clone()),
+    })
+}
+
+/// `showcase_image`: a cover that a showcase names, as a data: URI, after its SHA-256 is checked again.
+pub fn showcase_image(node: &Node, q: &Queue, cid: &str) -> Result<String, String> {
+    let (_, mine) = own_showcase(node, q);
+    let all = mine.iter().chain(node.showcase.values().flat_map(|s| s.projects.iter()));
+    let i = all.filter_map(|p| p.image.as_ref()).find(|i| i.cid == cid).ok_or("no such cover")?;
+    let sha: Key = hex::decode(&i.sha256).ok().and_then(|b| b.try_into().ok()).ok_or("bad cover hash")?;
+    let bytes = node.fetched.as_ref().and_then(|f| f.lock().unwrap().cached(cid, &sha)).ok_or("the cover has not arrived yet")?;
+    Ok(showcase::data_uri(&i.mime, &bytes))
 }
 
 // ---- batches and status ----

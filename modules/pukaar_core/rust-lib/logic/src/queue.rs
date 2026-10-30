@@ -22,6 +22,7 @@ use crate::fetch::{Details, Places, SharedFetched, Store};
 use crate::joinreq;
 use crate::lezkey::{derive_lez_secret, lez_account_id};
 use crate::profile::{self, Announce, MAX_INLINE_PROFILE};
+use crate::showcase::{self, Project};
 use crate::rpc::{balance, claim_ms, clock_ms, get_account, last_block, lez, Rpc, SharedChain, FLOOR_LEPTA};
 use crate::sync::{Wire, WriteKind};
 use crate::writes::{self, Ctx, PlaceOp, Pointed, SuperOp, Tx};
@@ -158,6 +159,9 @@ pub enum Intent {
         #[serde(default)]
         private: bool,
     },
+    /// Not a chain write: fetch GitHub for the projects in `fetch`, upload their covers, then seal the whole list,
+    /// upload it and send the announce. A failed fetch is noted in the project, never an error.
+    PublishShowcase { version: u64, projects: Vec<Project>, fetch: Vec<String> },
 }
 
 impl Intent {
@@ -173,7 +177,7 @@ impl Intent {
             Details { .. } | Places { .. } => WriteKind::SetSite,
             SuperAdd(_) | SuperRemove(_) | SuperTransfer(_) => WriteKind::SuperAdmin,
             Anchor { .. } => WriteKind::Anchor,
-            Backup { .. } | Publish { .. } => return None,
+            Backup { .. } | Publish { .. } | PublishShowcase { .. } => return None,
         })
     }
 
@@ -194,6 +198,7 @@ impl Intent {
             Anchor { .. } => "anchor",
             Backup { .. } => "backup",
             Publish { .. } => "profile",
+            PublishShowcase { .. } => "showcase",
         }
     }
 
@@ -279,7 +284,7 @@ impl Intent {
             Anchor { .. } => r.anchored.is_some(),
             // Our pointer already holds this CID (a repeat of the send after a restart).
             Backup { cid, .. } => r.backup.as_ref().is_some_and(|b| b.cid == *cid),
-            Publish { .. } => false,
+            Publish { .. } | PublishShowcase { .. } => false,
         }
     }
 }
@@ -404,6 +409,9 @@ pub struct Queue {
     pub last_anchor: Option<AnchorNote>,
     /// The highest profile version that we gave out.
     pub profile_version: u64,
+    /// The highest showcase version that we gave out.
+    #[serde(default)]
+    pub showcase_version: u64,
     #[serde(skip)]
     pub key: KeyState,
     #[serde(skip)]
@@ -869,6 +877,10 @@ fn upload_all(env: &Env, e: &mut Entry) -> Result<bool, String> {
 }
 
 fn prepare(env: &Env, e: &mut Entry) -> Result<(), String> {
+    // Its files are made in steps, so it does not go through the shared path below.
+    if let Intent::PublishShowcase { version, projects, fetch } = e.intent.clone() {
+        return prepare_showcase(env, e, projects, version, fetch);
+    }
     if e.blobs.is_empty() {
         match e.intent.clone() {
             Intent::Details { reasons } => {
@@ -991,6 +1003,62 @@ fn prepare_publish(env: &Env, e: &mut Entry, body: profile::Body, version: u64) 
     Ok(())
 }
 
+/// The showcase in three steps, each kept in the entry so that a retry does not repeat it: fetch GitHub for the
+/// projects in `fetch` (once, a failure is noted in the project and the job goes on), upload the covers, then seal
+/// the list under the site key, upload it and announce it.
+fn prepare_showcase(env: &Env, e: &mut Entry, mut projects: Vec<Project>, version: u64, fetch: Vec<String>) -> Result<(), String> {
+    let site = env.chain.lock().unwrap().snapshot().0.ok_or("waiting for the chain")?;
+    let Some(site_key) = env.fetched.lock().unwrap().site_keys().get(&site.key_epoch).copied() else {
+        // The queue moves one entry at a time: do not hold the chain writes behind us for long.
+        if env.now_ms.saturating_sub(e.since_ms) > 60_000 {
+            e.reject("the site key has not arrived yet: try again in a minute", env.now_ms);
+            return Ok(());
+        }
+        return Err("waiting for the site key".into());
+    };
+    if !fetch.is_empty() {
+        for p in projects.iter_mut().filter(|p| fetch.contains(&p.id) && !p.repo.is_empty()) {
+            let f = showcase::fetch_github(env.http, &p.repo);
+            (p.fetched_ms, p.fetch_error) = (env.now_ms, f.error);
+            p.about = f.about.unwrap_or(std::mem::take(&mut p.about));
+            p.readme = f.readme.unwrap_or(std::mem::take(&mut p.readme));
+            if let Some((bytes, mime)) = f.image {
+                p.image = Some(showcase::Image { cid: String::new(), sha256: hex::encode(sha256(&bytes)), mime: mime.into() });
+                e.blobs.push(Blob::new(bytes));
+            }
+        }
+        e.intent = Intent::PublishShowcase { version, projects: projects.clone(), fetch: vec![] };
+    }
+    let no_cid = |p: &Project| p.image.as_ref().is_some_and(|i| i.cid.is_empty());
+    if projects.iter().any(no_cid) {
+        if !upload_all(env, e)? {
+            return Ok(()); // given up after five tries
+        }
+        for p in &mut projects {
+            if let Some(i) = p.image.as_mut().filter(|i| i.cid.is_empty()) {
+                i.cid = e.blobs.iter().find(|b| hex::encode(sha256(&b.bytes)) == i.sha256).and_then(|b| b.cid.clone()).unwrap_or_default();
+            }
+            if no_cid(p) {
+                p.image = None;
+            }
+        }
+        e.blobs.clear();
+        e.intent = Intent::PublishShowcase { version, projects: projects.clone(), fetch: vec![] };
+    }
+    if e.blobs.is_empty() {
+        let file = showcase::build(env.key, &e.site, &env.me(), version, site.key_epoch, &showcase::Body { projects }, &site_key)?;
+        e.blobs = vec![Blob::new(showcase::to_bytes(&file))];
+    }
+    if upload_all(env, e)? {
+        let b = &e.blobs[0];
+        let a = Announce::sign_in(showcase::ANNOUNCE_DOMAIN, env.key, e.site, version, b.cid.as_deref().unwrap_or(""), sha256(&b.bytes));
+        env.fetched.lock().unwrap().note_showcase(a.clone());
+        (env.broadcast)(Wire::ShowcaseAnnounce(a));
+        e.to(St::Done, env.now_ms);
+    }
+    Ok(())
+}
+
 // ---- Queued: build and send ----
 
 fn build(ctx: &Ctx, e: &Entry, r: &Reads) -> Result<Tx, String> {
@@ -1024,7 +1092,7 @@ fn build(ctx: &Ctx, e: &Entry, r: &Reads) -> Result<Tx, String> {
         Intent::SuperTransfer(t) => writes::super_admin(ctx, SuperOp::Transfer, *t),
         Intent::Anchor { heads_root, n_events, signer } => writes::anchor(ctx, *heads_root, *n_events, *signer),
         Intent::Backup { cid, sha } => writes::set_backup(ctx, cid, *sha),
-        Intent::Publish { .. } => return Err("a profile is no chain write".into()),
+        Intent::Publish { .. } | Intent::PublishShowcase { .. } => return Err("a profile is no chain write".into()),
     })
 }
 

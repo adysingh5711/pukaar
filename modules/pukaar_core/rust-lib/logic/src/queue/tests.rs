@@ -98,6 +98,7 @@ impl Store for FakeStore {
 }
 
 type SendHook = Box<dyn Fn(&Tx) + Send>;
+pub(crate) type FakeGet = dyn Fn(&str, &str, usize) -> Result<Vec<u8>, String> + Send + Sync;
 
 pub(crate) struct FakeWriter {
     import: Mutex<Result<(), String>>,
@@ -141,7 +142,7 @@ pub(crate) struct World {
     pub(crate) q: Mutex<Queue>,
     pub(crate) dir: std::path::PathBuf,
     /// The fake GitHub: (url, accept, cap) -> bytes.
-    pub(crate) http: Box<dyn Fn(&str, &str, usize) -> Result<Vec<u8>, String> + Send + Sync>,
+    pub(crate) http: Box<FakeGet>,
 }
 
 impl Drop for World {
@@ -1115,4 +1116,34 @@ fn a_backup_that_the_chain_holds_already_is_not_sent_and_waits_for_funds_like_an
     w.tick(T0 + 5_000);
     assert_eq!((w.entry(id).state, w.sent().len()), (St::Queued, 0));
     assert!(w.entry(id).reason.unwrap().starts_with(SHORT_OF_FUNDS));
+}
+
+#[test]
+fn a_showcase_project_saves_when_github_fails_and_a_cover_goes_up_before_the_file() {
+    use crate::showcase::{self, Project};
+    let mut w = World::new();
+    crate::rpc::refresh(&w.chain, &*w.rpc);
+    crate::fetch::fetch_cycle(&*w.store, &w.chain, &w.fetched, &w.key); // our site key, from the keyring
+    let p = Project { id: showcase::new_id(), name: "Tap".into(), repo: "asha/tap".into(), ..Default::default() };
+    let publish = |w: &World, version: u64| {
+        let id = w.push(Intent::PublishShowcase { version, projects: vec![p.clone()], fetch: vec![p.id.clone()] }, St::Preparing, vec![]);
+        w.tick(T0 + 1_000);
+        assert_eq!(w.entry(id).state, St::Done);
+        let Some(Wire::ShowcaseAnnounce(a)) = w.out.lock().unwrap().pop() else { panic!("a showcase announce") };
+        assert!(a.verify_in(showcase::ANNOUNCE_DOMAIN).is_ok() && a.version == version);
+        let file = showcase::from_bytes(&w.store.get(&a.cid)).unwrap();
+        showcase::open(&file, &w.fetched.lock().unwrap().site_keys()).unwrap().projects.remove(0)
+    };
+    // GitHub is down: the project is saved with the reason.
+    let got = publish(&w, 1);
+    assert_eq!((got.name.as_str(), got.fetch_error.as_deref(), got.image.is_none()), ("Tap", Some("GitHub: offline"), true));
+    // GitHub answers: the cover is in Storage under the CID and the SHA-256 that the file names.
+    let png = [&b"\x89PNG\r\n\x1a\n"[..], &[1; 32]].concat();
+    let card = png.clone();
+    w.http = Box::new(move |url, _, _| Ok(if url.contains("opengraph") { card.clone() } else { br#"{"description":"Fixes taps"}"#.to_vec() }));
+    let got = publish(&w, 2);
+    let img = got.image.unwrap();
+    assert_eq!((got.about.as_str(), got.fetch_error, img.mime.as_str()), ("Fixes taps", None, "image/png"));
+    assert_eq!((w.store.get(&img.cid), img.sha256), (png.clone(), hex::encode(sha256(&png))));
+    assert!(w.sent().is_empty(), "a showcase is no chain write");
 }

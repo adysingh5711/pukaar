@@ -648,6 +648,7 @@ fn the_new_wire_message_is_appended_and_old_ones_keep_their_bytes() {
     assert_eq!(tag(Wire::BlobChunk { cid: "c".into(), sha256: [0; 32], index: 0, total: 1, bytes: vec![1] }), 7);
     let d = Wire::JoinDecline { site: [1; 32], request_id: [2; 32], admin: [3; 32], sig: vec![4; 64] }.encode();
     assert_eq!((d[0], d.len()), (8, 1 + 3 * 32 + 1 + 64));
+    assert_eq!(tag(Wire::ShowcaseReq(vec![])), 15);
 }
 
 // ---- O5: a staff name carries the signature of an admin ----
@@ -1024,4 +1025,39 @@ fn a_file_that_does_not_match_the_chain_hash_is_refused() {
     assert_eq!(src.verify(b"good".to_vec()), Ok(b"good".to_vec()));
     assert!(src.verify(b"evil".to_vec()).unwrap_err().contains("does not match"));
     assert_eq!(BackupSource { cid: "c".into(), sha: None }.verify(b"any".to_vec()), Ok(b"any".to_vec()));
+}
+
+#[test]
+fn only_an_active_member_adds_projects_and_the_caps_hold() {
+    let w = World::new();
+    let mut q = locked(&w);
+    let form = |name: &str| json!({ "name": name, "repo": "https://github.com/asha/tap", "links": [["live", "https://tap.dev"], ["code", ""]] }).to_string();
+    assert_eq!(showcase_save(&node(&w, 9), &mut q, &form("Tap"), NOW).unwrap_err(), SHOWCASE_MEMBERS_ONLY, "a joiner who waits");
+    let n = node(&w, 1);
+    let id = showcase_save(&n, &mut q, &form("Tap"), NOW).unwrap();
+    let Some(Intent::PublishShowcase { version, projects, fetch }) = q.entries.iter().find(|e| e.id == id).map(|e| e.intent.clone()) else { panic!() };
+    assert_eq!((version, projects[0].repo.as_str(), projects[0].links.len(), fetch, ), (1, "asha/tap", 1, vec![projects[0].id.clone()]));
+    // A second save before the first asked GitHub replaces it and keeps its fetch.
+    let pid = projects[0].id.clone();
+    let edit = json!({ "id": pid, "name": "Tap 2", "repo": "asha/tap" }).to_string();
+    showcase_save(&n, &mut q, &edit, NOW).unwrap();
+    let jobs: Vec<_> = q.entries.iter().filter_map(|e| match &e.intent { Intent::PublishShowcase { version, fetch, .. } => Some((*version, fetch.clone())), _ => None }).collect();
+    assert_eq!(jobs, vec![(2, vec![pid.clone()])]);
+    for i in 0..5 {
+        showcase_save(&n, &mut q, &form(&format!("P{i}")), NOW).unwrap();
+    }
+    assert!(showcase_save(&n, &mut q, &form("Seventh"), NOW).unwrap_err().contains("the most allowed"));
+    let r = showcase_refresh(&n, &mut q, &pid, NOW).unwrap();
+    // The worker asked GitHub at NOW: the next refresh within 10 minutes is refused.
+    if let Some(Intent::PublishShowcase { projects, fetch, .. }) = q.entries.iter_mut().find(|e| e.id == r).map(|e| &mut e.intent) {
+        projects.iter_mut().for_each(|p| p.fetched_ms = NOW);
+        fetch.clear();
+    }
+    assert!(showcase_refresh(&n, &mut q, &pid, NOW + 60_000).unwrap_err().contains("less than 10 minutes"));
+    showcase_refresh(&n, &mut q, &pid, NOW + REFRESH_EVERY_MS).unwrap();
+    showcase_remove(&n, &mut q, &pid, NOW).unwrap();
+    assert_eq!(own_showcase(&n, &q).1.len(), 5);
+    assert!(showcase_remove(&n, &mut q, &pid, NOW).is_err());
+    let v = showcase_json(&n, &q);
+    assert_eq!((v["mine"].as_u64(), v["can_add"].as_bool(), v["projects"][0]["own"].as_bool()), (Some(5), Some(true), Some(true)));
 }
