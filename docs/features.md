@@ -32,6 +32,7 @@ Pukaar takes that power away from the operator. The site keeps the whole record,
 | Report and track | Home page, Issue Tracker, a report form with a grouped places list, the staff workflow and two-key closure |
 | People and roles | Join with the site id, fingerprint approval, named staff, super admins with admin notices, profiles |
 | Talk | Private chat, one to one and in groups, with unread dots. Meetings for up to eight people with free or busy times, reminders and an encrypted backup. See [Talk it through](#talk-it-through-in-the-same-app) |
+| Showcase | Up to six projects per member, with a cover, links and the GitHub description and README. See [Showcase](#showcase-what-members-built) |
 | Notices | A notifications panel |
 | Places | A table of places with status and open issues, with search and a group filter |
 | Safety | Identity backup, the Integrity page, nothing ever deleted |
@@ -50,8 +51,9 @@ The full list is below.
 - **Super admins and admin notices:** the site creator's key is the first super admin. A site has at most two. A super admin can add a second super admin, remove the other one, or transfer the role. Nobody can revoke a super admin or change their role. Only super admins grant or change admins. A super admin can move an admin to steward or remove them after a notice (now, 1, 7 or 30 days, or a custom time). A super admin can also cancel a notice. A deadline in the past counts as now. The admin keeps admin powers until the deadline. At the deadline every peer treats that person as the new role and rejects their later admin actions. A staff member's app seals the notice by itself 10 minutes after the deadline, which also defeats backdated events.
 - **Private chat with groups:** members message each other one to one or in groups, with a member list, unread dots on the Messages tab and on chat rows, and a Message action on People rows and member pages. A group recovers when a member restarts. A person who joins a group later does not see earlier messages.
 - **Meetings:** propose a time to one member or up to eight. Each person answers on their own. A meeting is confirmed when everyone has answered and at least one accepts. Set a custom length, start time and reminder lead, see who is free or busy, add a description, and leave a meeting. Meeting data is backed up in encrypted form on Logos Storage, and the chain keeps a pointer so you can restore it.
+- **Showcase:** each approved member adds up to six projects: a name, a tagline, a description, a GitHub repository and links (live demo, source code, slides, paper, files; every one an https link). Pukaar reads the repository's description, README and preview card once, and again on Refresh (at most every 10 minutes). Only members of the site see the projects. See [Showcase](#showcase-what-members-built).
 - **Notifications panel:** app notices wait in one panel that closes when you click outside it. Info notices expire.
-- **Navigation:** Home, Issue Tracker, Report, History, People, Messages, Meetings and Places for every member. The admin also sees a count of people waiting on People. A member who waits for approval cannot report, meet or message yet, and sees one banner in place of those controls.
+- **Navigation:** Home, Issue Tracker, Report, History, People, Messages, Meetings, Showcase and Places for every member. The admin also sees a count of people waiting on People. A member who waits for approval cannot report, meet or message yet, and sees one banner in place of those controls.
 - **Site setup:** the admin creates a site from a guided form: site name, their own name, editable categories, and a places table that starts empty (or from the Dhun sample). Service rules (acknowledge and fix targets in hours, open reports per person) are plain fields with explanations.
 - **Places:** every member sees the places in a table with their status and open issues, with search and a group filter. Only the admin adds places and can **edit** a place's name or group (its code never changes). A place in use can be **retired** (blocked while it has open issues), and a retired place offers "Report as Other at this spot". A place nobody ever reported can be **removed**: it is hidden from every list, like a retired place. The admin can **restore** a retired or removed place. Retire, remove and restore each ask for a reason. A duplicate code is refused, and the core rejects place changes from anyone but the admin.
 - **Profile:** the "you" block in the sidebar opens a page with your name, your identity backup, the site id to invite someone, your reports and "Leave this site". Each member also has a profile with a bio, experience and up to four links. A privacy switch hides these from other members.
@@ -61,6 +63,24 @@ The full list is below.
 - **One identity, one device:** your key is your identity, with one membership and one role for you in each site. Run it on one device at a time; a restored identity waits for its own history before it can act.
 
 </details>
+
+## Showcase: what members built
+
+![Showcase page with a grid of project cards, a search field and the All, Live demo and Slides filter](../public/images/17-showcase.png)
+
+The Showcase page is a grid of the projects of the site's members. Each card shows the cover, the project name, two lines of tagline (or the GitHub description) and an icon for each kind of link. Search by name, tagline or member, or show only the projects with a live demo or with slides. A project with no cover shows its initials on a coloured tile.
+
+![A project's page with its links, the About text, who built it and the cover](../public/images/18-showcase-details.png)
+
+A card opens the project's page: its links in a fixed order (live demo, source code, slides, paper, files), the About text (the description, or else the README from GitHub), the member who built it and the cover. A link opens only after you confirm it, like the links on a member's page. On your own project you can edit it, refresh it from GitHub and remove it.
+
+| Part | How it works |
+|---|---|
+| Who can add | Any approved member, up to six projects. A person who waits for approval sees the page with a plain explanation, and the form is off. Admins cannot hide projects in this version |
+| GitHub | From `github.com/owner/repo`, your app reads the repository description, the README (as plain text, at most 4000 bytes) and GitHub's preview card, from fixed GitHub addresses only. It never opens your demo, slides or paper links. If GitHub cannot be read, the project is saved anyway with the reason |
+| Cover | GitHub's preview card of the repository (PNG, JPEG or WebP, at most 200 KiB). A project with no repository has no cover |
+| Who sees it | Your projects travel as one signed file, sealed with the site key, in Logos Storage. Only members of the site can open it. Every change publishes a new version that replaces the older one |
+| How it travels | The file and each cover are in Logos Storage. A signed announce on Delivery tells the members, and a member who was offline asks for what it missed. Each app checks the SHA-256 and the signature, and accepts the file only from an active member whose key matches the chain |
 
 ## Talk it through, in the same app
 
