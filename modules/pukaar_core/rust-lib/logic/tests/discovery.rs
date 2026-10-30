@@ -618,3 +618,43 @@ fn a_flood_of_announce_requests_gets_few_answers_and_junk_is_refused() {
     assert!(Wire::decode(&Wire::AnnounceReq(too_many.clone()).encode()).is_none());
     assert!(Wire::decode(&Wire::ShowcaseReq(too_many).encode()).is_none());
 }
+
+#[test]
+fn a_showcase_reaches_another_member_with_its_cover_and_a_newer_version_replaces_it() {
+    use pukaar_logic::showcase::{self, Image, Project, ANNOUNCE_DOMAIN};
+    let w = World::new(&TRIO, &[seat(1), seat(2), seat(3)], &details());
+    let (mut n2, c2, f2) = w.node(2);
+    let (mut n3, c3, f3) = w.node(3);
+    w.sync(&mut n2, &c2, &f2);
+    w.sync(&mut n3, &c3, &f3);
+    // Member 2 puts a cover and the sealed file in Storage and announces the file.
+    let cover = [&b"\x89PNG\r\n\x1a\n"[..], &[7; 64]].concat();
+    let (img_cid, img_sha) = w.put(&cover);
+    let p = Project { id: showcase::new_id(), name: "Tap".into(), image: Some(Image { cid: img_cid.clone(), sha256: hex::encode(img_sha), mime: "image/png".into() }), ..Default::default() };
+    let publish = |user: AccountId, version: u64, projects: Vec<Project>| {
+        let e = showcase::build(&sk(2), &SITE, &user, version, 1, &showcase::Body { projects }, &w.keys[&1]).unwrap();
+        let (cid, sha) = w.put(&showcase::to_bytes(&e));
+        Announce::sign_in(ANNOUNCE_DOMAIN, &sk(2), SITE, version, &cid, sha)
+    };
+    let a1 = publish(acct(2), 1, vec![p.clone()]);
+    assert!(n2.on_showcase_announce(a1.clone()));
+    // Member 3 missed the announce: its ShowcaseReq brings it from member 2 (an admin always answers).
+    let asks = n2.on_showcase_req(&n3.showcase_req().unwrap(), 0);
+    let [Wire::ShowcaseAnnounce(got)] = &asks[..] else { panic!("one showcase announce") };
+    assert!(!n3.on_announce(got.clone()), "a showcase announce is no profile announce");
+    assert!(n3.on_showcase_announce(got.clone()));
+    w.sync(&mut n3, &c3, &f3);
+    let shown = &n3.showcase[&acct(2)];
+    assert_eq!((shown.version, shown.projects[0].name.as_str()), (1, "Tap"));
+    assert!(f3.lock().unwrap().cached(&img_cid, &img_sha).is_some(), "the cover came in the next round");
+    // A stranger's announce is not kept, and a file of member 3 signed by member 2 is not shown.
+    assert!(!n3.on_showcase_announce(Announce::sign_in(ANNOUNCE_DOMAIN, &sk(9), SITE, 1, "zbx", [1; 32])));
+    // The newer version (all projects removed) replaces the older one.
+    assert!(n3.on_showcase_announce(publish(acct(2), 2, vec![])));
+    w.sync(&mut n3, &c3, &f3);
+    assert!(n3.showcase[&acct(2)].projects.is_empty());
+    assert!(n3.on_showcase_announce(publish(acct(3), 3, vec![p])));
+    w.sync(&mut n3, &c3, &f3);
+    assert!(n3.showcase[&acct(2)].projects.is_empty(), "the file names another member: the older one stays");
+    assert!(info(&n3)["storage"]["error"].as_str().unwrap().contains("does not match its announce"));
+}

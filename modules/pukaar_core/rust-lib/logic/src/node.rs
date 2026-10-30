@@ -6,7 +6,7 @@ use crate::event::{
     decode, sign, Body, DecodeError, Event, Id, Key, Location, Unsigned, MAX_EVENT_BYTES, MAX_TEXT,
     VERSION,
 };
-use crate::fetch::SharedFetched;
+use crate::fetch::{SharedFetched, Shown};
 use crate::lezkey::{derive_lez_secret, lez_account_id};
 use crate::profile::{About, Announce};
 use crate::reducer::{issue_of, reduce, Config, Issue, RoleFn, State, Status};
@@ -74,6 +74,8 @@ pub struct Node {
     pub signed: std::collections::BTreeSet<Key>,
     /// The text of each removal reason, by the SHA-256 of the text (from details.json).
     pub reasons: BTreeMap<Key, String>,
+    /// The showcase of each active member, by LEZ account (from the showcase files).
+    pub showcase: BTreeMap<Key, Shown>,
     /// What the Storage fetchers learned, and the version of it that we copied last.
     pub fetched: Option<SharedFetched>,
     fetched_version: u64,
@@ -97,6 +99,7 @@ impl Node {
             about: BTreeMap::new(),
             signed: Default::default(),
             reasons: BTreeMap::new(),
+            showcase: BTreeMap::new(),
             fetched: None,
             fetched_version: 0,
         }
@@ -138,6 +141,7 @@ impl Node {
         self.about = f.about.clone();
         self.signed = f.signed.clone();
         self.reasons = f.reasons.clone();
+        self.showcase = f.showcase.clone();
     }
 
     /// A join request from Delivery names the LEZ account of a user. Read it from the chain, so a
@@ -160,6 +164,27 @@ impl Node {
     /// approval. True when the file was new and genuine.
     pub fn on_profile_blob(&self, a: Announce, file: Vec<u8>) -> bool {
         a.site == self.store.site && self.fetched.as_ref().is_some_and(|f| f.lock().unwrap().note_blob(a, file))
+    }
+
+    /// A showcase announce from Delivery: kept for the fetchers when it is for this site, from an active member,
+    /// and signed. True when it was kept.
+    pub fn on_showcase_announce(&self, a: Announce) -> bool {
+        a.site == self.store.site && self.approved_keys().contains(&a.author) && self.fetched.as_ref().is_some_and(|f| f.lock().unwrap().note_showcase(a))
+    }
+
+    /// `announce_req` for the showcase announces.
+    #[must_use]
+    pub fn showcase_req(&self) -> Option<crate::sync::Wire> {
+        Some(crate::sync::Wire::ShowcaseReq(self.fetched.as_ref()?.lock().unwrap().showcase_list()))
+    }
+
+    /// `on_announce_req` for a `ShowcaseReq`: one `ShowcaseAnnounce` for each that the sender lacks.
+    pub fn on_showcase_req(&self, w: &crate::sync::Wire, minute: u64) -> Vec<crate::sync::Wire> {
+        let (Some(f), crate::sync::Wire::ShowcaseReq(theirs)) = (&self.fetched, w) else { return vec![] };
+        if !self.answers(w, minute) {
+            return vec![];
+        }
+        f.lock().unwrap().answer_showcase(theirs)
     }
 
     /// The request that a node sends when it comes online and now and then: the announces that it holds.

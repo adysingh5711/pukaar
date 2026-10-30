@@ -18,6 +18,7 @@
 use crate::event::{sha256, Key, Location};
 use crate::persist;
 use crate::profile::{self, About, Announce, MAX_INLINE_PROFILE};
+use crate::showcase::{self, Project};
 use crate::sync::{Wire, BLOB_CHUNK, MAX_CHUNKS, MAX_FALLBACK};
 use crate::reducer::Config;
 use crate::rpc::{refresh, Rpc, SharedChain};
@@ -159,6 +160,15 @@ impl Places {
     }
 }
 
+/// The newest showcase that we read of one member.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shown {
+    /// The Pukaar key of the author (the chain `Member.pukaar_key`).
+    pub author: Key,
+    pub version: u64,
+    pub projects: Vec<Project>,
+}
+
 /// The chunks of one file that arrived so far.
 struct Partial {
     total: u16,
@@ -182,6 +192,8 @@ pub struct Fetched {
     pub signed: BTreeSet<Key>,
     /// The removal reasons, by SHA-256 of the text.
     pub reasons: BTreeMap<Key, String>,
+    /// The showcase of each active member, by LEZ account.
+    pub showcase: BTreeMap<Key, Shown>,
     /// How many files of the chain records have not arrived (or did not match) yet.
     pub pending: usize,
     pub error: Option<String>,
@@ -190,6 +202,10 @@ pub struct Fetched {
     announces: BTreeMap<Key, Announce>,
     /// Where `announces` are saved after each change (`persist_in`).
     announces_file: Option<PathBuf>,
+    /// The showcase announces, by author: the same rules as `announces`, in a map and a file of their own.
+    showcase_announces: BTreeMap<Key, Announce>,
+    showcase_file: Option<PathBuf>,
+    showcase_at: Option<Instant>,
     /// When we answered an announce request last, and how long before the next answer. Tests make it short.
     announce_at: Option<Instant>,
     pub announce_every: Duration,
@@ -228,11 +244,15 @@ impl Default for Fetched {
             about: BTreeMap::new(),
             signed: BTreeSet::new(),
             reasons: BTreeMap::new(),
+            showcase: BTreeMap::new(),
             pending: 0,
             error: None,
             site_keys: BTreeMap::new(),
             announces: BTreeMap::new(),
             announces_file: None,
+            showcase_announces: BTreeMap::new(),
+            showcase_file: None,
+            showcase_at: None,
             announce_at: None,
             announce_every: ANNOUNCE_EVERY,
             cache: HashMap::new(),
@@ -259,21 +279,48 @@ impl Fetched {
 
     /// Keep the announce when its signature holds and its version is the highest for that author.
     /// The caller checked the site. True when it was kept.
-    // ponytail: 64 slots, no eviction. A flood of signed announces from throwaway keys can fill them,
-    // then a new member's announce waits for the chain pointer. Evict the oldest if that bites.
     pub fn note_announce(&mut self, a: Announce) -> bool {
-        if a.verify().is_err() {
-            return false;
+        let kept = a.verify().is_ok() && keep_newest(&mut self.announces, a);
+        if kept {
+            save_announces(&self.announces_file, &self.announces);
         }
-        match self.announces.get(&a.author) {
-            Some(old) if old.version >= a.version => false,
-            None if self.announces.len() >= MAX_ANNOUNCES => false,
-            _ => {
-                self.announces.insert(a.author, a);
-                self.save_announces();
-                true
-            }
+        kept
+    }
+
+    /// `note_announce` for a showcase announce. The caller checked the site and that the author is an active member.
+    pub fn note_showcase(&mut self, a: Announce) -> bool {
+        let kept = a.verify_in(showcase::ANNOUNCE_DOMAIN).is_ok() && keep_newest(&mut self.showcase_announces, a);
+        if kept {
+            save_announces(&self.showcase_file, &self.showcase_announces);
         }
+        kept
+    }
+
+    /// (author, version) of every kept showcase announce: what `Wire::ShowcaseReq` carries.
+    pub fn showcase_list(&self) -> Vec<(Key, u64)> {
+        self.showcase_announces.values().map(|a| (a.author, a.version)).collect()
+    }
+
+    /// `answer_announces` for a `Wire::ShowcaseReq`, with its own interval.
+    pub fn answer_showcase(&mut self, theirs: &[(Key, u64)]) -> Vec<Wire> {
+        if self.showcase_at.is_some_and(|t| t.elapsed() < self.announce_every) {
+            return vec![];
+        }
+        let newer: Vec<Wire> = newer(&self.showcase_announces, theirs).map(Wire::ShowcaseAnnounce).collect();
+        if !newer.is_empty() {
+            self.showcase_at = Some(Instant::now());
+        }
+        newer
+    }
+
+    /// The newest showcase announce of this Pukaar key.
+    pub fn showcase_announce_of(&self, author: &Key) -> Option<Announce> {
+        self.showcase_announces.get(author).cloned()
+    }
+
+    /// The module data dir, where the blobs are kept (None in a test that runs in memory).
+    pub fn dir(&self) -> Option<&Path> {
+        self.blobs.as_deref()
     }
 
     /// (author, version) of every kept announce: what `Wire::AnnounceReq` tells the peers that we hold.
@@ -288,13 +335,7 @@ impl Fetched {
         if self.announce_at.is_some_and(|t| t.elapsed() < self.announce_every) {
             return vec![];
         }
-        let newer: Vec<Wire> = self
-            .announces
-            .values()
-            .filter(|a| !theirs.iter().any(|(k, v)| *k == a.author && *v >= a.version))
-            .take(MAX_ANNOUNCE_ANSWERS)
-            .map(|a| Wire::ProfileAnnounce(a.clone()))
-            .collect();
+        let newer: Vec<Wire> = newer(&self.announces, theirs).map(Wire::ProfileAnnounce).collect();
         if !newer.is_empty() {
             self.announce_at = Some(Instant::now());
         }
@@ -312,15 +353,12 @@ impl Fetched {
             self.note_announce(a);
         }
         self.announces_file = Some(file);
-    }
-
-    fn save_announces(&self) {
-        let Some(file) = &self.announces_file else { return };
-        let bytes = postcard::to_allocvec(&self.announces.values().collect::<Vec<_>>()).expect("postcard encode");
-        let dir = file.parent().map_or(Ok(()), std::fs::create_dir_all);
-        if let Err(e) = dir.and_then(|()| persist::write_atomic(file, &bytes)) {
-            eprintln!("pukaar: could not save the profile announces: {e}");
+        let file = dir.join(format!("showcase-announces-{}", hex::encode(site)));
+        let kept: Vec<Announce> = std::fs::read(&file).ok().and_then(|b| postcard::from_bytes(&b).ok()).unwrap_or_default();
+        for a in kept.into_iter().filter(|a| a.site == *site) {
+            self.note_showcase(a);
         }
+        self.showcase_file = Some(file);
     }
 
     /// Keep an announce together with the profile file that came with it (`Wire::ProfileBlob`), so no
@@ -476,6 +514,39 @@ impl Fetched {
     }
 }
 
+/// Keep `a` when it is the newest of its author and a slot is free.
+// ponytail: 64 slots, no eviction. A flood of signed announces from throwaway keys can fill them,
+// then a new member's announce waits for the chain pointer. Evict the oldest if that bites.
+fn keep_newest(map: &mut BTreeMap<Key, Announce>, a: Announce) -> bool {
+    match map.get(&a.author) {
+        Some(old) if old.version >= a.version => false,
+        None if map.len() >= MAX_ANNOUNCES => false,
+        _ => {
+            map.insert(a.author, a);
+            true
+        }
+    }
+}
+
+/// The announces that `theirs` lacks or holds an older version of, at most `MAX_ANNOUNCE_ANSWERS`.
+fn newer<'a>(map: &'a BTreeMap<Key, Announce>, theirs: &'a [(Key, u64)]) -> impl Iterator<Item = Announce> + 'a {
+    map.values().filter(|a| !theirs.iter().any(|(k, v)| *k == a.author && *v >= a.version)).take(MAX_ANNOUNCE_ANSWERS).cloned()
+}
+
+fn save_announces(file: &Option<PathBuf>, map: &BTreeMap<Key, Announce>) {
+    let Some(file) = file else { return };
+    let bytes = postcard::to_allocvec(&map.values().collect::<Vec<_>>()).expect("postcard encode");
+    let dir = file.parent().map_or(Ok(()), std::fs::create_dir_all);
+    if let Err(e) = dir.and_then(|()| persist::write_atomic(file, &bytes)) {
+        eprintln!("pukaar: could not save the announces: {e}");
+    }
+}
+
+/// The SHA-256 of a cover, from its hex.
+fn image_sha(i: &showcase::Image) -> Option<Key> {
+    hex::decode(&i.sha256).ok()?.try_into().ok()
+}
+
 /// Read the chain, then fetch, and repeat while the fetch found new accounts (the keyring gives the
 /// accounts, the next chain read gives their records, then the profiles can be read).
 pub fn sync_once(rpc: &dyn Rpc, store: &dyn Store, chain: &SharedChain, fx: &SharedFetched, me: &SigningKey) {
@@ -562,6 +633,18 @@ fn cycle(store: &dyn Store, chain: &SharedChain, fx: &SharedFetched, me: &Signin
         _ => (m.profile_cid.clone(), m.profile_sha256, m.profile_version),
     };
     let strangers: Vec<&Announce> = announces.values().filter(|a| !members.iter().any(|m| m.pukaar_key == a.author)).collect();
+    let active = |m: &Member| m.status == pukaar_sites_rules::MemberStatus::Active && m.revoked.is_none();
+    // A showcase counts only from an active member whose chain key signed the announce. Its covers are read too.
+    let (shows, held) = {
+        let f = fx.lock().unwrap();
+        (f.showcase_announces.clone(), f.showcase.clone())
+    };
+    let showcases: Vec<(&Member, &Announce)> = members.iter().filter(|m| active(m)).filter_map(|m| Some((m, shows.get(&m.pukaar_key)?))).collect();
+    let covers: Vec<(String, Key)> = held
+        .iter()
+        .filter(|(u, s)| showcases.iter().any(|(m, _)| m.user == **u && m.pukaar_key == s.author))
+        .flat_map(|(_, s)| s.projects.iter().filter_map(|p| p.image.as_ref()).filter_map(|i| Some((i.cid.clone(), image_sha(i)?))))
+        .collect();
     let mut want = vec![
         (site.keyring_cid.clone(), site.keyring_sha256),
         (site.details_cid.clone(), site.details_sha256),
@@ -569,6 +652,8 @@ fn cycle(store: &dyn Store, chain: &SharedChain, fx: &SharedFetched, me: &Signin
     ];
     want.extend(members.iter().map(pointer).map(|(c, s, _)| (c, s)));
     want.extend(strangers.iter().map(|a| (a.cid.clone(), a.sha256)));
+    want.extend(showcases.iter().map(|(_, a)| (a.cid.clone(), a.sha256)));
+    want.extend(covers);
     want.retain(|(cid, _)| !cid.is_empty());
     {
         let f = fx.lock().unwrap();
@@ -672,7 +757,6 @@ fn cycle(store: &dyn Store, chain: &SharedChain, fx: &SharedFetched, me: &Signin
     let mut names = f.names.clone(); // a name stays when its newer file has not arrived
     let mut about = f.about.clone();
     let mut signed = f.signed.clone();
-    let active = |m: &Member| m.status == pukaar_sites_rules::MemberStatus::Active && m.revoked.is_none();
     let admins: BTreeSet<Key> = members.iter().filter(|m| active(m) && (site.is_super(&m.user) || Rank::from(m.role) >= Rank::Admin)).map(|m| m.pukaar_key).collect();
     for m in &members {
         let (cid, _, version) = pointer(m);
@@ -713,6 +797,31 @@ fn cycle(store: &dyn Store, chain: &SharedChain, fx: &SharedFetched, me: &Signin
         }
     }
 
+    // The showcase of each member: the file must name the member, carry its chain key and the announced version.
+    let mut shown: BTreeMap<Key, Shown> = BTreeMap::new();
+    for (m, a) in &showcases {
+        // The older one stays until a newer file arrives that holds up.
+        if let Some(old) = f.showcase.get(&m.user).filter(|s| s.author == m.pukaar_key) {
+            shown.insert(m.user, old.clone());
+        }
+        let Some(bytes) = file(&a.cid) else { continue };
+        let read = showcase::from_bytes(bytes).and_then(|e| {
+            if e.site_id != site_hex || e.user != hex::encode(m.user) || e.pukaar_key != hex::encode(m.pukaar_key) || e.version != a.version {
+                return Err("the file does not match its announce".to_string());
+            }
+            showcase::open(&e, &site_keys)
+        });
+        match read {
+            Ok(b) => {
+                // New covers: the next round downloads them.
+                grew |= b.projects.iter().filter_map(|p| p.image.as_ref()).any(|i| !want.iter().any(|(c, _)| *c == i.cid));
+                shown.insert(m.user, Shown { author: m.pukaar_key, version: a.version, projects: b.projects });
+            }
+            Err(e) if site_keys.is_empty() && profile::is_no_access(&e) => {}
+            Err(e) => errors.push(format!("showcase {}: {e}", crate::node::fingerprint(&m.pukaar_key))),
+        }
+    }
+
     // Keep only what the records still point to.
     let keep: BTreeSet<&str> = want.iter().map(|(c, _)| c.as_str()).collect();
     f.recent.retain(|c| !keep.contains(c.as_str())); // the chain points to it now: `keep` rules
@@ -723,10 +832,10 @@ fn cycle(store: &dyn Store, chain: &SharedChain, fx: &SharedFetched, me: &Signin
     f.site_keys = site_keys;
     f.pending = pending;
     f.error = errors.into_iter().next();
-    if (f.config.as_ref(), f.places.as_ref(), &f.retired, &f.names, &f.about, &f.reasons, &f.signed)
-        != (config.as_ref(), place_list.as_ref(), &retired, &names, &about, &reasons, &signed)
+    if (f.config.as_ref(), f.places.as_ref(), &f.retired, &f.names, &f.about, &f.reasons, &f.signed, &f.showcase)
+        != (config.as_ref(), place_list.as_ref(), &retired, &names, &about, &reasons, &signed, &shown)
     {
-        (f.config, f.places, f.retired, f.names, f.about, f.reasons, f.signed) = (config, place_list, retired, names, about, reasons, signed);
+        (f.config, f.places, f.retired, f.names, f.about, f.reasons, f.signed, f.showcase) = (config, place_list, retired, names, about, reasons, signed, shown);
         f.version += 1;
     }
     grew
