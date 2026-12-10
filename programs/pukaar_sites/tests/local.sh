@@ -1,55 +1,39 @@
 #!/usr/bin/env bash
-# Scenario and negative tests for pukaar_sites on the LOCAL sequencer (127.0.0.1:3040, scripts/lez-local.sh).
+# Scenario and negative tests for pukaar_sites on the LOCAL LEZ v0.4.1 sequencer (127.0.0.1:3040, scripts/lez-local.sh start).
 # Deploys a new copy of the program, then drives every instruction and reads the state back after each call.
 #   tests/local.sh [--rebuild|--fast]   --rebuild runs the slow Docker guest build; --fast the native dev build
 #   (pukaar_sites.fast.bin, dev chain only); the default reuses ./pukaar_sites.bin
-#   LEE_WALLET_HOME_DIR  default: the local wallet home (the testnet home is refused)
-#   PAYER                default: the funded local test account (without the Public/ prefix)
+#   LEE_WALLET_HOME_DIR  the local wallet home (the testnet home is refused); LEE_WALLET_PASSWORD (default local-dev)
 #   GAS_LIMIT            wallet gas_limit during the scenario (default 500000), restored on exit
-# Test members t1..t5 (Pukaar seed = N repeated, LEZ key derived from it) are imported into the local wallet.
-# Fast chain: scripts/lez-local.sh start (2s blocks) and seq_poll_timeout 3s in the local wallet config.
+#   PAYER_T              the test member that pays and signs as site creator (default t9, funded at genesis)
+# Test members t1..t5 (Pukaar seed = N repeated, LEZ secret derived from it) are imported into the local wallet.
 # The txs run one after another: each one is paid and co-signed by the same payer, so its nonce needs the last block.
+# A tx that fails in the program must still land and pay (the runner allows a reverting simulation): see `neg`.
 # Prints PASS or FAIL per step. Exits non-zero if any step fails.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-export LEE_WALLET_HOME_DIR="${LEE_WALLET_HOME_DIR:-/Users/aditya/Dev/Hackathons/logos-works/wallet-homes/local}"
-case "$LEE_WALLET_HOME_DIR" in *testnet*) echo "refusing the testnet wallet home" >&2; exit 1;; esac
-PAYER="${PAYER:-CbgR6tj5kWx5oziiFptM7jMvrQeYY3Mzaao6ciuhSr2r}"
+source "$HERE/tests/deploy.sh"
 cd "$HERE"
 
-wallet check-health
+wallet check-health >/dev/null
 ELF=pukaar_sites.bin
 if [ "${1:-}" = "--rebuild" ]; then ./build.sh; fi
 if [ "${1:-}" = "--fast" ]; then ./build.sh --fast; ELF=pukaar_sites.fast.bin; fi
 [ -f "$ELF" ] || { echo "no $ELF: run with --rebuild or --fast" >&2; exit 1; }
 [ -z "$(find guest/src guest/Cargo.toml rules/src rules/Cargo.toml -newer "$ELF" -print -quit)" ] ||
   echo "WARNING: the sources are newer than $ELF, run with --rebuild or --fast"
-( cd runner && cargo build -q )
-RUNNER="$HERE/runner/target/debug/runner"
+deploy_program "$ELF"
 
-# ---- deploy a new copy (one segment per 96 KiB of ELF, plus the header account) ----
-SEGS=$(( ( $(wc -c < "$ELF") + 98303 ) / 98304 ))
-new_account() { wallet account new public --label "$1" | sed -n 's/.*account_id Public\/\([A-Za-z0-9]*\) .*/\1/p'; }
-TAG=$(date +%m%d-%H%M%S)   # wallet labels are unique, so each run gets a new copy
-HEADER=$(new_account "pukaar-sites-hdr-$TAG")
-SEG_IDS=()
-for i in $(seq 1 "$SEGS"); do SEG_IDS+=("Public/$(new_account "pukaar-sites-seg$i-$TAG")"); done
-deploy() { wallet program-loader deploy --elf "$ELF" --header "Public/$HEADER" --segments "$@" --payer "Public/$PAYER" 2>&1; }
-OUT=$(deploy "${SEG_IDS[@]}" || true)
-N=$(echo "$OUT" | sed -n 's/.*splits into \([0-9]*\) segment.*/\1/p')   # the wallet says how many segments it needs
-[ -z "$N" ] || OUT=$(deploy "${SEG_IDS[@]:0:$N}")
-echo "$OUT" | grep "Program deployed"
-export PUKAAR_PROGRAM_ID="$HEADER" PUKAAR_PAYER="$PAYER"
-
-# ---- test members: import their LEZ keys (a second import of the same key is refused: ignore) ----
+# ---- test members: import their LEZ secrets (a second import of the same key is harmless) ----
 ID=()
 for i in 1 2 3 4 5; do
   read -r KEY ACC < <("$RUNNER" member-key "t$i")
-  wallet account import public --private-key "$KEY" >/dev/null 2>&1 || true
+  wallet account import public --secret "$KEY" >/dev/null 2>&1 || true
   ID[$i]=$ACC
 done
 
-# ---- a lower gas_limit makes a failed tx cheaper (it pays the full hold). Local home only, restored on exit. ----
+# ---- the wallet's gas_limit is the budget a tx is simulated within, and a tx that fails in the program pays all of it (8 lepta per
+# gas at the minimum base fee). A lower one makes the failed txs cheaper. Local home only, restored on exit. ----
 OLD_GAS=$(wallet config get gas_limit | awk 'END{print $NF}')
 trap 'wallet config set gas_limit "$OLD_GAS" >/dev/null' EXIT
 wallet config set gas_limit "${GAS_LIMIT:-500000}" >/dev/null
@@ -155,6 +139,6 @@ expect "set_backup overwrites the same record" "$(R get-backup "$SITE" t1)" 'cid
 neg "backup by a non-member" t5 set-backup "$SITE" backupx
 expect "backup by a non-member wrote no pointer" "$(R get-backup "$SITE" t5)" 'None'
 
-echo "--- failed-tx fees at gas_limit ${GAS_LIMIT:-500000}: ${FEES[*]}"
+echo "--- failed-tx fees at gas_limit ${GAS_LIMIT:-500000} (lepta): ${FEES[*]}"
 echo "=== $PASS PASS, $FAIL FAIL (site $SITE, program $HEADER)"
 [ "$FAIL" -eq 0 ]

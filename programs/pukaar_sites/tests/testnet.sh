@@ -1,21 +1,28 @@
 #!/usr/bin/env bash
-# Happy path of tests/local.sh on the PUBLIC LEZ testnet (v0.3.1). Every send is real and costs lepta.
-#   I_APPROVE_TESTNET_WRITE=1 tests/testnet.sh
-#   LEE_WALLET_HOME_DIR     default: the testnet wallet home
-#   PUKAAR_PROGRAM_ID       default: the deployed header account (without the Public/ prefix)
-#   PAYER                   default: pukaar-payer (pays and signs as the site creator)
+# Happy path of tests/local.sh on the PUBLIC LEZ testnet (v0.4.1). Every send is real and costs lepta. NEVER run by an agent.
+#   I_APPROVE_TESTNET_WRITE=1 LEE_WALLET_PASSWORD=... PUKAAR_PROGRAM_ID=<header account id> tests/testnet.sh
+#   LEE_WALLET_HOME_DIR     default: the testnet wallet home (made by the v0.4.1 wallet; its storage is encrypted)
+#   LEE_WALLET_PASSWORD     required: the password of that wallet storage
+#   PUKAAR_PROGRAM_ID       required: the header account id that `program-loader deploy` printed (without the Public/ prefix).
+#                           The v0.3.1 deploy Gs1EWbwJKSBGRBiR7xasYtkrfCyUGJ52Vx4ASsDLooVK is gone (getAccount returns null): deploy again
+#   PUKAAR_ZONE_ID          the zone to sign for (default the testnet's 52a0e231...1bcb): the runner and scripts/lez-testnet.sh refuse any other
+#   PAYER                   required: a funded account of the wallet that pays and signs as the site creator (ids differ from v0.3.1)
 #   FLOOR                   stop before a call that could leave the payer under this balance (default 4000000)
 #   PROGRESS                one line per step (default ./.testnet-progress.txt)
 # Member keys t1.. are throwaway keys derived from test seeds. Only t1 signs, so only t1 is imported.
-# No negative tests: a failed tx costs about 4,006,680 lepta at gas_limit 500000.
+# No negative tests: a failed tx pays its whole gas limit (the wallet config's gas_limit when the simulation reverts).
+# The expected fees (EST of each step) are the ones measured on the local v0.4.1 chain, rounded up; the testnet base fee may be higher: `fin` rescales.
 # The scenario stops at the first failed or unconfirmed call and never resends. One tx at a time.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 [ "${I_APPROVE_TESTNET_WRITE:-}" = 1 ] || { echo "set I_APPROVE_TESTNET_WRITE=1: this sends paid txs to the public testnet" >&2; exit 2; }
 export LEE_WALLET_HOME_DIR="${LEE_WALLET_HOME_DIR:-/Users/aditya/Dev/Hackathons/logos-works/wallet-homes/testnet}"
 case "$LEE_WALLET_HOME_DIR" in *testnet*) ;; *) echo "not the testnet wallet home" >&2; exit 1;; esac
-export PUKAAR_PROGRAM_ID="${PUKAAR_PROGRAM_ID:-Gs1EWbwJKSBGRBiR7xasYtkrfCyUGJ52Vx4ASsDLooVK}"
-PAYER="${PAYER:-9SvEHsoxeUmZRRCHHKvsJBVRoqGjVQZQbs3Kco9iMPK3}"
+: "${PUKAAR_PROGRAM_ID:?set PUKAAR_PROGRAM_ID to the header account id of the deployed program}"
+: "${LEE_WALLET_PASSWORD:?set LEE_WALLET_PASSWORD}"
+export PUKAAR_PROGRAM_ID LEE_WALLET_PASSWORD
+export PUKAAR_ZONE_ID="${PUKAAR_ZONE_ID:-52a0e23142834d7fd34215a14622015982d3c0b2e5c0252a74addf9bb6671bcb}"
+PAYER="${PAYER:?set PAYER to the funded v0.4.1 account id that pays and signs as site creator}"
 export PUKAAR_PAYER="$PAYER"
 FLOOR="${FLOOR:-4000000}"
 PROGRESS="${PROGRESS:-$HERE/.testnet-progress.txt}"
@@ -66,7 +73,7 @@ fin() {
 CLOCK=$(R clock); log "start: clock=$CLOCK payer_balance=$(bal) program=$PUKAAR_PROGRAM_ID"
 ID=()
 for i in 1 2 3; do read -r KEY ACC < <(R member-key "t$i"); ID[$i]=$ACC; [ "$i" = 1 ] && K1=$KEY; done
-"$GUARD" account import public --private-key "$K1" >/dev/null 2>&1 || true   # a second import of the same key is refused: ignore
+"$GUARD" account import public --secret "$K1" >/dev/null 2>&1 || true   # a second import of the same key is refused: ignore
 
 # ---- scenario: tests/local.sh without the negative tests ----
 SALT=$(openssl rand -hex 32)
@@ -75,22 +82,22 @@ SITE=$(sed -n 's/^site_id: //p' <<<"$OUT"); log "site_id=$SITE"
 check create_site 'site "$PAYER"' 'roster_len: 1,' 'key_epoch: 1,' "super_admins: \[Some\(\"$PAYER\"\), None\]" 'role: Admin,' 'status: Active,'
 fin create_site
 
-step approve_batch_3 1500000 "$PAYER" approve "$SITE" t1:resident:prof1:1 t2:resident:prof2:1 t3:resident:prof3:1 roster=1 keyring=keyring2
+step approve_batch_3 1800000 "$PAYER" approve "$SITE" t1:resident:prof1:1 t2:resident:prof2:1 t3:resident:prof3:1 roster=1 keyring=keyring2
 check approve_batch 'site' 'roster_len: 4,' 'keyring_cid: "keyring2"'
 for i in 1 2 3; do check "approve_batch t$i" "mem t$i" 'role: Resident,' 'status: Active,' "profile_cid: \"prof$i\"" 'profile_version: 1,' 'last_req_nonce: 1 }'; done
 fin approve_batch_3
 
-step set_role_batch_1 800000 "$PAYER" set-role "$SITE" t2:steward
+step set_role_batch_1 1000000 "$PAYER" set-role "$SITE" t2:steward
 check set_role_batch 'mem t2' 'role: Steward,' 'status: Active,'
 check "set_role_batch t1 unchanged" 'mem t1' 'role: Resident,'
 fin set_role_batch_1
 
-step revoke_batch_1 800000 "$PAYER" revoke "$SITE" t3 keyring=keyring3
+step revoke_batch_1 1000000 "$PAYER" revoke "$SITE" t3 keyring=keyring3
 check revoke_batch 'site' 'key_epoch: 2,' 'keyring_cid: "keyring3"' 'roster_len: 4,'
 check "revoke_batch t3" 'mem t3' 'status: Removed,' 'revoked: Some'
 fin revoke_batch_1
 
-step set_profile_batch_2 1000000 "$PAYER" set-profile "$SITE" t1:prof1b:2 t2:prof2b:2
+step set_profile_batch_2 1200000 "$PAYER" set-profile "$SITE" t1:prof1b:2 t2:prof2b:2
 check "set_profile_batch t1" 'mem t1' 'profile_cid: "prof1b"' 'profile_version: 2,'
 check "set_profile_batch t2" 'mem t2' 'profile_cid: "prof2b"' 'profile_version: 2,'
 fin set_profile_batch_2
@@ -102,11 +109,11 @@ check set_places 'site' 'places_cid: "places2"'; fin set_places
 step set_keyring 800000 "$PAYER" set-keyring "$SITE" keyring4
 check set_keyring 'site' 'keyring_cid: "keyring4"' 'key_epoch: 2,'; fin set_keyring
 
-step super_admin_add 800000 "$PAYER" super-add "$SITE" t2
+step super_admin_add 1000000 "$PAYER" super-add "$SITE" t2
 check super_admin_add 'site' "super_admins: \[Some\(\"$PAYER\"\), Some\(\"${ID[2]}\"\)\]"
 check "super_admin_add promotes t2" 'mem t2' 'role: Admin,'
 fin super_admin_add
-step super_admin_transfer 800000 "$PAYER" super-transfer "$SITE" t1
+step super_admin_transfer 1000000 "$PAYER" super-transfer "$SITE" t1
 check super_admin_transfer 'site' "super_admins: \[Some\(\"${ID[1]}\"\), Some\(\"${ID[2]}\"\)\]"
 check "super_admin_transfer: A stays admin" 'mem "$PAYER"' 'role: Admin,' 'status: Active,'
 fin super_admin_transfer
