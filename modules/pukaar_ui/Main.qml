@@ -8,6 +8,7 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import QtQuick.Shapes
 import "src/demo.js" as Demo
+import "src/tour.js" as Tour
 
 Item {
     id: root
@@ -198,7 +199,7 @@ Item {
     // toggle ("expanded" / "collapsed", "" = never pressed) wins at every width and is remembered.
     // Below 930 px the rail never grows (four 160 px columns would not fit): Expand opens the
     // full sidebar over the board for now (overlayOpen, not remembered).
-    Settings { id: prefs; category: "pukaar"; property string sidebar: "" }
+    Settings { id: prefs; category: "pukaar"; property string sidebar: ""; property bool tourDone: false }
     readonly property bool overlay: width < 930
     property bool overlayOpen: false
     onOverlayChanged: overlayOpen = false
@@ -329,6 +330,15 @@ Item {
         inbox = inbox.filter(function (n) { return n.text.indexOf("This is a sample site") < 0 }); unread = 0
         info = noInfo; keep("categories", []); keep("locations", []); keep("retiredLocations", []); keep("members", []); keep("pending", []); keep("revoked", [])
         page = "home"; refresh()
+    }
+    // ---- Guided tour (src/tour.js, the TourOverlay below): runs on the sample site, never on real data; started only by a click ----
+    property bool touring: false
+    function startTour() {
+        if (!inSite || touring) return
+        touring = true
+        enterDemo()
+        tour.steps = Tour.forRole(me.role || "")
+        tour.start()
     }
     property bool polling: false         // one poll in flight at a time
     property bool repoll: false          // an action finished mid-poll: poll again right after
@@ -1130,6 +1140,209 @@ Item {
         }
     }
 
+    // The guided tour (src/tour.js): the screen dims, the items a step names (objectName) show through rounded holes with a
+    // ring, a leader line and a short label, and a card explains the step. Clicks stop here; Back and Next drive it.
+    // Steps are data; `stepShown` lets Main.qml switch pages first. A step whose items are all off screen is skipped.
+    component TourOverlay: Item {
+        id: ov
+        property var steps: []
+        property int index: 0
+        property int dir: 1                  // the way the user is going: a skipped step is passed in that direction
+        property bool skipEmpty: false       // the first step is never skipped: sample data may still be on its way
+        property bool settling: false        // a page is still fading and laying out: no card, no holes yet
+        readonly property var step: index >= 0 && index < steps.length ? steps[index] : null
+        readonly property bool last: index === steps.length - 1
+        property var rects: []               // the lit items: [{x, y, w, h, label, side}] in this item's coordinates
+        signal stepShown(var step)
+        signal finished(bool skipped)
+        visible: false
+
+        function start() { index = 0; dir = 1; skipEmpty = false; rects = []; visible = true; forceActiveFocus(); begin() }
+        function go(i, d) {
+            if (i < 0) return
+            if (i >= steps.length) { visible = false; finished(false); return }
+            index = i; dir = d; skipEmpty = true; rects = []
+            begin()
+        }
+        function begin() { settling = true; stepShown(step); settle.restart() }
+        function skip() { visible = false; finished(true) }
+
+        function shown(item) {
+            for (var p = item; p; p = p.parent) if (!p.visible || p.opacity === 0) return false
+            return item.width > 0 && item.height > 0
+        }
+        function find(item, name) {
+            if (!item || !item.visible || item === ov) return null
+            if (item.objectName === name) return item
+            var kids = item.children || []
+            for (var i = 0; i < kids.length; i++) { var f = find(kids[i], name); if (f) return f }
+            return null
+        }
+        // Pages are scrolling: bring the item into view in every scroller above it (the page, the issue pane).
+        function reveal(item) {
+            for (var p = item.parent; p; p = p.parent) {
+                if (typeof p.contentY !== "number" || !p.contentItem) continue
+                var y = item.mapToItem(p.contentItem, 0, 0).y
+                if (y < p.contentY + 8 || y + item.height > p.contentY + p.height - 8)
+                    p.contentY = Math.max(p.originY, Math.min(y - 24, p.originY + p.contentHeight - p.height))
+            }
+        }
+        function measure() {
+            if (!visible || !step) return
+            var out = [], pad = 8, scrolled = false
+            step.targets.forEach(function (t) {
+                var item = find(root, t.name)
+                if (!item || !shown(item)) return
+                if (!scrolled) { reveal(item); scrolled = true }     // the first item leads: two scrolling to different spots would fight
+                var box = t.fit && item.childrenRect.width > 0 ? item.childrenRect : Qt.rect(0, 0, item.width, item.height)
+                var p = item.mapToItem(ov, box.x, box.y)
+                if (p.y + box.height < 0 || p.y > ov.height || p.x + box.width < 0 || p.x > ov.width) return   // scrolled out of sight: not lit
+                var r = { x: p.x - pad, y: p.y - pad, w: box.width + 2 * pad, h: box.height + 2 * pad, label: t.label, side: t.side }
+                r.y = Math.max(r.y, 4); r.h = Math.min(r.h, ov.height - 4 - r.y)     // a tall item still shows a sensible hole
+                r.x = Math.max(r.x, 4); r.w = Math.min(r.w, ov.width - 4 - r.x)
+                out.push(r)
+            })
+            if (JSON.stringify(out) !== JSON.stringify(rects)) rects = out
+        }
+        // A page swaps after a ~120 ms fade and then lays out: measure once it is there, then keep following.
+        Timer {
+            id: settle; interval: 350
+            onTriggered: {
+                ov.measure(); ov.settling = false
+                var next = ov.index + ov.dir
+                if (ov.skipEmpty && ov.step && ov.step.targets.length > 0 && ov.rects.length === 0 && next >= 0 && next < ov.steps.length) ov.go(next, ov.dir)
+            }
+        }
+        Timer { interval: 500; repeat: true; running: ov.visible; onTriggered: ov.measure() }     // resize, a banner that shifts the page, late data
+        onWidthChanged: measure()
+        onHeightChanged: measure()
+
+        MouseArea { anchors.fill: parent; hoverEnabled: true; onWheel: function (w) { w.accepted = true } }
+
+        Canvas {   // the dim: one fill with the lit items cut out (odd-even)
+            anchors.fill: parent
+            property var holes: ov.rects
+            onHolesChanged: requestPaint()
+            onWidthChanged: requestPaint()
+            onHeightChanged: requestPaint()
+            onPaint: {
+                var ctx = getContext("2d")
+                ctx.reset()
+                ctx.fillStyle = "rgba(0, 0, 0, 0.72)"
+                ctx.fillRule = Qt.OddEvenFill
+                ctx.beginPath()
+                ctx.rect(0, 0, width, height)
+                holes.forEach(function (h) { ctx.roundedRect(h.x, h.y, h.w, h.h, 14, 14) })
+                ctx.fill()
+            }
+        }
+
+        Repeater {   // a ring, a leader line and a label per lit item; white on the dim, in either theme
+            model: ov.rects
+            delegate: Item {
+                id: lit
+                required property var modelData
+                readonly property var r: modelData
+                readonly property real cx: r.x + r.w / 2
+                readonly property real cy: r.y + r.h / 2
+                readonly property bool vertical: r.side === "above" || r.side === "below"
+                readonly property real reach: 34
+                anchors.fill: parent
+                Rectangle {
+                    x: lit.r.x; y: lit.r.y; width: lit.r.w; height: lit.r.h
+                    radius: 14; color: "transparent"; border.width: 2; border.color: "#ffffff"
+                    SequentialAnimation on opacity {
+                        loops: Animation.Infinite
+                        NumberAnimation { from: 1; to: 0.45; duration: 900; easing.type: Easing.InOutSine }
+                        NumberAnimation { from: 0.45; to: 1; duration: 900; easing.type: Easing.InOutSine }
+                    }
+                }
+                Rectangle {   // the dot on the ring's edge
+                    x: (lit.r.side === "left" ? lit.r.x : lit.r.side === "right" ? lit.r.x + lit.r.w : lit.cx) - 4
+                    y: (lit.r.side === "above" ? lit.r.y : lit.r.side === "below" ? lit.r.y + lit.r.h : lit.cy) - 4
+                    width: 8; height: 8; radius: 4; color: "#ffffff"
+                }
+                Rectangle {   // the line out to the label
+                    color: "#ffffff"
+                    width: lit.vertical ? 1.5 : lit.reach; height: lit.vertical ? lit.reach : 1.5
+                    x: lit.r.side === "left" ? lit.r.x - lit.reach : lit.r.side === "right" ? lit.r.x + lit.r.w : lit.cx - 0.75
+                    y: lit.r.side === "above" ? lit.r.y - lit.reach : lit.r.side === "below" ? lit.r.y + lit.r.h : lit.cy - 0.75
+                }
+                Rectangle {   // a dark backing, so the label reads over whatever it crosses
+                    x: callout.x - 10; y: callout.y - 5; width: callout.width + 20; height: callout.height + 10
+                    radius: 10; color: "#f2101010"; border.color: "#44ffffff"
+                }
+                Label {
+                    id: callout
+                    text: lit.r.label
+                    width: Math.min(implicitWidth, 320); wrapMode: Text.Wrap
+                    horizontalAlignment: lit.vertical ? Text.AlignHCenter : lit.r.side === "left" ? Text.AlignRight : Text.AlignLeft
+                    font.pointSize: root.sizes.lead; font.weight: Font.DemiBold; color: "#ffffff"
+                    readonly property real wantX: lit.r.side === "left" ? lit.r.x - lit.reach - 8 - width
+                                                : lit.r.side === "right" ? lit.r.x + lit.r.w + lit.reach + 8 : lit.cx - width / 2
+                    readonly property real wantY: lit.r.side === "above" ? lit.r.y - lit.reach - 6 - height
+                                                : lit.r.side === "below" ? lit.r.y + lit.r.h + lit.reach + 6 : lit.cy - height / 2
+                    x: Math.max(20, Math.min(ov.width - width - 20, wantX))
+                    y: Math.max(12, Math.min(ov.height - height - 12, wantY))
+                }
+            }
+        }
+
+        Rectangle {   // the step's card, where it covers the least of what is lit; the colours are the app's own
+            id: card
+            readonly property real place: {
+                var h = height, spots = [ov.height - h - 28, 84, (ov.height - h) / 2]
+                var cover = function (y0) {
+                    var n = 0
+                    ov.rects.forEach(function (r) {
+                        var top = r.y - (r.side === "above" ? 90 : 0), bottom = r.y + r.h + (r.side === "below" ? 90 : 0)
+                        n += Math.max(0, Math.min(bottom, y0 + h) - Math.max(top, y0))
+                    })
+                    return n
+                }
+                var best = spots[0]
+                spots.forEach(function (y) { if (cover(y) < cover(best)) best = y })
+                return best
+            }
+            width: Math.min(ov.width - 48, 460); height: cardCol.implicitHeight + 44
+            x: (ov.width - width) / 2; y: place
+            radius: root.radii.panel; color: root.t.card; border.color: root.t.bd
+            opacity: ov.settling ? 0 : 1
+            Behavior on opacity { Eased {} }
+            Behavior on y { Eased { duration: root.motion.slow } }
+            Accessible.role: Accessible.Dialog
+            Accessible.name: ov.step ? ov.step.title : ""
+            ColumnLayout {
+                id: cardCol
+                x: 22; y: 22; width: parent.width - 44
+                spacing: 10
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label { Layout.fillWidth: true; text: (ov.index + 1) + " of " + ov.steps.length; color: root.t.muted; font.pointSize: root.sizes.cap; font.weight: Font.DemiBold }
+                    LinkButton { text: "Skip tour"; onClicked: ov.skip() }
+                }
+                Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: ov.step ? ov.step.title : ""; font.pointSize: root.sizes.h2; font.weight: Font.DemiBold }
+                Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: ov.step ? ov.step.body : ""; color: root.t.muted; font.pointSize: root.sizes.body }
+                RowLayout {
+                    Layout.fillWidth: true; Layout.topMargin: 6
+                    spacing: 6
+                    Repeater {
+                        model: ov.steps.length
+                        delegate: Rectangle {
+                            required property int index
+                            Layout.alignment: Qt.AlignVCenter
+                            implicitWidth: index === ov.index ? 18 : 6; implicitHeight: 6; radius: 3
+                            color: index === ov.index ? root.t.accent : root.t.bd
+                        }
+                    }
+                    Item { Layout.fillWidth: true }
+                    FramedButton { visible: ov.index > 0; text: "Back"; onClicked: ov.go(ov.index - 1, -1) }
+                    FramedButton { kind: "primary"; text: ov.last ? "Done" : "Next"; onClicked: ov.go(ov.index + 1, 1) }
+                }
+            }
+        }
+    }
+
     // ---- reusable pieces (props in, signals out; no reach into the enclosing scope) ----
 
     // Pill with an icon and text: a stage chip, "Reopened N×" (neutral) or "Needs your confirmation"
@@ -1433,7 +1646,7 @@ Item {
             }
             HistCell {
                 col: 2; text: row.issue.text; ink: row.ink
-                Repeater { model: row.flags; delegate: FlagLine { width: parent.width } }
+                Repeater { model: row.flags; delegate: FlagLine { width: parent ? parent.width : 0 } }
             }
             HistCell {
                 col: 3
@@ -2761,6 +2974,7 @@ Item {
             }
             Item {   // the sections and the bell; the highlight slides to the current section
                 id: navBox
+                objectName: "nav"
                 Layout.fillWidth: true; Layout.topMargin: 20
                 implicitHeight: navCol.implicitHeight
                 readonly property int cur: root.inSite ? root.sections.findIndex(root.navCurrent) : -1
@@ -2784,6 +2998,7 @@ Item {
                         model: root.inSite ? root.sections : []
                         delegate: NavItem {
                             required property var modelData
+                            objectName: "nav-" + modelData.page
                             text: modelData.label; glyph: modelData.icon
                             current: root.navCurrent(modelData); compact: !sidebar.open
                             count: modelData.count || 0; dot: !!modelData.dot
@@ -2791,6 +3006,7 @@ Item {
                         }
                     }
                     NavItem {   // Notifications: the bell opens the panel; the pill counts what came in since it was last open
+                        objectName: "nav-bell"
                         text: "Notifications"; glyph: "bell"; compact: !sidebar.open
                         count: root.unread; current: root.inboxOpen
                         onClicked: root.inboxOpen = !root.inboxOpen && Date.now() - root.inboxClosedAt > 300
@@ -2803,6 +3019,7 @@ Item {
                 Layout.leftMargin: sidebar.open ? 4 : 0; Layout.bottomMargin: 14
                 columns: sidebar.open ? 2 : 1; columnSpacing: 8; rowSpacing: 2
                 GridLayout {
+                    objectName: "navDots"
                     Layout.row: sidebar.open ? 0 : 1; Layout.column: 0
                     columns: sidebar.open ? 3 : 1; columnSpacing: 2; rowSpacing: 2
                     Repeater {
@@ -2993,13 +3210,27 @@ Item {
             }
         }
     }
-    Shortcut { sequence: "Escape"; enabled: root.overlayOpen; onActivated: root.overlayOpen = false }
+    Shortcut { sequence: "Escape"; enabled: root.overlayOpen && !root.touring; onActivated: root.overlayOpen = false }
+    Shortcut { sequence: "Escape"; enabled: root.touring; onActivated: tour.skip() }
     ColumnLayout {   // the pages, in the space right of the sidebar panel
         anchors.fill: parent
         anchors.margins: root.gaps.inset
         anchors.leftMargin: root.sidebarWidth
         spacing: 8
 
+        Rectangle {   // the tour's sample data is on: nothing here is real, and no write goes out
+            objectName: "demoPill"
+            visible: root.demo
+            Layout.alignment: Qt.AlignLeft
+            implicitWidth: pillRow.implicitWidth + 24; implicitHeight: pillRow.implicitHeight + 10
+            radius: height / 2; color: root.t.warnBg; border.width: 1; border.color: root.t.warnBd
+            RowLayout {
+                id: pillRow
+                anchors.centerIn: parent; spacing: 8
+                Icon { name: "info"; size: 14; color: root.t.warn }
+                Label { text: "Sample site. Nothing here is real or sent."; color: root.t.warn; font.pointSize: root.sizes.small; font.bold: true }
+            }
+        }
         Flash {   // the last refused action; stays until dismissed or the next action replaces it
             when: root.message !== ""; log: true
             Accessible.role: Accessible.AlertMessage
@@ -3475,11 +3706,31 @@ Item {
                             FramedButton { text: "Open Issue Tracker"; onClicked: root.openPage("board") }
                         }
                     }
+                    Rectangle {   // the one invitation to the guided tour; "Later" ends it for good, nothing starts the tour by itself
+                        objectName: "tourInvite"
+                        visible: root.inSite && !prefs.tourDone && !root.touring
+                        Layout.fillWidth: true; Layout.topMargin: 12
+                        implicitHeight: inviteRow.implicitHeight + 28
+                        radius: root.radii.card; color: root.t.accentBg; border.color: root.t.accentBd
+                        RowLayout {
+                            id: inviteRow
+                            anchors { fill: parent; leftMargin: 18; rightMargin: 18; topMargin: 14; bottomMargin: 14 }
+                            spacing: 14
+                            Icon { Layout.alignment: Qt.AlignVCenter; name: "info"; size: 16; color: root.t.accent }
+                            Label { Layout.fillWidth: true; Layout.alignment: Qt.AlignVCenter; wrapMode: Text.Wrap; text: "Take a one-minute tour. It uses sample data, so nothing real is touched." }
+                            Flow {
+                                Layout.alignment: Qt.AlignVCenter; spacing: 8
+                                FramedButton { text: "Take the tour"; kind: "primary"; onClicked: root.startTour() }
+                                FramedButton { text: "Later"; onClicked: prefs.tourDone = true }
+                            }
+                        }
+                    }
 
                     HomeHead { text: "The site today" }
                     Note { Layout.bottomMargin: 6; font.pointSize: root.sizes.lead; text: root.issues.length ? homePage.today : "No reports yet. When someone reports a fault, it shows here and in the Issue Tracker." }
                     Item {   // one bar in the stage colours, as long as the counts are big; the legend under it says the numbers
                         id: stageBar
+                        objectName: "stageBar"
                         visible: homePage.stages.length > 0
                         Layout.fillWidth: true
                         implicitHeight: 14
@@ -3530,15 +3781,19 @@ Item {
                     }
 
                     HomeHead { text: "Needs you" }
-                    Note { visible: homePage.needs.length === 0; text: "Nothing waits for you."; color: root.t.muted }
-                    Repeater {
-                        model: homePage.needs
-                        delegate: HomeRow {
-                            required property var modelData
-                            flat: true; tint: modelData.tone
-                            glyph: modelData.glyph; detail: modelData.to
-                            text: modelData.n + " " + (modelData.n === 1 ? modelData.one : modelData.many)
-                            onClicked: { if (modelData.mine !== undefined) root.onlyMine = modelData.mine; root.openPage(modelData.page) }
+                    ColumnLayout {   // a box of its own, so the tour can light the rows together
+                        objectName: "needsList"
+                        Layout.fillWidth: true; spacing: homePage.gap
+                        Note { visible: homePage.needs.length === 0; text: "Nothing waits for you."; color: root.t.muted }
+                        Repeater {
+                            model: homePage.needs
+                            delegate: HomeRow {
+                                required property var modelData
+                                flat: true; tint: modelData.tone
+                                glyph: modelData.glyph; detail: modelData.to
+                                text: modelData.n + " " + (modelData.n === 1 ? modelData.one : modelData.many)
+                                onClicked: { if (modelData.mine !== undefined) root.onlyMine = modelData.mine; root.openPage(modelData.page) }
+                            }
                         }
                     }
 
@@ -3635,6 +3890,7 @@ Item {
                         onActivated: root.openPage("report")
                     }
                     RowLayout {   // the four columns
+                        objectName: "boardColumns"
                         spacing: root.gaps.gutter
                         Layout.fillWidth: true
                         Layout.fillHeight: true
@@ -3762,7 +4018,7 @@ Item {
                             Layout.fillWidth: root.compactRows; Layout.preferredWidth: root.compactRows ? -1 : 420
                             FormRow {
                                 label: "Category"
-                                FramedCombo { id: category; Accessible.name: "What is wrong (category)"; model: root.categories; Layout.fillWidth: true }
+                                FramedCombo { id: category; objectName: "reportCategory"; Accessible.name: "What is wrong (category)"; model: root.categories; Layout.fillWidth: true }
                             }
                             // maximumLength counts characters; the core's 500 limit is bytes (Hindi is 3 B/char),
                             // so a long non-Latin line comes back as "error: too long" instead. Return sends,
@@ -3825,6 +4081,7 @@ Item {
                                 }
                             }
                             PlaceBrowser {
+                                objectName: "reportPlaces"
                                 maxHeight: root.px(420)
                                 retiredPlace: reportPage.retired
                                 onReportOther: {      // keep category and description; the landmark starts as an editable "near ..."
@@ -3923,6 +4180,7 @@ Item {
                         Layout.fillWidth: true
                         columns: root.compactRows ? 1 : 2; columnSpacing: root.gaps.gutter; rowSpacing: root.gaps.gutter
                         CollapsibleSection {
+                            objectName: "pendingList"
                             visible: root.isAdmin
                             title: "Waiting for approval"; aside: "· " + root.pending.length
                             open: true; pad: 0; panel: true
@@ -4536,6 +4794,11 @@ Item {
                             Fingerprint { big: true; text: root.me.fingerprint || "" }
                         }
                         SetSection {
+                            title: "Guided tour"
+                            help: "A one-minute walk through this site, on sample data."
+                            FramedButton { Layout.alignment: Qt.AlignLeft; text: "Take the tour"; onClicked: root.startTour() }
+                        }
+                        SetSection {
                             title: "About you"
                             help: profilePage.staffLocked ? "An admin sets the name of staff. Ask an admin to sign your name." : "Members of this site read these. Leave them empty to stay a pseudonym."
                             FormRow {
@@ -4811,6 +5074,7 @@ Item {
                               + "after that they are only here. <b>Nothing is deleted</b>, and any of them can be reopened."
                     }
                     Panel {   // Harbor's .filters: search and place, then the status and date segments
+                        objectName: "historyFilters"
                         pad: 20; spacing: 14
                         RowLayout {
                             Layout.fillWidth: true; Layout.topMargin: 8
@@ -4899,6 +5163,7 @@ Item {
                         FramedButton { text: "Clear filters"; onClicked: hist.clear() }
                     }
                     Rectangle {   // the list: month headers, then rows; inset 16 px, so the sidebar toggle never touches a row
+                        objectName: "historyList"
                         visible: hist.rows.length > 0
                         Layout.fillWidth: true; Layout.topMargin: 4; Layout.bottomMargin: 16
                         implicitHeight: histList.contentHeight + 2
@@ -5088,6 +5353,7 @@ Item {
                     }
                     GridLayout {   // Harbor's .meet: two columns (55 / 45) side by side, one column when narrow
                         id: meetGrid
+                        objectName: "meetGrid"
                         readonly property bool wide: width >= 760
                         Layout.fillWidth: true
                         columns: wide ? 2 : 1
@@ -5597,6 +5863,7 @@ Item {
                                     Layout.fillWidth: true; Layout.fillHeight: true
                                     ListView {
                                         id: chatList
+                                        objectName: "chatList"
                                         anchors { fill: parent; leftMargin: 8; rightMargin: 8; bottomMargin: 8 }
                                         clip: true; spacing: 2
                                         visible: !chatPage.picking && !chatPage.grouping
@@ -6418,6 +6685,7 @@ Item {
                                 }
                             }
                             WhyCard {
+                                objectName: "issueWhy"
                                 readonly property var plan: detail.finished ? root.closedCard(detail.issue) : root.whyCard(detail.issue)
                                 visible: plan !== null
                                 Layout.fillWidth: true; Layout.bottomMargin: 24
@@ -6586,6 +6854,7 @@ Item {
                             }
                             Label { Layout.bottomMargin: 14; text: "Timeline"; font.pointSize: root.sizes.h3; font.weight: Font.DemiBold }
                             Item {   // the events on one spine
+                                objectName: "issueTimeline"
                                 Layout.fillWidth: true; Layout.bottomMargin: 20
                                 implicitHeight: events.implicitHeight
                                 Rectangle { x: 13; y: 14; width: 1; height: Math.max(0, parent.height - 28); color: root.t.bd }
@@ -6608,6 +6877,27 @@ Item {
                     }
                 }
             }
+        }
+    }
+    TourOverlay {   // above the sidebar (z 5), its scrim and the panes
+        id: tour
+        objectName: "tour"
+        anchors.fill: parent
+        z: 20
+        onStepShown: function (step) {
+            if (!step) return
+            // a narrow window keeps the sidebar closed: open it while a step points into it
+            root.overlayOpen = root.overlay && step.targets.some(function (t) { return t.name.indexOf("nav") === 0 })
+            if (step.setup === "openIssue") {
+                // the sample issue with a fix claim waiting for the reporter
+                var c = root.issues.filter(function (i) { return i.status === "AwaitingConfirmation" })[0] || root.issues[0]
+                if (c && !root.selected) root.openIssue(c.id)
+            } else if (root.selected) root.closeIssue()
+            root.page = step.page
+        }
+        onFinished: function (skipped) {
+            root.touring = false; prefs.tourDone = true; root.overlayOpen = false
+            root.exitDemo()      // closes the issue pane, drops the sample data and goes Home
         }
     }
 }

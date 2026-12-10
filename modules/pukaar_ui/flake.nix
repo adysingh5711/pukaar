@@ -15,10 +15,30 @@
     };
   };
 
+  # mkLogosQmlModule ships only the entry QML and the icon when "view" sits at the module root, so the
+  # scripts Main.qml imports (src/*.js) are added to the module output, and the lgx packages are rebuilt from it.
   outputs = inputs@{ logos-module-builder, ... }:
-    logos-module-builder.lib.mkLogosQmlModule {
-      src = ./.;
-      configFile = ./metadata.json;
-      flakeInputs = inputs;
+    let
+      m = logos-module-builder.lib.mkLogosQmlModule {
+        src = ./.;
+        configFile = ./metadata.json;
+        flakeInputs = inputs;
+      };
+      b = logos-module-builder.inputs;
+      withJs = c: (c.overrideAttrs (o: {
+        buildCommand = o.buildCommand + ''
+          mkdir -p $out/lib/src
+          cp ${./src/demo.js} $out/lib/src/demo.js
+          cp ${./src/tour.js} $out/lib/src/tour.js
+        '';
+      })) // { inherit (c) src version lgxAssets; };
+    in m // {
+      packages = builtins.mapAttrs (system: p: let c = withJs p.default; in p // {
+        default = c;
+        lgx = b.nix-bundle-lgx.bundlers.${system}.default c;
+        lgx-portable = b.nix-bundle-lgx.bundlers.${system}.portable c;
+        install = b.nix-bundle-logos-module-install.bundlers.${system}.dev c;
+        install-portable = b.nix-bundle-logos-module-install.bundlers.${system}.portable c;
+      }) m.packages;
     };
 }
