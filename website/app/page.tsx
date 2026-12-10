@@ -72,7 +72,7 @@ export default function Home() {
       </section>
 
       {/* The problem */}
-      <Section label="§ today" title={problem.title} lede={problem.lede} className="border-t border-line">
+      <Section label="today" title={problem.title} lede={problem.lede} className="border-t border-line">
         <div className="mt-16 grid gap-12 md:grid-cols-12">
           <Reveal className="md:col-span-5">
             <Scene img={images.streetlight} sizes="(min-width: 1280px) 480px, (min-width: 768px) 40vw, 100vw" />
@@ -92,12 +92,12 @@ export default function Home() {
       </Section>
 
       {/* How closure works */}
-      <Section id="closure" label="§ a fault's life" title={closure.title} lede={closure.lede} className="border-t border-line">
+      <Section id="closure" label="a fault's life" title={closure.title} lede={closure.lede} className="border-t border-line">
         <ClosureSteps />
       </Section>
 
       {/* One app: four pillars, each links to its section */}
-      <Section id="app" label="§ one app" title={pillars.title} lede={pillars.lede} className="border-t border-line">
+      <Section id="app" label="one app" title={pillars.title} lede={pillars.lede} className="border-t border-line">
         <ul className="mt-16 grid gap-x-10 sm:grid-cols-2 lg:grid-cols-4">
           {pillars.tiles.map((t, n) => (
             <Reveal as="li" key={t.title} i={n} className="border-t border-line">
@@ -117,7 +117,7 @@ export default function Home() {
       </Section>
 
       {/* Together: chat, groups, meetings, Showcase */}
-      <Section id="together" label="§ together" title={together.title} lede={together.lede} className="border-t border-line">
+      <Section id="together" label="together" title={together.title} lede={together.lede} className="border-t border-line">
         <div className="mt-16 grid gap-x-10 gap-y-16 md:grid-cols-2">
           {together.items.map((t, n) => (
             <Reveal key={t.shot} i={n % 2}>
@@ -138,7 +138,7 @@ export default function Home() {
       </Section>
 
       {/* Who is in charge */}
-      <Section id="roles" label="§ who is in charge" title={roles.title} lede={roles.lede} className="border-t border-line">
+      <Section id="roles" label="who is in charge" title={roles.title} lede={roles.lede} className="border-t border-line">
         <div className="mt-16 grid gap-x-10 sm:grid-cols-2 lg:grid-cols-4">
           {roles.list.map((r, n) => (
             <Reveal key={r.name} i={n} className="border-t border-line py-8">
@@ -163,7 +163,7 @@ export default function Home() {
       </Section>
 
       {/* The record */}
-      <Section id="record" label="§ the record" title={record.title} lede={record.lede} className="border-t border-line">
+      <Section id="record" label="the record" title={record.title} lede={record.lede} className="border-t border-line">
         <Reveal className="mt-16 overflow-x-auto rounded-[18px] border border-line">
           <table className="w-full min-w-[40rem] font-mono text-xs sm:text-sm">
             <caption className="label border-b border-line px-5 py-3 text-left text-dim">Illustration: signed events, in order</caption>
@@ -231,7 +231,7 @@ export default function Home() {
       </Section>
 
       {/* Pilot account */}
-      <Section id="pilot" label="§ the pilot" title={pilot.title} className="border-t border-line">
+      <Section id="pilot" label="the pilot" title={pilot.title} className="border-t border-line">
         <div className="mt-10 grid gap-6 md:grid-cols-12">
           <div className="md:col-span-7 md:col-start-4">
             {pilot.body.map((p) => (
@@ -255,7 +255,7 @@ export default function Home() {
       </Section>
 
       {/* Install teaser: the full guide lives on /install */}
-      <Section id="install" label="§ install" title={install.title} lede={install.lede} className="border-t border-line">
+      <Section id="install" label="install" title={install.title} lede={install.lede} className="border-t border-line">
         <ol className="mt-16 grid gap-10 md:grid-cols-3">
           {install.steps.map((s, n) => (
             <Reveal as="li" key={s.title} i={n} className="min-w-0 border-t border-line pt-6">
@@ -274,7 +274,7 @@ export default function Home() {
       </Section>
 
       {/* FAQ */}
-      <Section id="faq" label="§ questions" title="Questions people ask first." className="border-t border-line">
+      <Section id="faq" label="questions" title="Questions people ask first." className="border-t border-line">
         <div className="mt-16 grid gap-12 md:grid-cols-12">
           <div className="md:col-span-4">
             <Reveal className="md:sticky md:top-28">

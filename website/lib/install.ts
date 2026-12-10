@@ -42,7 +42,7 @@ export const installPage = {
 };
 
 export const installHero = {
-  label: "§ install",
+  label: "install",
   title: "Install Pukaar",
   lede: "Pukaar installs in Logos Basecamp 0.3.1 or higher. Pick one of two ways: add the Pukaar package source, or install the package files by hand.",
   version: `Version ${installVersion}`,
@@ -60,7 +60,7 @@ export const installHero = {
 
 export const installNeeds = {
   id: "needs",
-  label: "§ before you start",
+  label: "before you start",
   title: "Before you start",
   items: [
     {
@@ -233,7 +233,7 @@ export const installWayHand = {
 
 export const installWays = {
   id: "install",
-  label: "§ two ways",
+  label: "two ways",
   title: "Choose how to install",
   lede: "Pick one way. Both are shown in full below.",
   ways: [installWaySource, installWayHand],
@@ -241,7 +241,7 @@ export const installWays = {
 
 export const installAfter = {
   id: "after",
-  label: "§ after you install",
+  label: "after you install",
   title: "After you install",
   steps: [
     { id: "after-quit", name: "Quit Basecamp completely", text: "Closing the window is not enough." },
@@ -276,7 +276,7 @@ export const installAfter = {
 
 export const installHelp = {
   id: "help",
-  label: "§ help",
+  label: "help",
   title: "If something goes wrong",
   items: [
     {
@@ -308,7 +308,7 @@ export const installHelp = {
 
 export const installLimits = {
   id: "limits",
-  label: "§ limits",
+  label: "limits",
   title: "Known limits",
   items: [
     "Intel Macs and Windows are not supported.",
