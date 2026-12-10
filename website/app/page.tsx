@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { GithubIcon } from "@/components/GithubIcon";
 import { Button } from "@/components/Button";
 import { CallCard } from "@/components/CallCard";
 import { ClosureSteps } from "@/components/ClosureSteps";
@@ -62,7 +63,9 @@ export default function Home() {
               <Button href={routes.install} solid>
                 Install {site.version}
               </Button>
-              <Button href={links.repo}>GitHub</Button>
+              <Button href={links.repo} label="GitHub" className="min-w-11 !px-3.5">
+                <GithubIcon />
+              </Button>
             </div>
           </div>
         </div>

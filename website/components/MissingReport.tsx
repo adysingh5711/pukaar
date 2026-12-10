@@ -84,7 +84,7 @@ export function MissingReport({ children }: { children: React.ReactNode }) {
   const cells = info ? info.bytes.slice(0, 8).flatMap((b) => [...Array(8)].map((_, k) => (b >> (7 - k)) & 1)) : [];
 
   return (
-    <div className="relative grid items-end gap-16 lg:grid-cols-[1fr_minmax(0,34rem)] lg:gap-12">
+    <div className="relative grid grid-cols-[minmax(0,1fr)] items-end gap-16 lg:grid-cols-[minmax(0,1fr)_minmax(0,34rem)] lg:gap-12">
       <div>
         {children}
         <div className="load mt-9 flex flex-wrap gap-3" style={{ "--i": 3 } as React.CSSProperties}>
@@ -111,7 +111,7 @@ export function MissingReport({ children }: { children: React.ReactNode }) {
         </div>
         <p className="mt-4 font-serif text-3xl leading-tight">This page is missing.</p>
 
-        <div className="mt-6 grid min-h-28 gap-6 sm:grid-cols-[7rem_1fr]">
+        <div className="mt-6 grid min-h-28 grid-cols-[minmax(0,1fr)] gap-6 sm:grid-cols-[7rem_minmax(0,1fr)]">
           <div aria-hidden className="grid size-28 grid-cols-8 gap-[3px] self-start">
             {cells.map((on, n) => (
               <span
