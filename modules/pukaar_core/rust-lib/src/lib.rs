@@ -7,20 +7,20 @@
 
 mod chat;
 mod endpoint;
-mod wallet;
 mod storage;
+mod wallet;
 
 use endpoint::{pinned, program_id, rpc_url, Gate};
 use pukaar_logic::chatbook::ChatBook;
 use pukaar_logic::event::{sha256, Body, Event, Key, SigningKey};
 use pukaar_logic::fetch::{sync_once, Fetched, Store as _};
 use pukaar_logic::identity;
-use pukaar_logic::node::{action_body, parse_id, Node};
 use pukaar_logic::lezkey::{derive_lez_secret, lez_account_id};
 use pukaar_logic::meet::{check_lead_min, check_len_ms, Act, Meetings};
+use pukaar_logic::node::{action_body, parse_id, Node};
+use pukaar_logic::ops::{self, Place, SuperKind};
 use pukaar_logic::persist::{self, SiteFile as _};
 use pukaar_logic::profile;
-use pukaar_logic::ops::{self, Place, SuperKind};
 use pukaar_logic::queue::{self, Queue, SharedQueue};
 use pukaar_logic::reducer::Rank;
 use pukaar_logic::rpc::{Chain, HttpRpc};
@@ -66,7 +66,14 @@ pub trait PukaarCoreModule: Send + 'static {
     /// `socials` are optional: a call with the name only keeps working, and clears all three. `socials` is
     /// JSON, at most 4 pairs: `[["github","github.com/asha"]]`. Labels: website, github, x, linkedin, telegram, working (currently working on), other.
     /// `private` is "1" to show other members the name and the role only (the app hides the rest), or empty.
-    fn set_profile(&mut self, display_name: String, bio: Option<String>, experience: Option<String>, socials: Option<String>, private: Option<String>) -> String;
+    fn set_profile(
+        &mut self,
+        display_name: String,
+        bio: Option<String>,
+        experience: Option<String>,
+        socials: Option<String>,
+        private: Option<String>,
+    ) -> String;
     /// Admin only. Signs the display name of a steward or an admin and queues the chain pointer at once
     /// (one fee, no batch). Readers accept a staff name only with the signature of an admin.
     /// `{"ok":true,"queued":id}`. A super admin names another admin, an admin names stewards and itself.
@@ -160,7 +167,13 @@ pub trait PukaarCoreModule: Send + 'static {
     /// Saves a proposal and sends it, sealed, to `other_hex`, one key or up to 8 keys separated by commas, all members of the
     /// site: `{"ok":true,"id":hex}`. A clash does not stop it.
     /// `desc` is an optional plain-text description (up to 500 characters, no control characters), empty for none.
-    fn meet_propose(&mut self, other_hex: String, start_ms: f64, end_ms: f64, desc: String) -> String;
+    fn meet_propose(
+        &mut self,
+        other_hex: String,
+        start_ms: f64,
+        end_ms: f64,
+        desc: String,
+    ) -> String;
     /// An invitee accepts a proposal that is not over; the organizer and the other invitees are told. `ok` or `error: …`.
     fn meet_accept(&mut self, id_hex: String) -> String;
     /// An invitee declines a proposal: the slot is free again. `ok` or `error: …`.
@@ -349,7 +362,10 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 
 fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 /// The answer of a method that queued a write: it never waits for the chain.
@@ -571,9 +587,18 @@ fn chain_tick() {
         let g = SHARED.lock().unwrap();
         let sh = g.as_ref();
         let node = sh.and_then(|sh| sh.node.as_ref());
-        node.and_then(|n| Some((n.chain.clone()?, n.fetched.clone()?, n.key.clone(), sh?.dir.clone())))
+        node.and_then(|n| {
+            Some((
+                n.chain.clone()?,
+                n.fetched.clone()?,
+                n.key.clone(),
+                sh?.dir.clone(),
+            ))
+        })
     };
-    let Some((chain, fetched, key, dir)) = parts else { return };
+    let Some((chain, fetched, key, dir)) = parts else {
+        return;
+    };
     if !chain.lock().unwrap().start() {
         return;
     }
@@ -596,9 +621,19 @@ fn write_tick() {
         let g = SHARED.lock().unwrap();
         let sh = g.as_ref();
         let node = sh.and_then(|sh| sh.node.as_ref());
-        node.and_then(|n| Some((n.chain.clone()?, n.fetched.clone()?, n.key.clone(), sh?.dir.clone(), sh?.queue.clone())))
+        node.and_then(|n| {
+            Some((
+                n.chain.clone()?,
+                n.fetched.clone()?,
+                n.key.clone(),
+                sh?.dir.clone(),
+                sh?.queue.clone(),
+            ))
+        })
     };
-    let Some((chain, fetched, key, dir, queue)) = parts else { return };
+    let Some((chain, fetched, key, dir, queue)) = parts else {
+        return;
+    };
     // No usable program id: the gate refuses every call of the queue with the reason, so each write shows it.
     let program = program_id().unwrap_or([0; 32]);
     {
@@ -615,7 +650,14 @@ fn write_tick() {
         };
         let rpc = Gate::from_env();
         let env = queue::Env {
-            writer: WRITER.get_or_init(|| wallet::WalletWriter::new(dir.join("wallet"), rpc_url(), HttpRpc::new(&rpc_url()), pinned())),
+            writer: WRITER.get_or_init(|| {
+                wallet::WalletWriter::new(
+                    dir.join("wallet"),
+                    rpc_url(),
+                    HttpRpc::new(&rpc_url()),
+                    pinned(),
+                )
+            }),
             rpc: &rpc,
             store: store(dir.clone()),
             chain: &chain,
@@ -627,7 +669,9 @@ fn write_tick() {
             http: &pukaar_logic::github::get,
         };
         // A panic must not freeze the queue for good.
-        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| queue::tick(&queue, &env))).is_err() {
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| queue::tick(&queue, &env)))
+            .is_err()
+        {
             queue.lock().map(|mut q| q.unbusy()).ok();
         }
     });
@@ -685,11 +729,26 @@ fn on_wire(channel: &str, bytes: &[u8]) {
         // it in `site_info.pending` and approves it with `grant_role`.
         Some(Wire::JoinReq(req)) => {
             node.on_join_req(&req);
-            queue.lock().unwrap().keep_request(&node.store.site, &req, now_ms());
+            queue
+                .lock()
+                .unwrap()
+                .keep_request(&node.store.site, &req, now_ms());
         }
         // An admin turned our request down. Only a request that we sent, from an admin, counts.
-        Some(Wire::JoinDecline { site, request_id, admin, sig }) => {
-            ops::on_decline(node, &mut queue.lock().unwrap(), &site, &request_id, &admin, &sig);
+        Some(Wire::JoinDecline {
+            site,
+            request_id,
+            admin,
+            sig,
+        }) => {
+            ops::on_decline(
+                node,
+                &mut queue.lock().unwrap(),
+                &site,
+                &request_id,
+                &admin,
+                &sig,
+            );
         }
         // The fetchers read the file of an announce and show the newer name.
         Some(Wire::ProfileAnnounce(a)) => {
@@ -701,14 +760,22 @@ fn on_wire(channel: &str, bytes: &[u8]) {
         }
         // A peer asks for the announces that it lacks: the answer is one `ProfileAnnounce` each.
         Some(w @ Wire::AnnounceReq(_)) => {
-            outbox.extend(node.on_announce_req(&w, now() / 60).iter().map(Wire::encode));
+            outbox.extend(
+                node.on_announce_req(&w, now() / 60)
+                    .iter()
+                    .map(Wire::encode),
+            );
         }
         // A member's new showcase file, and a peer that asks for the showcase announces that it lacks.
         Some(Wire::ShowcaseAnnounce(a)) => {
             node.on_showcase_announce(a);
         }
         Some(w @ Wire::ShowcaseReq(_)) => {
-            outbox.extend(node.on_showcase_req(&w, now() / 60).iter().map(Wire::encode));
+            outbox.extend(
+                node.on_showcase_req(&w, now() / 60)
+                    .iter()
+                    .map(Wire::encode),
+            );
         }
         // A site file over Delivery, for a node whose Storage cannot reach the one that holds it.
         Some(w @ (Wire::BlobReq { .. } | Wire::BlobChunk { .. })) => {
@@ -717,7 +784,13 @@ fn on_wire(channel: &str, bytes: &[u8]) {
         // A meeting message for us, or a free/busy summary. A change of our busy ranges gives a new summary.
         Some(Wire::Meet(sealed)) => {
             let (site, members) = (node.store.site, node.approved_keys());
-            outbox.extend(meets.for_site(dir, &site).on_meet(&node.key, &site, &sealed, &members, now_ms()));
+            outbox.extend(meets.for_site(dir, &site).on_meet(
+                &node.key,
+                &site,
+                &sealed,
+                &members,
+                now_ms(),
+            ));
         }
         Some(Wire::Busy(b)) => {
             let (site, members) = (node.store.site, node.approved_keys());
@@ -731,7 +804,13 @@ fn on_wire(channel: &str, bytes: &[u8]) {
         // A member came online and asks for the addresses: ours goes out again.
         Some(Wire::ChatAsk(m)) => {
             let (site, members) = (node.store.site, node.approved_keys());
-            outbox.extend(chats.for_site(dir, &site).on_ask(&node.key, &site, &m, &members, now_ms()));
+            outbox.extend(chats.for_site(dir, &site).on_ask(
+                &node.key,
+                &site,
+                &m,
+                &members,
+                now_ms(),
+            ));
         }
         // Only recorded: `site_info.chain.pending_peers` shows it for a while.
         Some(Wire::ChainPending { tx, kind }) => {
@@ -774,8 +853,16 @@ fn send_queued(site: &str) -> Result<(), String> {
         }
         if last_meet.is_none_or(|t| t.elapsed() >= MEET_EVERY) {
             *last_meet = Some(Instant::now());
-            outbox.extend(meets.for_site(dir, &node.store.site).resend(&node.key, &node.store.site, now_ms()));
-            outbox.extend(chats.for_site(dir, &node.store.site).resend(&node.key, &node.store.site));
+            outbox.extend(meets.for_site(dir, &node.store.site).resend(
+                &node.key,
+                &node.store.site,
+                now_ms(),
+            ));
+            outbox.extend(
+                chats
+                    .for_site(dir, &node.store.site)
+                    .resend(&node.key, &node.store.site),
+            );
         }
         std::mem::take(outbox)
     };
@@ -923,7 +1010,9 @@ fn start_site(make: impl FnOnce(SigningKey, &Path) -> Result<Node, String>) -> S
 
 /// Run `f` on the node and the write queue. A method that queues a write goes through here: it adds
 /// an entry and returns, it never waits for the chain, Storage or the wallet.
-fn queued<T>(f: impl FnOnce(&Node, &mut Queue, &mut Vec<Vec<u8>>) -> Result<T, String>) -> Result<T, String> {
+fn queued<T>(
+    f: impl FnOnce(&Node, &mut Queue, &mut Vec<Vec<u8>>) -> Result<T, String>,
+) -> Result<T, String> {
     let mut g = SHARED.lock().unwrap();
     let sh = g.as_mut().ok_or("module not ready")?;
     let node = sh.node.as_mut().ok_or(NO_SITE)?;
@@ -934,31 +1023,49 @@ fn queued<T>(f: impl FnOnce(&Node, &mut Queue, &mut Vec<Vec<u8>>) -> Result<T, S
 
 /// Run `f` on the node and the meetings of its site. A method that sends puts the wire messages on the
 /// outbox. It never waits for Delivery or Storage.
-fn meet<T>(f: impl FnOnce(&Node, &mut Meetings, &mut Vec<Vec<u8>>) -> Result<T, String>) -> Result<T, String> {
+fn meet<T>(
+    f: impl FnOnce(&Node, &mut Meetings, &mut Vec<Vec<u8>>) -> Result<T, String>,
+) -> Result<T, String> {
     meet_q(|node, m, _, outbox| f(node, m, outbox))
 }
 
 /// `meet` with the write queue too, for the backup that ends in a chain write.
-fn meet_q<T>(f: impl FnOnce(&Node, &mut Meetings, &mut Queue, &mut Vec<Vec<u8>>) -> Result<T, String>) -> Result<T, String> {
+fn meet_q<T>(
+    f: impl FnOnce(&Node, &mut Meetings, &mut Queue, &mut Vec<Vec<u8>>) -> Result<T, String>,
+) -> Result<T, String> {
     let mut g = SHARED.lock().unwrap();
     let sh = g.as_mut().ok_or("module not ready")?;
     let node = sh.node.as_mut().ok_or(NO_SITE)?;
     node.apply_fetched();
     let mut q = sh.queue.lock().unwrap();
-    f(node, sh.meets.for_site(&sh.dir, &node.store.site), &mut q, &mut sh.outbox)
+    f(
+        node,
+        sh.meets.for_site(&sh.dir, &node.store.site),
+        &mut q,
+        &mut sh.outbox,
+    )
 }
 
 /// Run `f` on the node and the chat book of its site. `chat.rs` calls the chat module between two of these, never inside one.
-fn chats<T>(f: impl FnOnce(&Node, &mut ChatBook, &mut Vec<Vec<u8>>) -> Result<T, String>) -> Result<T, String> {
+fn chats<T>(
+    f: impl FnOnce(&Node, &mut ChatBook, &mut Vec<Vec<u8>>) -> Result<T, String>,
+) -> Result<T, String> {
     let mut g = SHARED.lock().unwrap();
     let sh = g.as_mut().ok_or("module not ready")?;
     let node = sh.node.as_mut().ok_or(NO_SITE)?;
     node.apply_fetched();
-    f(node, sh.chats.for_site(&sh.dir, &node.store.site), &mut sh.outbox)
+    f(
+        node,
+        sh.chats.for_site(&sh.dir, &node.store.site),
+        &mut sh.outbox,
+    )
 }
 
 /// `meet` for a method that sends: the reply is `ok`, or what `reply` makes of the result.
-fn meet_send<T>(f: impl FnOnce(&Node, &mut Meetings) -> Result<(T, Vec<Vec<u8>>), String>, reply: impl FnOnce(T) -> String) -> String {
+fn meet_send<T>(
+    f: impl FnOnce(&Node, &mut Meetings) -> Result<(T, Vec<Vec<u8>>), String>,
+    reply: impl FnOnce(T) -> String,
+) -> String {
     let r = meet(|node, m, outbox| {
         let (t, out) = f(node, m)?;
         outbox.extend(out);
@@ -1002,7 +1109,11 @@ fn key_arg(hex: &str) -> Result<Key, String> {
 
 /// Keys in hex, separated by commas.
 fn keys_arg(csv: &str) -> Result<Vec<Key>, String> {
-    csv.split(',').map(str::trim).filter(|k| !k.is_empty()).map(key_arg).collect()
+    csv.split(',')
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+        .map(key_arg)
+        .collect()
 }
 
 /// A time in UTC milliseconds. The UI sends it as a JS number: a value past 32 bits reaches the core as
@@ -1026,7 +1137,21 @@ fn mins_arg(v: f64) -> Result<u64, String> {
 
 /// The id of a meeting, or one of its answers: accept, decline or cancel.
 fn meet_answer(id_hex: &str, act: Act) -> String {
-    meet_send(|node, m| Ok(((), m.answer(&node.key, &node.store.site, &key_arg(id_hex)?, act, now_ms())?)), |()| "ok".into())
+    meet_send(
+        |node, m| {
+            Ok((
+                (),
+                m.answer(
+                    &node.key,
+                    &node.store.site,
+                    &key_arg(id_hex)?,
+                    act,
+                    now_ms(),
+                )?,
+            ))
+        },
+        |()| "ok".into(),
+    )
 }
 
 #[derive(Default)]
@@ -1052,7 +1177,9 @@ impl PukaarCoreModule for Pukaar {
             Some(sh) => sh.dir.clone(),
             None => return err("module not ready"),
         };
-        let made = persist::load_or_create_key(&dir).map_err(|e| e.to_string()).and_then(|key| ops::new_site(&key, &g));
+        let made = persist::load_or_create_key(&dir)
+            .map_err(|e| e.to_string())
+            .and_then(|key| ops::new_site(&key, &g));
         let ns = match made {
             Ok(ns) => ns,
             Err(e) => return err(e),
@@ -1066,11 +1193,17 @@ impl PukaarCoreModule for Pukaar {
         // first profile of the admin.
         let r = queued(|node, q, _| Ok(ops::create_site(node, q, ns, &g.admin_name, now_ms())));
         flush();
-        r.map(|id| serde_json::json!({ "ok": true, "queued": id, "site": hex::encode(site_id) }).to_string()).unwrap_or_else(err)
+        r.map(|id| {
+            serde_json::json!({ "ok": true, "queued": id, "site": hex::encode(site_id) })
+                .to_string()
+        })
+        .unwrap_or_else(err)
     }
 
     fn site_join(&mut self, site_hex: String) -> String {
-        let Some(site) = parse_id(site_hex.trim()) else { return err("bad site id") };
+        let Some(site) = parse_id(site_hex.trim()) else {
+            return err("bad site id");
+        };
         let started = start_site(|key, dir| Ok(persist::join_site(dir, key, site, now())));
         if started.starts_with("error:") {
             return started;
@@ -1082,7 +1215,10 @@ impl PukaarCoreModule for Pukaar {
             Ok(id)
         });
         flush();
-        r.map(|id| serde_json::json!({ "ok": true, "queued": id, "site": hex::encode(site) }).to_string()).unwrap_or_else(err)
+        r.map(|id| {
+            serde_json::json!({ "ok": true, "queued": id, "site": hex::encode(site) }).to_string()
+        })
+        .unwrap_or_else(err)
     }
 
     fn reject_join(&mut self, subject_hex: String) -> String {
@@ -1161,7 +1297,12 @@ impl PukaarCoreModule for Pukaar {
         .unwrap_or_else(|| serde_json::json!({ "site": null }));
         // No site yet: the account still shows, so the user can fund it before the first write.
         if v["account"].is_null() {
-            v["account"] = SHARED.lock().unwrap().as_ref().and_then(|sh| persist::account_b58(&sh.dir).ok()).into();
+            v["account"] = SHARED
+                .lock()
+                .unwrap()
+                .as_ref()
+                .and_then(|sh| persist::account_b58(&sh.dir).ok())
+                .into();
         }
         v["delivery"] = delivery_status().into();
         v.to_string()
@@ -1192,12 +1333,24 @@ impl PukaarCoreModule for Pukaar {
             .unwrap_or_else(err)
     }
 
-    fn set_profile(&mut self, display_name: String, bio: Option<String>, experience: Option<String>, socials: Option<String>, private: Option<String>) -> String {
+    fn set_profile(
+        &mut self,
+        display_name: String,
+        bio: Option<String>,
+        experience: Option<String>,
+        socials: Option<String>,
+        private: Option<String>,
+    ) -> String {
         // Members read the new profile as soon as it is in Storage and announced. The chain pointer
         // follows at the next admin batch.
         let r = queued(|node, q, _| {
             let socials = profile::socials_from_json(socials.as_deref().unwrap_or(""))?;
-            let about = profile::About { bio: bio.unwrap_or_default(), experience: experience.unwrap_or_default(), socials, private: private.as_deref() == Some("1") };
+            let about = profile::About {
+                bio: bio.unwrap_or_default(),
+                experience: experience.unwrap_or_default(),
+                socials,
+                private: private.as_deref() == Some("1"),
+            };
             ops::set_profile(node, q, &display_name, &about, now_ms())
         });
         flush();
@@ -1211,26 +1364,42 @@ impl PukaarCoreModule for Pukaar {
     }
 
     fn grant_role(&mut self, subject_hex: String, role: String, name: String) -> String {
-        id_reply(queued(|node, q, _| ops::grant(node, q, &subject_hex, &role, &name, now_ms())))
+        id_reply(queued(|node, q, _| {
+            ops::grant(node, q, &subject_hex, &role, &name, now_ms())
+        }))
     }
 
     fn revoke_role(&mut self, subject_hex: String, reason: String) -> String {
-        id_reply(queued(|node, q, _| ops::revoke(node, q, &subject_hex, &reason, now_ms())))
+        id_reply(queued(|node, q, _| {
+            ops::revoke(node, q, &subject_hex, &reason, now_ms())
+        }))
     }
 
     fn add_super_admin(&mut self, subject_hex: String) -> String {
-        id_reply(queued(|node, q, _| ops::super_admin(node, q, &subject_hex, SuperKind::Add, now_ms())))
+        id_reply(queued(|node, q, _| {
+            ops::super_admin(node, q, &subject_hex, SuperKind::Add, now_ms())
+        }))
     }
 
     fn remove_super_admin(&mut self, subject_hex: String) -> String {
-        id_reply(queued(|node, q, _| ops::super_admin(node, q, &subject_hex, SuperKind::Remove, now_ms())))
+        id_reply(queued(|node, q, _| {
+            ops::super_admin(node, q, &subject_hex, SuperKind::Remove, now_ms())
+        }))
     }
 
     fn transfer_super_admin(&mut self, to_hex: String) -> String {
-        id_reply(queued(|node, q, _| ops::super_admin(node, q, &to_hex, SuperKind::Transfer, now_ms())))
+        id_reply(queued(|node, q, _| {
+            ops::super_admin(node, q, &to_hex, SuperKind::Transfer, now_ms())
+        }))
     }
 
-    fn admin_notice(&mut self, _subject_hex: String, _outcome: String, _deadline: i64, _reason: String) -> String {
+    fn admin_notice(
+        &mut self,
+        _subject_hex: String,
+        _outcome: String,
+        _deadline: i64,
+        _reason: String,
+    ) -> String {
         later()
     }
 
@@ -1243,27 +1412,47 @@ impl PukaarCoreModule for Pukaar {
     }
 
     fn add_location(&mut self, code: String, label: String, group: String) -> String {
-        place(Place::Add { code: &code, label: &label, group: &group })
+        place(Place::Add {
+            code: &code,
+            label: &label,
+            group: &group,
+        })
     }
 
     fn retire_location(&mut self, code: String, reason: String) -> String {
-        place(Place::Retire { code: &code, reason: &reason })
+        place(Place::Retire {
+            code: &code,
+            reason: &reason,
+        })
     }
 
     fn restore_location(&mut self, code: String, reason: String) -> String {
-        place(Place::Restore { code: &code, reason: &reason })
+        place(Place::Restore {
+            code: &code,
+            reason: &reason,
+        })
     }
 
     fn edit_location(&mut self, code: String, label: String, group: String) -> String {
-        place(Place::Edit { code: &code, label: &label, group: &group })
+        place(Place::Edit {
+            code: &code,
+            label: &label,
+            group: &group,
+        })
     }
 
     fn remove_location(&mut self, code: String, reason: String) -> String {
-        place(Place::Remove { code: &code, reason: &reason })
+        place(Place::Remove {
+            code: &code,
+            reason: &reason,
+        })
     }
 
     fn undo_remove_location(&mut self, code: String, reason: String) -> String {
-        place(Place::Restore { code: &code, reason: &reason })
+        place(Place::Restore {
+            code: &code,
+            reason: &reason,
+        })
     }
 
     fn chain_status(&mut self) -> String {
@@ -1329,16 +1518,22 @@ impl PukaarCoreModule for Pukaar {
             let sh = g.as_mut().ok_or("module not ready")?;
             let node = sh.node.as_mut().ok_or(NO_SITE)?;
             node.apply_fetched();
-            let mut v: serde_json::Value = serde_json::from_str(&node.site_info_json()).map_err(|e| e.to_string())?;
+            let mut v: serde_json::Value =
+                serde_json::from_str(&node.site_info_json()).map_err(|e| e.to_string())?;
             let (ready, error) = storage::status();
             storage::merge_status(&mut v["storage"], ready, error);
             let q = sh.queue.lock().unwrap();
             v["pending"] = ops::pending_rows(node, &q, now_ms()).into();
             // The anchor that this device saw land: the record of the chain has no time, this has.
-            if let Some(a) = ops::last_anchor(node, &q, v["last_anchor"]["ts"].as_u64().unwrap_or(0)) {
+            if let Some(a) =
+                ops::last_anchor(node, &q, v["last_anchor"]["ts"].as_u64().unwrap_or(0))
+            {
                 v["last_anchor"] = a;
             }
-            let peers = sh.peers.iter().filter(|(_, _, at)| at.elapsed() < PEER_PENDING_FOR);
+            let peers = sh
+                .peers
+                .iter()
+                .filter(|(_, _, at)| at.elapsed() < PEER_PENDING_FOR);
             v["chain"]["pending_peers"] = peers.map(|(t, k, _)| serde_json::json!({ "tx": hex::encode(&t[..5]), "kind": format!("{k:?}") })).collect::<Vec<_>>().into();
             Ok::<_, String>(v.to_string())
         })();
@@ -1346,7 +1541,9 @@ impl PukaarCoreModule for Pukaar {
     }
 
     fn member_profile(&mut self, key_hex: String) -> String {
-        read(|n| n.member_profile_json(&key_hex)).and_then(|r| r).unwrap_or_else(err)
+        read(|n| n.member_profile_json(&key_hex))
+            .and_then(|r| r)
+            .unwrap_or_else(err)
     }
 
     fn checkpoint_now(&mut self) -> String {
@@ -1376,7 +1573,10 @@ impl PukaarCoreModule for Pukaar {
         meet_q(|node, m, q, _| {
             let mut v = m.list_json(&node.me(), &node.names, now_ms());
             // The pointer on the chain: the state of the newest write, so the page can say that the backup is findable.
-            v["backup"]["pointer"] = q.backup_write(&node.store.site).map_or(serde_json::Value::Null, |e| serde_json::json!({ "state": e.state_name(), "reason": e.reason }));
+            v["backup"]["pointer"] = q.backup_write(&node.store.site).map_or(
+                serde_json::Value::Null,
+                |e| serde_json::json!({ "state": e.state_name(), "reason": e.reason }),
+            );
             Ok(v.to_string())
         })
         .unwrap_or_else(err)
@@ -1384,8 +1584,17 @@ impl PukaarCoreModule for Pukaar {
 
     fn meet_slots(&mut self, other_hex: String, from_ms: f64, len_min: f64) -> String {
         let r = (|| {
-            let (other, from, len) = (key_arg(&other_hex)?, ms_arg(from_ms)?, check_len_ms(mins_arg(len_min)?.saturating_mul(60_000))?);
-            meet(|node, m, _| Ok(m.slots_json(&node.me(), &other, from, len, &node.names, now_ms()).to_string()))
+            let (other, from, len) = (
+                key_arg(&other_hex)?,
+                ms_arg(from_ms)?,
+                check_len_ms(mins_arg(len_min)?.saturating_mul(60_000))?,
+            );
+            meet(|node, m, _| {
+                Ok(
+                    m.slots_json(&node.me(), &other, from, len, &node.names, now_ms())
+                        .to_string(),
+                )
+            })
         })();
         r.unwrap_or_else(err)
     }
@@ -1393,20 +1602,46 @@ impl PukaarCoreModule for Pukaar {
     fn meet_check(&mut self, other_hex: String, start_ms: f64, end_ms: f64) -> String {
         let r = (|| {
             let (other, range) = (key_arg(&other_hex)?, (ms_arg(start_ms)?, ms_arg(end_ms)?));
-            meet(|node, m, _| Ok(m.clashes_json(&node.me(), &m.clashes(&node.me(), Some(&other), range, None), &node.names).to_string()))
+            meet(|node, m, _| {
+                Ok(m.clashes_json(
+                    &node.me(),
+                    &m.clashes(&node.me(), Some(&other), range, None),
+                    &node.names,
+                )
+                .to_string())
+            })
         })();
         r.unwrap_or_else(err)
     }
 
-    fn meet_propose(&mut self, other_hex: String, start_ms: f64, end_ms: f64, desc: String) -> String {
+    fn meet_propose(
+        &mut self,
+        other_hex: String,
+        start_ms: f64,
+        end_ms: f64,
+        desc: String,
+    ) -> String {
         meet_send(
             |node, m| {
                 let to = keys_arg(&other_hex)?;
                 let (me, members) = (node.me(), node.approved_keys());
-                if !members.contains(&me) || to.is_empty() || to.contains(&me) || !to.iter().all(|t| members.contains(t)) {
-                    return Err("You can meet other members of this site once you are approved.".into());
+                if !members.contains(&me)
+                    || to.is_empty()
+                    || to.contains(&me)
+                    || !to.iter().all(|t| members.contains(t))
+                {
+                    return Err(
+                        "You can meet other members of this site once you are approved.".into(),
+                    );
                 }
-                m.propose(&node.key, &node.store.site, &to, (ms_arg(start_ms)?, ms_arg(end_ms)?), &desc, now_ms())
+                m.propose(
+                    &node.key,
+                    &node.store.site,
+                    &to,
+                    (ms_arg(start_ms)?, ms_arg(end_ms)?),
+                    &desc,
+                    now_ms(),
+                )
             },
             |id| serde_json::json!({ "ok": true, "id": hex::encode(id) }).to_string(),
         )
@@ -1425,7 +1660,20 @@ impl PukaarCoreModule for Pukaar {
     }
 
     fn meet_prefs(&mut self, share: i64, lead_min: f64) -> String {
-        meet_send(|node, m| Ok(((), m.set_prefs(&node.key, share != 0, check_lead_min(mins_arg(lead_min)?)?, now_ms()))), |()| "ok".into())
+        meet_send(
+            |node, m| {
+                Ok((
+                    (),
+                    m.set_prefs(
+                        &node.key,
+                        share != 0,
+                        check_lead_min(mins_arg(lead_min)?)?,
+                        now_ms(),
+                    ),
+                ))
+            },
+            |()| "ok".into(),
+        )
     }
 
     fn meet_backup(&mut self) -> String {
@@ -1433,11 +1681,16 @@ impl PukaarCoreModule for Pukaar {
             "backing up",
             |node, m| {
                 let bytes = m.backup_bytes(&node.key);
-                Ok(move |s: &'static storage::LogosStore| s.upload(&bytes).map(|cid| (cid, sha256(&bytes))))
+                Ok(move |s: &'static storage::LogosStore| {
+                    s.upload(&bytes).map(|cid| (cid, sha256(&bytes)))
+                })
             },
             |node, m, q, r| {
                 // The file is in Storage: its CID goes into our pointer record on the chain (a fee, once a backup).
-                let pointer = r.as_ref().ok().map(|(cid, sha)| ops::backup_push(node, q, cid, *sha, now_ms()));
+                let pointer = r
+                    .as_ref()
+                    .ok()
+                    .map(|(cid, sha)| ops::backup_push(node, q, cid, *sha, now_ms()));
                 m.backup_done(r.map(|(cid, _)| cid), now_ms());
                 if let Some(Err(why)) = pointer {
                     m.job_error = Some(format!("The backup is in Storage, but its pointer was not queued for the chain: {why}"));
@@ -1467,11 +1720,15 @@ impl PukaarCoreModule for Pukaar {
     }
 
     fn chat_group_create(&mut self, name: String, members_hex: String) -> String {
-        keys_arg(&members_hex).and_then(|who| chat::group_create(&name, &who)).map_or_else(err, |v| v.to_string())
+        keys_arg(&members_hex)
+            .and_then(|who| chat::group_create(&name, &who))
+            .map_or_else(err, |v| v.to_string())
     }
 
     fn chat_group_add(&mut self, convo: String, members_hex: String) -> String {
-        keys_arg(&members_hex).and_then(|who| chat::group_add(&convo, &who)).map_or_else(err, |v| v.to_string())
+        keys_arg(&members_hex)
+            .and_then(|who| chat::group_add(&convo, &who))
+            .map_or_else(err, |v| v.to_string())
     }
 
     fn chat_group_info(&mut self, convo: String) -> String {
@@ -1505,7 +1762,9 @@ impl PukaarCoreModule for Pukaar {
     }
 
     fn showcase_cover(&mut self, path: String) -> String {
-        read(|n| ops::showcase_cover(n, &path)).and_then(|r| r).map_or_else(err, |v| v.to_string())
+        read(|n| ops::showcase_cover(n, &path))
+            .and_then(|r| r)
+            .map_or_else(err, |v| v.to_string())
     }
 
     fn meet_restore(&mut self, cid: String) -> String {

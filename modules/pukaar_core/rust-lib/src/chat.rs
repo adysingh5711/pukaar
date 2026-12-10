@@ -6,7 +6,9 @@
 use crate::storage::call;
 use crate::{chats, now_ms};
 use logos_rust_sdk::{LogosModuleSDK, PluginProxy};
-use pukaar_logic::chatbook::{list_of, thread_messages, Convo, Member, Msg, AFTER, FALLBACK_MS, MAX_GROUP_NAME};
+use pukaar_logic::chatbook::{
+    list_of, thread_messages, Convo, Member, Msg, AFTER, FALLBACK_MS, MAX_GROUP_NAME,
+};
 use pukaar_logic::event::Key;
 use pukaar_logic::node::Node;
 use serde_json::{json, Value};
@@ -339,7 +341,10 @@ pub fn messages(id: &str) -> Result<Value, String> {
         Chat::Group(convo) => {
             let old = convos.iter().any(|c| c.id == convo && c.history_only);
             let before = chats(|_, book, _| Ok(book.before(&convo)))?;
-            let earlier: Vec<Vec<Msg>> = before.iter().map(|b| messages_of(&p, b).unwrap_or_default()).collect();
+            let earlier: Vec<Vec<Msg>> = before
+                .iter()
+                .map(|b| messages_of(&p, b).unwrap_or_default())
+                .collect();
             let msgs = messages_of(&p, &convo)?;
             chats(|node, book, _| {
                 let mut rows: Vec<Value> = earlier
@@ -437,7 +442,11 @@ pub fn group_info(convo: &str) -> Result<Value, String> {
             return Err(NOT_GROUP.into());
         }
         // a group that is read-only for us has no roster in the module: show the last one that we saw
-        let members = if members.is_empty() { book.last_roster(convo) } else { members };
+        let members = if members.is_empty() {
+            book.last_roster(convo)
+        } else {
+            members
+        };
         let (me, now) = (node.me(), now_ms());
         let mover = book.moving(convo, &members, &node.approved_keys(), &me, now);
         Ok(json!({
@@ -493,15 +502,22 @@ fn move_group(p: &PluginProxy, c: &Convo) -> Result<String, String> {
         .into_iter()
         .filter_map(|m| m.sender)
         .collect();
-    let who = chats(|node, book, _| Ok(book.old_members(&c.id, &senders, &node.approved_keys(), &node.me())))?;
+    let who = chats(|node, book, _| {
+        Ok(book.old_members(&c.id, &senders, &node.approved_keys(), &node.me()))
+    })?;
     if who.is_empty() {
         return Err(NOBODY.into());
     }
     let name = c.name.as_deref().unwrap_or("Group");
-    let next = call(p, "create_group_conversation", json!([name, format!("{AFTER}{}", c.id)]), CALL)?
-        .as_str()
-        .ok_or("chat_module gave no conversation id")?
-        .to_owned();
+    let next = call(
+        p,
+        "create_group_conversation",
+        json!([name, format!("{AFTER}{}", c.id)]),
+        CALL,
+    )?
+    .as_str()
+    .ok_or("chat_module gave no conversation id")?
+    .to_owned();
     chats(|_, book, _| {
         book.start_group(&next, &who);
         book.succeed(&c.id, &next);
@@ -566,7 +582,9 @@ fn recover() {
                 }
                 None => book.last_roster(&c.id),
             };
-            let due = book.moving(&c.id, &r, &members, &me, now).is_some_and(|(by, at)| by == me && now >= at);
+            let due = book
+                .moving(&c.id, &r, &members, &me, now)
+                .is_some_and(|(by, at)| by == me && now >= at);
             Ok(due && book.begin_move(&c.id, now))
         })
         .unwrap_or(false);
@@ -594,7 +612,11 @@ fn drain_group(convo: &str) -> Result<usize, String> {
     }
     let members = roster(&p, convo)?;
     // while the group waits to move, a message would not reach the member who restarted: it waits for the new group
-    if chats(|node, book, _| Ok(book.moving(convo, &members, &node.approved_keys(), &node.me(), now_ms()).is_some()))? {
+    if chats(|node, book, _| {
+        Ok(book
+            .moving(convo, &members, &node.approved_keys(), &node.me(), now_ms())
+            .is_some())
+    })? {
         return Err(MOVING.into());
     }
     if !chats(|node, book, _| {
