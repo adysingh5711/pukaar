@@ -17,6 +17,9 @@ export const links = {
 export const routes = {
   home: "/",
   install: "/install",
+  privacy: "/privacy",
+  terms: "/terms",
+  security: "/security",
 } as const;
 
 export const site = {
