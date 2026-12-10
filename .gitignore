@@ -66,3 +66,4 @@ docs/idea-docs/
 programs/pukaar_sites/*.bin
 
 docs/superpowers/
+.playwright-mcp/

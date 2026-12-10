@@ -5,8 +5,8 @@ import { Button } from "./Button";
 export function Footer() {
   return (
     <footer className="border-t border-line">
-      <div className="mx-auto grid max-w-7xl items-end gap-10 px-5 py-16 sm:px-8 lg:grid-cols-2">
-        <p className="flex items-end gap-4 font-serif text-[clamp(4rem,14vw,12rem)] leading-[0.8] tracking-[-0.03em]">
+      <div className="mx-auto grid max-w-7xl items-end gap-10 px-5 py-16 sm:px-8 lg:grid-cols-[auto_1fr]">
+        <p className="flex items-end gap-4 font-serif text-[clamp(4rem,14vw,11rem)] leading-[0.8] tracking-[-0.03em]">
           <Image src="/brand/pukaar-logo-color.svg" width={60} height={97} alt="" unoptimized className="mb-[0.08em] h-[0.72em] w-auto" />
           {site.name}
         </p>

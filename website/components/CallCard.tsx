@@ -5,7 +5,7 @@ import { StateChip } from "./StateChip";
 export function CallCard({ start = 4 }: { start?: number }) {
   const { call } = hero;
   return (
-    <div className="load rounded-[18px] border border-line bg-bg/80 p-6 backdrop-blur-md" style={{ "--i": start } as React.CSSProperties}>
+    <div className="load rounded-[18px] border border-line p-6" style={{ "--i": start } as React.CSSProperties}>
       <div className="flex items-center justify-between gap-3">
         <p className="font-mono text-xs text-dim">
           <span className="text-signal">{call.code}</span> {call.place}

@@ -33,11 +33,9 @@ export function ClosureSteps() {
               refs.current[n] = el;
             }}
             data-step={n}
-            className={`border-t border-line py-12 transition-opacity duration-500 lg:flex lg:min-h-[64vh] lg:flex-col lg:justify-center ${
-              n === active ? "lg:opacity-100" : "lg:opacity-35"
-            }`}
+            className="border-t border-line py-12 lg:flex lg:min-h-[64vh] lg:flex-col lg:justify-center"
           >
-            <span aria-hidden className={`font-serif text-8xl leading-none transition-colors duration-500 ${n === active ? "text-signal" : "text-line"}`}>
+            <span aria-hidden className={`font-serif text-8xl leading-none text-signal transition-colors duration-500 ${n === active ? "" : "lg:text-line"}`}>
               {pad(n + 1)}
             </span>
             <h3 className="mt-4 font-serif text-4xl leading-tight">{s.title}</h3>

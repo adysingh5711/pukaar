@@ -3,7 +3,10 @@ import { Instrument_Serif, Public_Sans, Fira_Code } from "next/font/google";
 import { ViewTransition } from "react";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
-import { images, links, site } from "@/lib/content";
+import { JsonLd } from "@/components/JsonLd";
+import { site } from "@/lib/content";
+import { siteGraph } from "@/lib/seo";
+import { siteUrl } from "@/lib/site-url";
 import "./globals.css";
 
 const serif = Instrument_Serif({ variable: "--font-instrument", weight: "400", style: ["normal", "italic"], subsets: ["latin"] });
@@ -11,15 +14,10 @@ const sans = Public_Sans({ variable: "--font-public", subsets: ["latin"] });
 const mono = Fira_Code({ variable: "--font-fira", subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  metadataBase: new URL(links.installPage),
+  metadataBase: new URL(siteUrl),
+  applicationName: site.name,
   title: site.title,
   description: site.description,
-  openGraph: {
-    title: site.title,
-    description: site.description,
-    images: [{ url: images.og.src, width: images.og.w, height: images.og.h }],
-  },
-  twitter: { card: "summary_large_image" },
 };
 
 export const viewport: Viewport = {
@@ -33,6 +31,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`${serif.variable} ${sans.variable} ${mono.variable}`}>
       <body className="min-h-dvh">
+        <JsonLd data={siteGraph} />
         <noscript>
           <style>{`.reveal{opacity:1;transform:none}`}</style>
         </noscript>

@@ -7,7 +7,7 @@
   --ink: #0a0c0b;
   --dim: #4b4f4b;
   --line: rgb(10 12 11 / 0.14);
-  --signal: #c94a00;
+  --signal: #b34400; /* bell orange darkened to 4.8:1 on --bg for small text */
   --bronze: #74603f;
   --ok: #1d7a4c;
   --amber: #8a6400;
@@ -124,15 +124,21 @@ body::after {
   animation: blink 1.1s steps(1) infinite;
 }
 
-/* Marquee: two copies of the track slide one full width. */
-@keyframes slide {
-  to { transform: translateX(-50%); }
+/* 404 trace: each line types in, then the fingerprint fills in a diagonal wave. */
+@keyframes type {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0); }
 }
-.marquee-track {
-  animation: slide 48s linear infinite;
+.type {
+  animation: type 0.5s steps(28) both;
+  animation-delay: calc(var(--i, 0) * 260ms + 900ms);
 }
-.marquee:hover .marquee-track {
-  animation-play-state: paused;
+@keyframes cell {
+  from { opacity: 0; transform: scale(0.2); }
+}
+.cell {
+  animation: cell 0.5s var(--ease) both;
+  animation-delay: calc(var(--d, 0) * 45ms + 1200ms);
 }
 
 /* Scroll-driven extras where the browser supports them. */
@@ -140,33 +146,20 @@ body::after {
   from { transform: scaleX(0); }
   to { transform: scaleX(1); }
 }
-@keyframes drift {
-  to { transform: translateY(14%) scale(1.08); }
-}
 .progress { transform: scaleX(0); transform-origin: left; }
 @supports (animation-timeline: scroll()) {
   .progress {
     animation: grow linear both;
     animation-timeline: scroll(root);
   }
-  .parallax {
-    animation: drift linear both;
-    animation-timeline: scroll(root);
-    animation-range: 0 100vh;
-  }
 }
 
-/* Theme-aware screenshots: show the one that matches the system... */
+/* Theme-aware screenshots: show the one that matches the system. */
 .shot-dark { display: none; }
 @media (prefers-color-scheme: dark) {
   .shot-light { display: none; }
   .shot-dark { display: block; }
 }
-/* ...unless the showcase switch picks one. */
-.screens:has(#theme-light:checked) .shot-light { display: block; }
-.screens:has(#theme-light:checked) .shot-dark { display: none; }
-.screens:has(#theme-dark:checked) .shot-dark { display: block; }
-.screens:has(#theme-dark:checked) .shot-light { display: none; }
 
 /* Scene photos: grayscale under the type, colour comes back on hover. */
 .scene img {
@@ -190,6 +183,4 @@ details[open] summary .plus { transform: rotate(45deg); }
     transition: none !important;
   }
   .reveal { opacity: 1; transform: none; }
-  .marquee-track { flex-wrap: wrap; width: auto !important; }
-  .marquee-track [aria-hidden] { display: none; }
 }
