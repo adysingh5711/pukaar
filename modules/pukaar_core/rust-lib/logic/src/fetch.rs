@@ -18,10 +18,10 @@
 use crate::event::{sha256, Key, Location};
 use crate::persist;
 use crate::profile::{self, About, Announce, MAX_INLINE_PROFILE};
-use crate::showcase::{self, Project};
-use crate::sync::{Wire, BLOB_CHUNK, MAX_CHUNKS, MAX_FALLBACK};
 use crate::reducer::Config;
 use crate::rpc::{refresh, Rpc, SharedChain};
+use crate::showcase::{self, Project};
+use crate::sync::{Wire, BLOB_CHUNK, MAX_CHUNKS, MAX_FALLBACK};
 use ed25519_dalek::SigningKey;
 use pukaar_sites_rules::{Member, Rank, Site};
 use serde::{Deserialize, Serialize};
@@ -51,7 +51,8 @@ const MAX_BLOB: usize = 1 << 20;
 /// Where the file with this CID is kept under the module data dir. None for a CID that could name a
 /// path outside `blobs`: a CID comes from a peer.
 fn blob_path(dir: &Path, cid: &str) -> Option<PathBuf> {
-    (!cid.is_empty() && cid.len() <= 128 && cid.bytes().all(|b| b.is_ascii_alphanumeric())).then(|| dir.join("blobs").join(cid))
+    (!cid.is_empty() && cid.len() <= 128 && cid.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .then(|| dir.join("blobs").join(cid))
 }
 
 /// Keep a file on disk for good (0600, whole or not at all). One file per CID, and a file that is there
@@ -68,7 +69,9 @@ pub fn save_blob(dir: &Path, cid: &str, bytes: &[u8]) -> std::io::Result<()> {
 /// The file kept for this CID, if any. The caller checks it against a SHA-256.
 #[must_use]
 pub fn load_blob(dir: &Path, cid: &str) -> Option<Vec<u8>> {
-    std::fs::read(blob_path(dir, cid)?).ok().filter(|b| b.len() <= MAX_BLOB)
+    std::fs::read(blob_path(dir, cid)?)
+        .ok()
+        .filter(|b| b.len() <= MAX_BLOB)
 }
 /// Announces of authors the chain does not list (yet).
 pub const MAX_ANNOUNCES: usize = 64;
@@ -127,7 +130,16 @@ impl Details {
 
     /// The reasons whose text matches the hash they are filed under.
     pub fn reasons(&self) -> BTreeMap<Key, String> {
-        let ok = |(h, t): (&String, &String)| Some((hex::decode(h).ok()?.try_into().ok().filter(|k: &Key| sha256(t.as_bytes()) == *k)?, t.clone()));
+        let ok = |(h, t): (&String, &String)| {
+            Some((
+                hex::decode(h)
+                    .ok()?
+                    .try_into()
+                    .ok()
+                    .filter(|k: &Key| sha256(t.as_bytes()) == *k)?,
+                t.clone(),
+            ))
+        };
         self.revoke_reasons.iter().filter_map(ok).collect()
     }
 }
@@ -144,7 +156,11 @@ pub struct Places {
 
 impl Places {
     pub fn new(places: Vec<Location>) -> Places {
-        Places { schema: PLACES_SCHEMA.into(), places, retired: Vec::new() }
+        Places {
+            schema: PLACES_SCHEMA.into(),
+            places,
+            retired: Vec::new(),
+        }
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -289,7 +305,8 @@ impl Fetched {
 
     /// `note_announce` for a showcase announce. The caller checked the site and that the author is an active member.
     pub fn note_showcase(&mut self, a: Announce) -> bool {
-        let kept = a.verify_in(showcase::ANNOUNCE_DOMAIN).is_ok() && keep_newest(&mut self.showcase_announces, a);
+        let kept = a.verify_in(showcase::ANNOUNCE_DOMAIN).is_ok()
+            && keep_newest(&mut self.showcase_announces, a);
         if kept {
             save_announces(&self.showcase_file, &self.showcase_announces);
         }
@@ -298,15 +315,23 @@ impl Fetched {
 
     /// (author, version) of every kept showcase announce: what `Wire::ShowcaseReq` carries.
     pub fn showcase_list(&self) -> Vec<(Key, u64)> {
-        self.showcase_announces.values().map(|a| (a.author, a.version)).collect()
+        self.showcase_announces
+            .values()
+            .map(|a| (a.author, a.version))
+            .collect()
     }
 
     /// `answer_announces` for a `Wire::ShowcaseReq`, with its own interval.
     pub fn answer_showcase(&mut self, theirs: &[(Key, u64)]) -> Vec<Wire> {
-        if self.showcase_at.is_some_and(|t| t.elapsed() < self.announce_every) {
+        if self
+            .showcase_at
+            .is_some_and(|t| t.elapsed() < self.announce_every)
+        {
             return vec![];
         }
-        let newer: Vec<Wire> = newer(&self.showcase_announces, theirs).map(Wire::ShowcaseAnnounce).collect();
+        let newer: Vec<Wire> = newer(&self.showcase_announces, theirs)
+            .map(Wire::ShowcaseAnnounce)
+            .collect();
         if !newer.is_empty() {
             self.showcase_at = Some(Instant::now());
         }
@@ -325,17 +350,25 @@ impl Fetched {
 
     /// (author, version) of every kept announce: what `Wire::AnnounceReq` tells the peers that we hold.
     pub fn announce_list(&self) -> Vec<(Key, u64)> {
-        self.announces.values().map(|a| (a.author, a.version)).collect()
+        self.announces
+            .values()
+            .map(|a| (a.author, a.version))
+            .collect()
     }
 
     /// The announces that we hold and `theirs` (a peer's `announce_list`) lacks or holds an older version of:
     /// at most `MAX_ANNOUNCE_ANSWERS`, and nothing within `announce_every` of the last answer, so a flood of
     /// requests gets few answers. The receiver checks each announce like any other (`note_announce`).
     pub fn answer_announces(&mut self, theirs: &[(Key, u64)]) -> Vec<Wire> {
-        if self.announce_at.is_some_and(|t| t.elapsed() < self.announce_every) {
+        if self
+            .announce_at
+            .is_some_and(|t| t.elapsed() < self.announce_every)
+        {
             return vec![];
         }
-        let newer: Vec<Wire> = newer(&self.announces, theirs).map(Wire::ProfileAnnounce).collect();
+        let newer: Vec<Wire> = newer(&self.announces, theirs)
+            .map(Wire::ProfileAnnounce)
+            .collect();
         if !newer.is_empty() {
             self.announce_at = Some(Instant::now());
         }
@@ -348,13 +381,19 @@ impl Fetched {
     pub fn persist_in(&mut self, dir: &Path, site: &Key) {
         self.blobs = Some(dir.to_path_buf());
         let file = dir.join(format!("announces-{}", hex::encode(site)));
-        let kept: Vec<Announce> = std::fs::read(&file).ok().and_then(|b| postcard::from_bytes(&b).ok()).unwrap_or_default();
+        let kept: Vec<Announce> = std::fs::read(&file)
+            .ok()
+            .and_then(|b| postcard::from_bytes(&b).ok())
+            .unwrap_or_default();
         for a in kept.into_iter().filter(|a| a.site == *site) {
             self.note_announce(a);
         }
         self.announces_file = Some(file);
         let file = dir.join(format!("showcase-announces-{}", hex::encode(site)));
-        let kept: Vec<Announce> = std::fs::read(&file).ok().and_then(|b| postcard::from_bytes(&b).ok()).unwrap_or_default();
+        let kept: Vec<Announce> = std::fs::read(&file)
+            .ok()
+            .and_then(|b| postcard::from_bytes(&b).ok())
+            .unwrap_or_default();
         for a in kept.into_iter().filter(|a| a.site == *site) {
             self.note_showcase(a);
         }
@@ -366,10 +405,16 @@ impl Fetched {
     /// be kept (the newest version of its author), or already be the one that we hold. True when the
     /// file was new. A repeat is ignored.
     pub fn note_blob(&mut self, a: Announce, file: Vec<u8>) -> bool {
-        if file.len() > MAX_INLINE_PROFILE || sha256(&file) != a.sha256 || self.cache.contains_key(&a.cid) {
+        if file.len() > MAX_INLINE_PROFILE
+            || sha256(&file) != a.sha256
+            || self.cache.contains_key(&a.cid)
+        {
             return false;
         }
-        let known = self.announces.get(&a.author).is_some_and(|k| k.cid == a.cid && k.sha256 == a.sha256);
+        let known = self
+            .announces
+            .get(&a.author)
+            .is_some_and(|k| k.cid == a.cid && k.sha256 == a.sha256);
         if !known && !self.note_announce(a.clone()) {
             return false;
         }
@@ -400,13 +445,21 @@ impl Fetched {
 
     /// True when the file is in the cache, after reading it back from disk if that is where it was.
     fn warm(&mut self, cid: &str, sha: &[u8; 32]) -> bool {
-        self.cache.contains_key(cid) || self.on_disk(cid, sha).map(|b| self.cache.insert(cid.to_string(), b)).is_some()
+        self.cache.contains_key(cid)
+            || self
+                .on_disk(cid, sha)
+                .map(|b| self.cache.insert(cid.to_string(), b))
+                .is_some()
     }
 
     /// A blob that we hold already (in memory, else on disk), when its SHA-256 is `sha`. It never
     /// touches the network: the write thread reads here before it asks Storage, and `answer` serves from here.
     pub fn cached(&self, cid: &str, sha: &[u8; 32]) -> Option<Vec<u8>> {
-        self.cache.get(cid).filter(|b| b.len() <= MAX_BLOB && sha256(b) == *sha).cloned().or_else(|| self.on_disk(cid, sha))
+        self.cache
+            .get(cid)
+            .filter(|b| b.len() <= MAX_BLOB && sha256(b) == *sha)
+            .cloned()
+            .or_else(|| self.on_disk(cid, sha))
     }
 
     /// Keep a file that we just uploaded or downloaded, so that we can serve it (`answer`). The last
@@ -426,19 +479,31 @@ impl Fetched {
 
     /// Ask the peers for a file, unless we asked lately.
     fn ask(&mut self, cid: &str, sha: &[u8; 32]) {
-        if self.asked.get(cid).is_some_and(|(_, at)| at.elapsed() < self.req_every) {
+        if self
+            .asked
+            .get(cid)
+            .is_some_and(|(_, at)| at.elapsed() < self.req_every)
+        {
             return;
         }
         self.asked.insert(cid.to_string(), (*sha, Instant::now()));
         self.parts.remove(cid); // a new attempt starts clean
-        self.out.push(Wire::BlobReq { cid: cid.to_string(), sha256: *sha });
+        self.out.push(Wire::BlobReq {
+            cid: cid.to_string(),
+            sha256: *sha,
+        });
     }
 
     /// The chunks of a file that a peer asked for, when we hold it with that SHA-256. Nothing when we
     /// do not hold it, when it is too big, when we answered it less than `REPLY_EVERY` ago, or when the
     /// chunks of this minute are used up: a peer cannot make us send a lot.
     pub fn answer(&mut self, cid: &str, sha: &[u8; 32]) -> Vec<Wire> {
-        let Some(b) = self.cached(cid, sha).filter(|b| !b.is_empty() && b.len() <= MAX_FALLBACK) else { return vec![] };
+        let Some(b) = self
+            .cached(cid, sha)
+            .filter(|b| !b.is_empty() && b.len() <= MAX_FALLBACK)
+        else {
+            return vec![];
+        };
         self.replied.retain(|_, t| t.elapsed() < REPLY_EVERY);
         let n = b.len().div_ceil(BLOB_CHUNK);
         let (since, sent) = self.minute.get_or_insert((Instant::now(), 0));
@@ -452,7 +517,13 @@ impl Fetched {
         self.replied.insert(cid.to_string(), Instant::now());
         b.chunks(BLOB_CHUNK)
             .enumerate()
-            .map(|(i, c)| Wire::BlobChunk { cid: cid.to_string(), sha256: *sha, index: i as u16, total: n as u16, bytes: c.to_vec() })
+            .map(|(i, c)| Wire::BlobChunk {
+                cid: cid.to_string(),
+                sha256: *sha,
+                index: i as u16,
+                total: n as u16,
+                bytes: c.to_vec(),
+            })
             .collect()
     }
 
@@ -462,16 +533,36 @@ impl Fetched {
     /// size or a file over `MAX_FALLBACK` is ignored. True when the file is complete.
     // ponytail: a peer that sends a bad chunk for a file that we asked for spoils that attempt (the file
     // fails the hash and the next request starts again). Count chunks per sender if that bites.
-    pub fn note_chunk(&mut self, cid: &str, sha: &[u8; 32], index: u16, total: u16, bytes: &[u8]) -> bool {
+    pub fn note_chunk(
+        &mut self,
+        cid: &str,
+        sha: &[u8; 32],
+        index: u16,
+        total: u16,
+        bytes: &[u8],
+    ) -> bool {
         let asked = self.asked.get(cid).is_some_and(|(s, _)| s == sha);
-        if !asked || self.cache.contains_key(cid) || index >= total || usize::from(total) > MAX_CHUNKS || bytes.is_empty() || bytes.len() > BLOB_CHUNK {
+        if !asked
+            || self.cache.contains_key(cid)
+            || index >= total
+            || usize::from(total) > MAX_CHUNKS
+            || bytes.is_empty()
+            || bytes.len() > BLOB_CHUNK
+        {
             return false;
         }
         // The newest `total` wins, so a spoiled start does not block the honest chunks.
         if self.parts.get(cid).is_some_and(|p| p.total != total) {
             self.parts.remove(cid);
         }
-        let p = self.parts.entry(cid.to_string()).or_insert_with(|| Partial { total, got: BTreeMap::new(), bytes: 0 });
+        let p = self
+            .parts
+            .entry(cid.to_string())
+            .or_insert_with(|| Partial {
+                total,
+                got: BTreeMap::new(),
+                bytes: 0,
+            });
         if p.got.contains_key(&index) {
             return false;
         }
@@ -484,7 +575,12 @@ impl Fetched {
         if p.got.len() < usize::from(total) {
             return false;
         }
-        let file: Vec<u8> = self.parts.remove(cid).into_iter().flat_map(|p| p.got.into_values().flatten()).collect();
+        let file: Vec<u8> = self
+            .parts
+            .remove(cid)
+            .into_iter()
+            .flat_map(|p| p.got.into_values().flatten())
+            .collect();
         if sha256(&file) != *sha {
             return false;
         }
@@ -529,8 +625,18 @@ fn keep_newest(map: &mut BTreeMap<Key, Announce>, a: Announce) -> bool {
 }
 
 /// The announces that `theirs` lacks or holds an older version of, at most `MAX_ANNOUNCE_ANSWERS`.
-fn newer<'a>(map: &'a BTreeMap<Key, Announce>, theirs: &'a [(Key, u64)]) -> impl Iterator<Item = Announce> + 'a {
-    map.values().filter(|a| !theirs.iter().any(|(k, v)| *k == a.author && *v >= a.version)).take(MAX_ANNOUNCE_ANSWERS).cloned()
+fn newer<'a>(
+    map: &'a BTreeMap<Key, Announce>,
+    theirs: &'a [(Key, u64)],
+) -> impl Iterator<Item = Announce> + 'a {
+    map.values()
+        .filter(|a| {
+            !theirs
+                .iter()
+                .any(|(k, v)| *k == a.author && *v >= a.version)
+        })
+        .take(MAX_ANNOUNCE_ANSWERS)
+        .cloned()
 }
 
 fn save_announces(file: &Option<PathBuf>, map: &BTreeMap<Key, Announce>) {
@@ -549,7 +655,13 @@ fn image_sha(i: &showcase::Image) -> Option<Key> {
 
 /// Read the chain, then fetch, and repeat while the fetch found new accounts (the keyring gives the
 /// accounts, the next chain read gives their records, then the profiles can be read).
-pub fn sync_once(rpc: &dyn Rpc, store: &dyn Store, chain: &SharedChain, fx: &SharedFetched, me: &SigningKey) {
+pub fn sync_once(
+    rpc: &dyn Rpc,
+    store: &dyn Store,
+    chain: &SharedChain,
+    fx: &SharedFetched,
+    me: &SigningKey,
+) {
     for _ in 0..ROUNDS {
         refresh(chain, rpc);
         if !fetch_cycle(store, chain, fx, me) {
@@ -560,7 +672,12 @@ pub fn sync_once(rpc: &dyn Rpc, store: &dyn Store, chain: &SharedChain, fx: &Sha
 
 /// One round over the cached chain state. True when it learned accounts that the chain has not read
 /// yet. A second round returns false at once: only one runs at a time.
-pub fn fetch_cycle(store: &dyn Store, chain: &SharedChain, fx: &SharedFetched, me: &SigningKey) -> bool {
+pub fn fetch_cycle(
+    store: &dyn Store,
+    chain: &SharedChain,
+    fx: &SharedFetched,
+    me: &SigningKey,
+) -> bool {
     if std::mem::replace(&mut fx.lock().unwrap().busy, true) {
         return false;
     }
@@ -575,18 +692,38 @@ fn account(hex_id: &str) -> Option<Key> {
 
 /// A display name from a profile: trimmed, capped, and no control characters.
 fn clean(name: &str) -> String {
-    name.chars().filter(|c| !c.is_control()).take(MAX_NAME).collect::<String>().trim().to_string()
+    name.chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_NAME)
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 /// A bio or an experience text: capped, no control characters except a new line.
 fn clean_about(text: &str) -> String {
-    text.chars().filter(|c| *c == '\n' || !c.is_control()).take(MAX_ABOUT).collect::<String>().trim().to_string()
+    text.chars()
+        .filter(|c| *c == '\n' || !c.is_control())
+        .take(MAX_ABOUT)
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 /// The links that do not pass `profile::social` are dropped: a peer wrote them, so nothing is trusted.
 fn about_of(b: &profile::Body) -> About {
-    let socials = b.socials.iter().filter_map(|(l, u)| profile::social(l, u).ok()).take(profile::MAX_SOCIALS).collect();
-    About { bio: clean_about(&b.bio), experience: clean_about(&b.experience), socials, private: b.private }
+    let socials = b
+        .socials
+        .iter()
+        .filter_map(|(l, u)| profile::social(l, u).ok())
+        .take(profile::MAX_SOCIALS)
+        .collect();
+    About {
+        bio: clean_about(&b.bio),
+        experience: clean_about(&b.experience),
+        socials,
+        private: b.private,
+    }
 }
 
 /// Steward or above, super admins included.
@@ -606,7 +743,15 @@ const NOT_BY_ADMIN: &str = "a staff name needs the signature of an admin";
 
 /// O5: a resident signs their own profile. A staff profile needs the signature of an admin (an admin
 /// who names themselves is an admin too). `admins` are the Pukaar keys of the active admins.
-fn read_profile(bytes: &[u8], site: &Site, m: &Member, version: u64, me: &SigningKey, keys: &BTreeMap<u64, Key>, admins: &BTreeSet<Key>) -> Result<profile::Body, String> {
+fn read_profile(
+    bytes: &[u8],
+    site: &Site,
+    m: &Member,
+    version: u64,
+    me: &SigningKey,
+    keys: &BTreeMap<u64, Key>,
+    admins: &BTreeSet<Key>,
+) -> Result<profile::Body, String> {
     let e = profile::from_bytes(bytes)?;
     let author = account(&e.pukaar_key);
     let own = author == Some(m.pukaar_key) && !is_staff(site, m);
@@ -614,7 +759,12 @@ fn read_profile(bytes: &[u8], site: &Site, m: &Member, version: u64, me: &Signin
         return Err("the file belongs to someone else".into());
     }
     if !own && !author.is_some_and(|a| admins.contains(&a)) {
-        return Err(if is_staff(site, m) { NOT_BY_ADMIN } else { "the file belongs to someone else" }.into());
+        return Err(if is_staff(site, m) {
+            NOT_BY_ADMIN
+        } else {
+            "the file belongs to someone else"
+        }
+        .into());
     }
     if e.version != version {
         return Err("the version differs from the pointer".into());
@@ -623,27 +773,48 @@ fn read_profile(bytes: &[u8], site: &Site, m: &Member, version: u64, me: &Signin
 }
 
 fn cycle(store: &dyn Store, chain: &SharedChain, fx: &SharedFetched, me: &SigningKey) -> bool {
-    let (Some(site), members) = chain.lock().unwrap().snapshot() else { return false };
+    let (Some(site), members) = chain.lock().unwrap().snapshot() else {
+        return false;
+    };
     let site_hex = hex::encode(site.site_id);
     let announces = fx.lock().unwrap().announces.clone();
     // The newest profile of a member: the announce when its version is higher than the chain pointer.
     // A staff profile counts only with the signature of an admin (O5): a steward's own announce is not used.
     let pointer = |m: &Member| match announces.get(&m.pukaar_key) {
-        Some(a) if a.version > m.profile_version && takes_announce(&site, m) => (a.cid.clone(), a.sha256, a.version),
+        Some(a) if a.version > m.profile_version && takes_announce(&site, m) => {
+            (a.cid.clone(), a.sha256, a.version)
+        }
         _ => (m.profile_cid.clone(), m.profile_sha256, m.profile_version),
     };
-    let strangers: Vec<&Announce> = announces.values().filter(|a| !members.iter().any(|m| m.pukaar_key == a.author)).collect();
-    let active = |m: &Member| m.status == pukaar_sites_rules::MemberStatus::Active && m.revoked.is_none();
+    let strangers: Vec<&Announce> = announces
+        .values()
+        .filter(|a| !members.iter().any(|m| m.pukaar_key == a.author))
+        .collect();
+    let active =
+        |m: &Member| m.status == pukaar_sites_rules::MemberStatus::Active && m.revoked.is_none();
     // A showcase counts only from an active member whose chain key signed the announce. Its covers are read too.
     let (shows, held) = {
         let f = fx.lock().unwrap();
         (f.showcase_announces.clone(), f.showcase.clone())
     };
-    let showcases: Vec<(&Member, &Announce)> = members.iter().filter(|m| active(m)).filter_map(|m| Some((m, shows.get(&m.pukaar_key)?))).collect();
+    let showcases: Vec<(&Member, &Announce)> = members
+        .iter()
+        .filter(|m| active(m))
+        .filter_map(|m| Some((m, shows.get(&m.pukaar_key)?)))
+        .collect();
     let covers: Vec<(String, Key)> = held
         .iter()
-        .filter(|(u, s)| showcases.iter().any(|(m, _)| m.user == **u && m.pukaar_key == s.author))
-        .flat_map(|(_, s)| s.projects.iter().filter_map(|p| p.image.as_ref()).filter_map(|i| Some((i.cid.clone(), image_sha(i)?))))
+        .filter(|(u, s)| {
+            showcases
+                .iter()
+                .any(|(m, _)| m.user == **u && m.pukaar_key == s.author)
+        })
+        .flat_map(|(_, s)| {
+            s.projects
+                .iter()
+                .filter_map(|p| p.image.as_ref())
+                .filter_map(|i| Some((i.cid.clone(), image_sha(i)?)))
+        })
         .collect();
     let mut want = vec![
         (site.keyring_cid.clone(), site.keyring_sha256),
@@ -688,7 +859,17 @@ fn cycle(store: &dyn Store, chain: &SharedChain, fx: &SharedFetched, me: &Signin
     }
     if storage_failed {
         let mut f = fx.lock().unwrap();
-        let due: Vec<_> = want.iter().filter(|(c, _)| !f.cache.contains_key(c) && f.asked.get(c).is_none_or(|(_, at)| at.elapsed() >= f.req_every)).take(MAX_ASKED).cloned().collect();
+        let due: Vec<_> = want
+            .iter()
+            .filter(|(c, _)| {
+                !f.cache.contains_key(c)
+                    && f.asked
+                        .get(c)
+                        .is_none_or(|(_, at)| at.elapsed() >= f.req_every)
+            })
+            .take(MAX_ASKED)
+            .cloned()
+            .collect();
         for (cid, sha) in due {
             f.ask(&cid, &sha);
         }
@@ -702,14 +883,23 @@ fn cycle(store: &dyn Store, chain: &SharedChain, fx: &SharedFetched, me: &Signin
         if b.len() <= MAX_BLOB && sha256(b) == *sha {
             return Some(b.clone());
         }
-        errors.push(format!("storage: {cid} does not match the SHA-256 on the chain"));
+        errors.push(format!(
+            "storage: {cid} does not match the SHA-256 on the chain"
+        ));
         f.cache.remove(cid);
         None
     };
     let mut grew = false;
-    let files: Vec<Option<Vec<u8>>> = want.iter().map(|(cid, sha)| get(&mut f, cid, sha)).collect();
+    let files: Vec<Option<Vec<u8>>> = want
+        .iter()
+        .map(|(cid, sha)| get(&mut f, cid, sha))
+        .collect();
     pending += files.iter().filter(|b| b.is_none()).count();
-    let by_cid: HashMap<&str, &Vec<u8>> = want.iter().zip(&files).filter_map(|((c, _), b)| Some((c.as_str(), b.as_ref()?))).collect();
+    let by_cid: HashMap<&str, &Vec<u8>> = want
+        .iter()
+        .zip(&files)
+        .filter_map(|((c, _), b)| Some((c.as_str(), b.as_ref()?)))
+        .collect();
     let file = |cid: &str| by_cid.get(cid).map(|b| b.as_slice());
 
     // The keyring: our site keys, and the accounts to read.
@@ -757,7 +947,11 @@ fn cycle(store: &dyn Store, chain: &SharedChain, fx: &SharedFetched, me: &Signin
     let mut names = f.names.clone(); // a name stays when its newer file has not arrived
     let mut about = f.about.clone();
     let mut signed = f.signed.clone();
-    let admins: BTreeSet<Key> = members.iter().filter(|m| active(m) && (site.is_super(&m.user) || Rank::from(m.role) >= Rank::Admin)).map(|m| m.pukaar_key).collect();
+    let admins: BTreeSet<Key> = members
+        .iter()
+        .filter(|m| active(m) && (site.is_super(&m.user) || Rank::from(m.role) >= Rank::Admin))
+        .map(|m| m.pukaar_key)
+        .collect();
     for m in &members {
         let (cid, _, version) = pointer(m);
         let Some(bytes) = file(&cid) else { continue };
@@ -778,13 +972,21 @@ fn cycle(store: &dyn Store, chain: &SharedChain, fx: &SharedFetched, me: &Signin
                 signed.remove(&m.pukaar_key);
             }
             Err(e) if site_keys.is_empty() && profile::is_no_access(&e) => {} // we hold no site key: expected
-            Err(e) => errors.push(format!("profile {}: {e}", crate::node::fingerprint(&m.pukaar_key))),
+            Err(e) => errors.push(format!(
+                "profile {}: {e}",
+                crate::node::fingerprint(&m.pukaar_key)
+            )),
         }
     }
     // An announce of an author the chain does not list: the file names the account to read.
     for a in &strangers {
-        let Some(e) = file(&a.cid).and_then(|b| profile::from_bytes(b).ok()) else { continue };
-        let genuine = e.site_id == site_hex && e.pukaar_key == hex::encode(a.author) && e.version == a.version && profile::verify(&e).is_ok();
+        let Some(e) = file(&a.cid).and_then(|b| profile::from_bytes(b).ok()) else {
+            continue;
+        };
+        let genuine = e.site_id == site_hex
+            && e.pukaar_key == hex::encode(a.author)
+            && e.version == a.version
+            && profile::verify(&e).is_ok();
         if let Some(user) = account(&e.user).filter(|_| genuine) {
             grew |= chain.lock().unwrap().hint(user, Some(&a.author));
         }
@@ -806,7 +1008,11 @@ fn cycle(store: &dyn Store, chain: &SharedChain, fx: &SharedFetched, me: &Signin
         }
         let Some(bytes) = file(&a.cid) else { continue };
         let read = showcase::from_bytes(bytes).and_then(|e| {
-            if e.site_id != site_hex || e.user != hex::encode(m.user) || e.pukaar_key != hex::encode(m.pukaar_key) || e.version != a.version {
+            if e.site_id != site_hex
+                || e.user != hex::encode(m.user)
+                || e.pukaar_key != hex::encode(m.pukaar_key)
+                || e.version != a.version
+            {
                 return Err("the file does not match its announce".to_string());
             }
             showcase::open(&e, &site_keys)
@@ -814,11 +1020,25 @@ fn cycle(store: &dyn Store, chain: &SharedChain, fx: &SharedFetched, me: &Signin
         match read {
             Ok(b) => {
                 // New covers: the next round downloads them.
-                grew |= b.projects.iter().filter_map(|p| p.image.as_ref()).any(|i| !want.iter().any(|(c, _)| *c == i.cid));
-                shown.insert(m.user, Shown { author: m.pukaar_key, version: a.version, projects: b.projects });
+                grew |= b
+                    .projects
+                    .iter()
+                    .filter_map(|p| p.image.as_ref())
+                    .any(|i| !want.iter().any(|(c, _)| *c == i.cid));
+                shown.insert(
+                    m.user,
+                    Shown {
+                        author: m.pukaar_key,
+                        version: a.version,
+                        projects: b.projects,
+                    },
+                );
             }
             Err(e) if site_keys.is_empty() && profile::is_no_access(&e) => {}
-            Err(e) => errors.push(format!("showcase {}: {e}", crate::node::fingerprint(&m.pukaar_key))),
+            Err(e) => errors.push(format!(
+                "showcase {}: {e}",
+                crate::node::fingerprint(&m.pukaar_key)
+            )),
         }
     }
 
@@ -826,16 +1046,37 @@ fn cycle(store: &dyn Store, chain: &SharedChain, fx: &SharedFetched, me: &Signin
     let keep: BTreeSet<&str> = want.iter().map(|(c, _)| c.as_str()).collect();
     f.recent.retain(|c| !keep.contains(c.as_str())); // the chain points to it now: `keep` rules
     let recent = f.recent.clone();
-    f.cache.retain(|c, _| keep.contains(c.as_str()) || recent.contains(c));
+    f.cache
+        .retain(|c, _| keep.contains(c.as_str()) || recent.contains(c));
     f.asked.retain(|c, _| keep.contains(c.as_str()));
     f.parts.retain(|c, _| keep.contains(c.as_str()));
     f.site_keys = site_keys;
     f.pending = pending;
     f.error = errors.into_iter().next();
-    if (f.config.as_ref(), f.places.as_ref(), &f.retired, &f.names, &f.about, &f.reasons, &f.signed, &f.showcase)
-        != (config.as_ref(), place_list.as_ref(), &retired, &names, &about, &reasons, &signed, &shown)
-    {
-        (f.config, f.places, f.retired, f.names, f.about, f.reasons, f.signed, f.showcase) = (config, place_list, retired, names, about, reasons, signed, shown);
+    if (
+        f.config.as_ref(),
+        f.places.as_ref(),
+        &f.retired,
+        &f.names,
+        &f.about,
+        &f.reasons,
+        &f.signed,
+        &f.showcase,
+    ) != (
+        config.as_ref(),
+        place_list.as_ref(),
+        &retired,
+        &names,
+        &about,
+        &reasons,
+        &signed,
+        &shown,
+    ) {
+        (
+            f.config, f.places, f.retired, f.names, f.about, f.reasons, f.signed, f.showcase,
+        ) = (
+            config, place_list, retired, names, about, reasons, signed, shown,
+        );
         f.version += 1;
     }
     grew

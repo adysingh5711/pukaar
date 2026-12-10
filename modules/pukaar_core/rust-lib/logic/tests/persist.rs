@@ -1,8 +1,8 @@
 mod common;
 mod util;
 use common::*;
-use pukaar_logic::node::Node;
 use pukaar_logic::node::action_body;
+use pukaar_logic::node::Node;
 use pukaar_logic::persist::{account_b58, join_site, leave, load, load_or_create_key, save};
 
 #[test]
@@ -13,7 +13,11 @@ fn save_then_load_gives_the_same_state() {
     let back = equip(load(&dir).unwrap().unwrap(), &s.roles);
     assert_eq!(back.me(), s.asha.me());
     assert_eq!(back.state(), s.asha.state());
-    assert_eq!(back.store.site, util::SITE, "the site id is the one the caller gave");
+    assert_eq!(
+        back.store.site,
+        util::SITE,
+        "the site id is the one the caller gave"
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -109,20 +113,34 @@ fn announces_survive_a_restart() {
     let dir = std::env::temp_dir().join(format!("pukaar-announces-{}", std::process::id()));
     let site = [7; 32];
     let k = |n: u8| SigningKey::from_bytes(&[n; 32]);
-    let (a, b) = (Announce::sign(&k(1), site, 2, "zA", [1; 32]), Announce::sign(&k(2), site, 1, "zB", [2; 32]));
+    let (a, b) = (
+        Announce::sign(&k(1), site, 2, "zA", [1; 32]),
+        Announce::sign(&k(2), site, 1, "zB", [2; 32]),
+    );
     let mut f = Fetched::default();
     f.persist_in(&dir, &site);
     assert!(f.note_announce(a.clone()) && f.note_announce(b.clone()));
-    assert!(!f.note_announce(Announce::sign(&k(1), site, 1, "zOld", [3; 32])), "an older one is not kept, so not saved");
+    assert!(
+        !f.note_announce(Announce::sign(&k(1), site, 1, "zOld", [3; 32])),
+        "an older one is not kept, so not saved"
+    );
     let mut g = Fetched::default();
     g.persist_in(&dir, &site);
-    assert_eq!((g.announces().len(), g.announces()), (2, f.announces()), "a restart keeps them");
+    assert_eq!(
+        (g.announces().len(), g.announces()),
+        (2, f.announces()),
+        "a restart keeps them"
+    );
     assert!(g.announces().contains(&a) && g.announces().contains(&b));
     // Another site reads nothing. A damaged file reads nothing and does not stop the node.
     let mut other = Fetched::default();
     other.persist_in(&dir, &[8; 32]);
     assert!(other.announces().is_empty());
-    std::fs::write(dir.join(format!("announces-{}", hex::encode(site))), b"junk").unwrap();
+    std::fs::write(
+        dir.join(format!("announces-{}", hex::encode(site))),
+        b"junk",
+    )
+    .unwrap();
     let mut h = Fetched::default();
     h.persist_in(&dir, &site);
     assert!(h.announces().is_empty());

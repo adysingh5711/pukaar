@@ -104,7 +104,12 @@ pub fn new_id() -> String {
 
 /// One line of text: no control characters, trimmed, at most `max` characters.
 fn line(what: &str, t: &str, max: usize) -> Result<String, String> {
-    let t: String = t.chars().filter(|c| !c.is_control()).collect::<String>().trim().to_string();
+    let t: String = t
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .to_string();
     if t.chars().count() > max {
         return Err(format!("too long: keep the {what} under {max} characters"));
     }
@@ -113,7 +118,12 @@ fn line(what: &str, t: &str, max: usize) -> Result<String, String> {
 
 /// A text with new lines.
 fn text(what: &str, t: &str, max: usize) -> Result<String, String> {
-    let t: String = t.chars().filter(|c| *c == '\n' || !c.is_control()).collect::<String>().trim().to_string();
+    let t: String = t
+        .chars()
+        .filter(|c| *c == '\n' || !c.is_control())
+        .collect::<String>()
+        .trim()
+        .to_string();
     if t.chars().count() > max {
         return Err(format!("too long: keep the {what} under {max} characters"));
     }
@@ -125,7 +135,11 @@ fn owner_ok(o: &str) -> bool {
 }
 
 fn repo_ok(r: &str) -> bool {
-    (1..=100).contains(&r.len()) && r != "." && r != ".." && r.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    (1..=100).contains(&r.len())
+        && r != "."
+        && r != ".."
+        && r.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
 /// `https://github.com/owner/repo.git/tree/main?x` or `owner/repo` -> "owner/repo". Empty input gives empty.
@@ -136,10 +150,16 @@ pub fn parse_repo(input: &str) -> Result<String, String> {
     }
     let bad = || "give the GitHub repository as github.com/owner/repo".to_string();
     let lower = s.to_ascii_lowercase();
-    let s = ["https://", "http://"].iter().find(|p| lower.starts_with(*p)).map_or(s, |p| &s[p.len()..]);
+    let s = ["https://", "http://"]
+        .iter()
+        .find(|p| lower.starts_with(*p))
+        .map_or(s, |p| &s[p.len()..]);
     let s = s.split(['?', '#']).next().unwrap_or("");
     let lower = s.to_ascii_lowercase();
-    let s = ["www.github.com/", "github.com/"].iter().find(|p| lower.starts_with(*p)).map_or(s, |p| &s[p.len()..]);
+    let s = ["www.github.com/", "github.com/"]
+        .iter()
+        .find(|p| lower.starts_with(*p))
+        .map_or(s, |p| &s[p.len()..]);
     let mut parts = s.split('/');
     let (owner, repo) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
     let repo = repo.strip_suffix(".git").unwrap_or(repo);
@@ -153,12 +173,17 @@ pub fn parse_repo(input: &str) -> Result<String, String> {
 pub fn link(kind: &str, url: &str) -> Result<Link, String> {
     let kind = kind.trim().to_ascii_lowercase();
     if !LINK_KINDS.contains(&kind.as_str()) {
-        return Err(format!("unknown link kind {kind}: use {}", LINK_KINDS.join(", ")));
+        return Err(format!(
+            "unknown link kind {kind}: use {}",
+            LINK_KINDS.join(", ")
+        ));
     }
     let url = url.trim();
     let rest = url.strip_prefix("https://").unwrap_or("");
     if rest.is_empty() || url.len() > MAX_URL || !url.bytes().all(|b| b.is_ascii_graphic()) {
-        return Err(format!("a {kind} link needs an https:// address of at most {MAX_URL} characters, no spaces"));
+        return Err(format!(
+            "a {kind} link needs an https:// address of at most {MAX_URL} characters, no spaces"
+        ));
     }
     Ok((kind, url.to_string()))
 }
@@ -185,9 +210,19 @@ pub fn read_cover(path: &str) -> Result<(Vec<u8>, &'static str), String> {
         Some(rest) => format!("{}/{rest}", std::env::var("HOME").unwrap_or_default()),
         None => path.to_string(),
     };
-    let too_big = |n: u64| format!("The image is {} KiB. The limit is {} KiB: pick a smaller image.", n.div_ceil(1024), MAX_IMAGE / 1024);
-    let m = std::fs::metadata(&path).ok().filter(std::fs::Metadata::is_file);
-    let m = m.ok_or_else(|| format!("No image file at {path}. Type the full path of a PNG, JPEG or WebP file."))?;
+    let too_big = |n: u64| {
+        format!(
+            "The image is {} KiB. The limit is {} KiB: pick a smaller image.",
+            n.div_ceil(1024),
+            MAX_IMAGE / 1024
+        )
+    };
+    let m = std::fs::metadata(&path)
+        .ok()
+        .filter(std::fs::Metadata::is_file);
+    let m = m.ok_or_else(|| {
+        format!("No image file at {path}. Type the full path of a PNG, JPEG or WebP file.")
+    })?;
     if m.len() > MAX_IMAGE as u64 {
         return Err(too_big(m.len()));
     }
@@ -195,7 +230,8 @@ pub fn read_cover(path: &str) -> Result<(Vec<u8>, &'static str), String> {
     if b.len() > MAX_IMAGE {
         return Err(too_big(b.len() as u64));
     }
-    let mime = sniff(&b).ok_or("The cover must be a PNG, JPEG or WebP image. SVG and other types are refused.")?;
+    let mime = sniff(&b)
+        .ok_or("The cover must be a PNG, JPEG or WebP image. SVG and other types are refused.")?;
     Ok((b, mime))
 }
 
@@ -209,7 +245,10 @@ pub fn clean_readme(raw: &[u8]) -> String {
     while let Some(i) = rest.find("![") {
         out.push_str(&rest[..i]);
         let after = &rest[i..];
-        match after.find("](").and_then(|j| after[j..].find(')').map(|k| j + k + 1)) {
+        match after
+            .find("](")
+            .and_then(|j| after[j..].find(')').map(|k| j + k + 1))
+        {
             Some(end) => rest = &after[end..],
             None => {
                 out.push_str(after);
@@ -254,15 +293,24 @@ pub fn check_project(p: &Project) -> Result<Project, String> {
     if p.links.len() > MAX_LINKS {
         return Err(format!("too many links: keep them to {MAX_LINKS}"));
     }
-    let links = p.links.iter().map(|(k, u)| link(k, u)).collect::<Result<_, _>>()?;
+    let links = p
+        .links
+        .iter()
+        .map(|(k, u)| link(k, u))
+        .collect::<Result<_, _>>()?;
     let readme = p.readme.clone();
     if readme.len() > MAX_README || readme.chars().any(|c| c != '\n' && c.is_control()) {
         return Err("bad README text".into());
     }
     if let Some(i) = &p.image {
         // No CID yet: the cover is on its way to Storage in our own job. A received file must name one (`open`).
-        let cid_ok = i.cid.len() <= crate::profile::MAX_CID && i.cid.bytes().all(|b| b.is_ascii_alphanumeric());
-        if !cid_ok || i.sha256.len() != 64 || hex::decode(&i.sha256).is_err() || !MIMES.contains(&i.mime.as_str()) {
+        let cid_ok = i.cid.len() <= crate::profile::MAX_CID
+            && i.cid.bytes().all(|b| b.is_ascii_alphanumeric());
+        if !cid_ok
+            || i.sha256.len() != 64
+            || hex::decode(&i.sha256).is_err()
+            || !MIMES.contains(&i.mime.as_str())
+        {
             return Err("bad cover image".into());
         }
     }
@@ -279,7 +327,11 @@ pub fn check_project(p: &Project) -> Result<Project, String> {
         image: p.image.clone(),
         cover_custom: p.cover_custom && p.image.is_some(),
         fetched_ms: p.fetched_ms,
-        fetch_error: p.fetch_error.as_deref().map(|e| line("error", e, MAX_ERROR)).transpose()?,
+        fetch_error: p
+            .fetch_error
+            .as_deref()
+            .map(|e| line("error", e, MAX_ERROR))
+            .transpose()?,
     })
 }
 
@@ -288,7 +340,11 @@ pub fn check(b: &Body) -> Result<Body, String> {
     if b.projects.len() > MAX_PROJECTS {
         return Err(format!("at most {MAX_PROJECTS} projects"));
     }
-    let projects: Vec<Project> = b.projects.iter().map(check_project).collect::<Result<_, _>>()?;
+    let projects: Vec<Project> = b
+        .projects
+        .iter()
+        .map(check_project)
+        .collect::<Result<_, _>>()?;
     let mut ids: Vec<&str> = projects.iter().map(|p| p.id.as_str()).collect();
     ids.sort_unstable();
     ids.dedup();
@@ -299,7 +355,10 @@ pub fn check(b: &Body) -> Result<Body, String> {
 }
 
 fn unhex<const N: usize>(s: &str) -> Result<[u8; N], String> {
-    hex::decode(s).ok().and_then(|b| b.try_into().ok()).ok_or_else(|| format!("bad {N}-byte hex field"))
+    hex::decode(s)
+        .ok()
+        .and_then(|b| b.try_into().ok())
+        .ok_or_else(|| format!("bad {N}-byte hex field"))
 }
 
 fn sig_message(e: &Envelope) -> Result<Vec<u8>, String> {
@@ -319,7 +378,15 @@ fn sig_message(e: &Envelope) -> Result<Vec<u8>, String> {
 }
 
 /// Seal the list under the site key of `key_epoch` and sign it.
-pub fn build(author: &SigningKey, site_id: &Key, user: &Key, version: u64, key_epoch: u64, body: &Body, site_key: &Key) -> Result<Envelope, String> {
+pub fn build(
+    author: &SigningKey,
+    site_id: &Key,
+    user: &Key,
+    version: u64,
+    key_epoch: u64,
+    body: &Body,
+    site_key: &Key,
+) -> Result<Envelope, String> {
     let body = check(body)?;
     let boxed = encrypt(site_key, &serde_json::to_vec(&body).expect("json"));
     let mut e = Envelope {
@@ -352,16 +419,28 @@ pub fn from_bytes(b: &[u8]) -> Result<Envelope, String> {
 pub fn verify(e: &Envelope) -> Result<(), String> {
     let vk = VerifyingKey::from_bytes(&unhex(&e.pukaar_key)?).map_err(|_| "bad author key")?;
     let sig = Signature::from_bytes(&unhex(&e.sig_ed)?);
-    vk.verify_strict(&sig_message(e)?, &sig).map_err(|_| "bad showcase signature".to_string())
+    vk.verify_strict(&sig_message(e)?, &sig)
+        .map_err(|_| "bad showcase signature".to_string())
 }
 
 /// Check the signature, open the body with the site key of its epoch, and check every cap again.
 pub fn open(e: &Envelope, site_keys: &BTreeMap<u64, Key>) -> Result<Body, String> {
     verify(e)?;
-    let sk = site_keys.get(&e.key_epoch).ok_or_else(|| format!("no site key for epoch {}", e.key_epoch))?;
-    let boxed = [hex::decode(&e.nonce).map_err(|_| "bad nonce hex")?, hex::decode(&e.ciphertext).map_err(|_| "bad ciphertext hex")?].concat();
-    let body: Body = serde_json::from_slice(&decrypt(sk, &boxed)?).map_err(|e| format!("bad showcase body: {e}"))?;
-    if body.projects.iter().any(|p| p.image.as_ref().is_some_and(|i| i.cid.is_empty())) {
+    let sk = site_keys
+        .get(&e.key_epoch)
+        .ok_or_else(|| format!("no site key for epoch {}", e.key_epoch))?;
+    let boxed = [
+        hex::decode(&e.nonce).map_err(|_| "bad nonce hex")?,
+        hex::decode(&e.ciphertext).map_err(|_| "bad ciphertext hex")?,
+    ]
+    .concat();
+    let body: Body = serde_json::from_slice(&decrypt(sk, &boxed)?)
+        .map_err(|e| format!("bad showcase body: {e}"))?;
+    if body
+        .projects
+        .iter()
+        .any(|p| p.image.as_ref().is_some_and(|i| i.cid.is_empty()))
+    {
         return Err("bad cover image".into());
     }
     check(&body)
@@ -392,17 +471,45 @@ pub fn fetch_github(get: Get, repo: &str) -> Fetch {
     let fail = |f: &mut Fetch, e: String| {
         f.error.get_or_insert(e.chars().take(MAX_ERROR).collect());
     };
-    match get(&format!("https://api.github.com/repos/{repo}"), "application/vnd.github+json", MAX_API)
-        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).map_err(|_| "GitHub sent no repository data".to_string()))
-    {
-        Ok(v) => f.about = Some(v["description"].as_str().map(|d| d.chars().filter(|c| !c.is_control()).take(MAX_ABOUT).collect::<String>().trim().to_string()).unwrap_or_default()),
+    match get(
+        &format!("https://api.github.com/repos/{repo}"),
+        "application/vnd.github+json",
+        MAX_API,
+    )
+    .and_then(|b| {
+        serde_json::from_slice::<serde_json::Value>(&b)
+            .map_err(|_| "GitHub sent no repository data".to_string())
+    }) {
+        Ok(v) => {
+            f.about = Some(
+                v["description"]
+                    .as_str()
+                    .map(|d| {
+                        d.chars()
+                            .filter(|c| !c.is_control())
+                            .take(MAX_ABOUT)
+                            .collect::<String>()
+                            .trim()
+                            .to_string()
+                    })
+                    .unwrap_or_default(),
+            )
+        }
         Err(e) => fail(&mut f, format!("GitHub: {e}")),
     }
-    match get(&format!("https://api.github.com/repos/{repo}/readme"), "application/vnd.github.raw", MAX_API) {
+    match get(
+        &format!("https://api.github.com/repos/{repo}/readme"),
+        "application/vnd.github.raw",
+        MAX_API,
+    ) {
         Ok(b) => f.readme = Some(clean_readme(&b)),
         Err(e) => fail(&mut f, format!("README: {e}")),
     }
-    match get(&format!("https://opengraph.githubassets.com/1/{repo}"), "image/png,image/jpeg,image/webp", MAX_IMAGE + 1) {
+    match get(
+        &format!("https://opengraph.githubassets.com/1/{repo}"),
+        "image/png,image/jpeg,image/webp",
+        MAX_IMAGE + 1,
+    ) {
         Ok(b) if b.len() > MAX_IMAGE => fail(&mut f, "cover: over 200 KiB".into()),
         Ok(b) => match sniff(&b) {
             Some(mime) => f.image = Some((b, mime)),
@@ -421,7 +528,11 @@ const PREVIEW: &str = "preview-";
 /// `<user dir>/module_data/pukaar_core/<instance>`, so the plugin is `<user dir>/plugins/pukaar_ui`. None when that
 /// folder is not there (a test, another host): the page then shows the monogram.
 pub fn covers_dir(data_dir: &std::path::Path) -> Option<std::path::PathBuf> {
-    let ui = data_dir.ancestors().nth(3)?.join("plugins").join("pukaar_ui");
+    let ui = data_dir
+        .ancestors()
+        .nth(3)?
+        .join("plugins")
+        .join("pukaar_ui");
     ui.is_dir().then(|| ui.join("covers"))
 }
 
@@ -429,19 +540,31 @@ pub fn covers_dir(data_dir: &std::path::Path) -> Option<std::path::PathBuf> {
 /// (an empty folder) gets them again. `bytes` gives a cover that is missing, already checked against its SHA-256;
 /// only a PNG, JPEG or WebP of at most `MAX_IMAGE` is written, under a CID that cannot name another path.
 /// Returns the CIDs that are on disk.
-pub fn sync_covers(dir: &std::path::Path, cids: &[&str], bytes: impl Fn(&str) -> Option<Vec<u8>>) -> Vec<String> {
+pub fn sync_covers(
+    dir: &std::path::Path,
+    cids: &[&str],
+    bytes: impl Fn(&str) -> Option<Vec<u8>>,
+) -> Vec<String> {
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
         if !n.starts_with(PREVIEW) && !cids.contains(&n.as_str()) {
             let _ = std::fs::remove_file(e.path());
         }
     }
-    let ok = |c: &str| !c.is_empty() && c.len() <= 128 && c.bytes().all(|b| b.is_ascii_alphanumeric());
+    let ok =
+        |c: &str| !c.is_empty() && c.len() <= 128 && c.bytes().all(|b| b.is_ascii_alphanumeric());
     let put = |c: &str| {
         let b = bytes(c).filter(|b| b.len() <= MAX_IMAGE && sniff(b).is_some());
-        b.is_some_and(|b| std::fs::create_dir_all(dir).is_ok() && crate::persist::write_atomic(&dir.join(c), &b).is_ok())
+        b.is_some_and(|b| {
+            std::fs::create_dir_all(dir).is_ok()
+                && crate::persist::write_atomic(&dir.join(c), &b).is_ok()
+        })
     };
-    cids.iter().copied().filter(|c| ok(c) && (dir.join(c).is_file() || put(c))).map(str::to_string).collect()
+    cids.iter()
+        .copied()
+        .filter(|c| ok(c) && (dir.join(c).is_file() || put(c)))
+        .map(str::to_string)
+        .collect()
 }
 
 /// A file picked in the form, before it is saved: `read_cover` (its errors go to the form as they are), then a copy in
@@ -454,7 +577,9 @@ pub fn preview_cover(dir: &std::path::Path, path: &str) -> Result<String, String
             let _ = std::fs::remove_file(e.path());
         }
     }
-    std::fs::create_dir_all(dir).and_then(|()| crate::persist::write_atomic(&dir.join(&name), &b)).map_err(|e| format!("Could not show the image: {e}"))?;
+    std::fs::create_dir_all(dir)
+        .and_then(|()| crate::persist::write_atomic(&dir.join(&name), &b))
+        .map_err(|e| format!("Could not show the image: {e}"))?;
     Ok(name)
 }
 
@@ -467,7 +592,14 @@ mod tests {
     }
 
     fn project(name: &str) -> Project {
-        Project { id: new_id(), name: name.into(), tagline: "a tag".into(), repo: "github.com/asha/tap".into(), links: vec![("live".into(), "https://tap.dev".into())], ..Default::default() }
+        Project {
+            id: new_id(),
+            name: name.into(),
+            tagline: "a tag".into(),
+            repo: "github.com/asha/tap".into(),
+            links: vec![("live".into(), "https://tap.dev".into())],
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -475,21 +607,42 @@ mod tests {
         for (i, want) in [
             ("https://github.com/asha/tap", "asha/tap"),
             ("github.com/asha/tap.git", "asha/tap"),
-            ("HTTP://WWW.GitHub.com/Asha-1/my.repo_x/tree/main/src?tab=1#x", "Asha-1/my.repo_x"),
+            (
+                "HTTP://WWW.GitHub.com/Asha-1/my.repo_x/tree/main/src?tab=1#x",
+                "Asha-1/my.repo_x",
+            ),
             ("asha/tap", "asha/tap"),
             ("", ""),
         ] {
             assert_eq!(parse_repo(i).unwrap(), want, "{i}");
         }
-        for i in ["gitlab.com/a/b", "github.com/a", "github.com/a b/c", "github.com/a_b/c", "github.com/a/..", &format!("github.com/{}/c", "o".repeat(40)), "github.com/a/c%2F"] {
+        for i in [
+            "gitlab.com/a/b",
+            "github.com/a",
+            "github.com/a b/c",
+            "github.com/a_b/c",
+            "github.com/a/..",
+            &format!("github.com/{}/c", "o".repeat(40)),
+            "github.com/a/c%2F",
+        ] {
             assert!(parse_repo(i).is_err(), "{i}");
         }
     }
 
     #[test]
     fn links_are_https_ascii_and_capped() {
-        assert_eq!(link(" Slides ", "https://x.io/a").unwrap(), ("slides".into(), "https://x.io/a".into()));
-        for (k, u) in [("live", "http://x.io"), ("demo", "https://x.io"), ("live", "https://"), ("live", "https://a b"), ("live", "https://é.io"), ("live", &format!("https://{}", "a".repeat(MAX_URL)))] {
+        assert_eq!(
+            link(" Slides ", "https://x.io/a").unwrap(),
+            ("slides".into(), "https://x.io/a".into())
+        );
+        for (k, u) in [
+            ("live", "http://x.io"),
+            ("demo", "https://x.io"),
+            ("live", "https://"),
+            ("live", "https://a b"),
+            ("live", "https://é.io"),
+            ("live", &format!("https://{}", "a".repeat(MAX_URL))),
+        ] {
             assert!(link(k, u).is_err(), "{k} {u}");
         }
     }
@@ -497,7 +650,10 @@ mod tests {
     #[test]
     fn readme_is_plain_text_and_capped() {
         let raw = "# Tap\r\n<p align=\"center\"><img src=x></p>\n![logo](a.png) Fixes \u{7}taps.\n\n\n\n\nDone\t!";
-        assert_eq!(clean_readme(raw.as_bytes()), "# Tap\n\n Fixes taps.\n\n\nDone !");
+        assert_eq!(
+            clean_readme(raw.as_bytes()),
+            "# Tap\n\n Fixes taps.\n\n\nDone !"
+        );
         let long = clean_readme("ह".repeat(3000).as_bytes());
         assert!(long.len() <= MAX_README && long.len() > MAX_README - 3);
         assert_eq!(clean_readme(b"![broken"), "![broken");
@@ -513,20 +669,72 @@ mod tests {
 
     #[test]
     fn caps_hold_on_save_and_on_receive() {
-        assert!(check(&Body { projects: (0..MAX_PROJECTS + 1).map(|_| project("p")).collect() }).is_err());
+        assert!(check(&Body {
+            projects: (0..MAX_PROJECTS + 1).map(|_| project("p")).collect()
+        })
+        .is_err());
         let p = project("Tap");
-        assert_eq!(check(&Body { projects: vec![p.clone()] }).unwrap().projects[0].repo, "asha/tap");
-        assert!(check(&Body { projects: vec![p.clone(), p.clone()] }).is_err(), "same id twice");
+        assert_eq!(
+            check(&Body {
+                projects: vec![p.clone()]
+            })
+            .unwrap()
+            .projects[0]
+                .repo,
+            "asha/tap"
+        );
+        assert!(
+            check(&Body {
+                projects: vec![p.clone(), p.clone()]
+            })
+            .is_err(),
+            "same id twice"
+        );
         for bad in [
-            Project { name: " ".into(), ..p.clone() },
-            Project { name: "n".repeat(MAX_NAME + 1), ..p.clone() },
-            Project { tagline: "t".repeat(MAX_TAGLINE + 1), ..p.clone() },
-            Project { description: "d".repeat(MAX_DESCRIPTION + 1), ..p.clone() },
-            Project { links: vec![("live".into(), "https://a.io".into()); MAX_LINKS + 1], ..p.clone() },
-            Project { readme: "r".repeat(MAX_README + 1), ..p.clone() },
-            Project { image: Some(Image { cid: "../x".into(), sha256: "0".repeat(64), mime: "image/png".into() }), ..p.clone() },
-            Project { image: Some(Image { cid: "zb1".into(), sha256: "0".repeat(64), mime: "image/svg+xml".into() }), ..p.clone() },
-            Project { id: "xyz".into(), ..p.clone() },
+            Project {
+                name: " ".into(),
+                ..p.clone()
+            },
+            Project {
+                name: "n".repeat(MAX_NAME + 1),
+                ..p.clone()
+            },
+            Project {
+                tagline: "t".repeat(MAX_TAGLINE + 1),
+                ..p.clone()
+            },
+            Project {
+                description: "d".repeat(MAX_DESCRIPTION + 1),
+                ..p.clone()
+            },
+            Project {
+                links: vec![("live".into(), "https://a.io".into()); MAX_LINKS + 1],
+                ..p.clone()
+            },
+            Project {
+                readme: "r".repeat(MAX_README + 1),
+                ..p.clone()
+            },
+            Project {
+                image: Some(Image {
+                    cid: "../x".into(),
+                    sha256: "0".repeat(64),
+                    mime: "image/png".into(),
+                }),
+                ..p.clone()
+            },
+            Project {
+                image: Some(Image {
+                    cid: "zb1".into(),
+                    sha256: "0".repeat(64),
+                    mime: "image/svg+xml".into(),
+                }),
+                ..p.clone()
+            },
+            Project {
+                id: "xyz".into(),
+                ..p.clone()
+            },
         ] {
             assert!(check_project(&bad).is_err(), "{bad:?}");
         }
@@ -535,23 +743,69 @@ mod tests {
     #[test]
     fn seal_open_and_tamper() {
         let keys = BTreeMap::from([(1, [7u8; 32])]);
-        let body = Body { projects: vec![project("Tap")] };
+        let body = Body {
+            projects: vec![project("Tap")],
+        };
         let e = build(&sk(2), &[0xAA; 32], &[0xBB; 32], 3, 1, &body, &keys[&1]).unwrap();
         let e = from_bytes(&to_bytes(&e)).unwrap();
         assert_eq!(open(&e, &keys).unwrap(), check(&body).unwrap());
-        assert!(open(&e, &BTreeMap::from([(1, [8u8; 32])])).is_err(), "wrong site key");
+        assert!(
+            open(&e, &BTreeMap::from([(1, [8u8; 32])])).is_err(),
+            "wrong site key"
+        );
         assert!(open(&e, &BTreeMap::new()).is_err(), "no site key");
-        let no_cid = Image { cid: String::new(), sha256: "0".repeat(64), mime: "image/png".into() };
-        let pending = build(&sk(2), &[0xAA; 32], &[0xBB; 32], 3, 1, &Body { projects: vec![Project { image: Some(no_cid), ..project("Tap") }] }, &keys[&1]).unwrap();
-        assert!(open(&pending, &keys).is_err(), "a received cover names its CID");
-        for t in [Envelope { version: 4, ..e.clone() }, Envelope { user: hex::encode([0xCC; 32]), ..e.clone() }, Envelope { pukaar_key: hex::encode(sk(3).verifying_key().to_bytes()), ..e.clone() }] {
+        let no_cid = Image {
+            cid: String::new(),
+            sha256: "0".repeat(64),
+            mime: "image/png".into(),
+        };
+        let pending = build(
+            &sk(2),
+            &[0xAA; 32],
+            &[0xBB; 32],
+            3,
+            1,
+            &Body {
+                projects: vec![Project {
+                    image: Some(no_cid),
+                    ..project("Tap")
+                }],
+            },
+            &keys[&1],
+        )
+        .unwrap();
+        assert!(
+            open(&pending, &keys).is_err(),
+            "a received cover names its CID"
+        );
+        for t in [
+            Envelope {
+                version: 4,
+                ..e.clone()
+            },
+            Envelope {
+                user: hex::encode([0xCC; 32]),
+                ..e.clone()
+            },
+            Envelope {
+                pukaar_key: hex::encode(sk(3).verifying_key().to_bytes()),
+                ..e.clone()
+            },
+        ] {
             assert!(verify(&t).is_err());
         }
         let mut j: serde_json::Value = serde_json::from_slice(&to_bytes(&e)).unwrap();
         j["schema"] = "pukaar.showcase/2".into();
         assert!(from_bytes(&serde_json::to_vec(&j).unwrap()).is_err());
         // A profile announce does not pass as a showcase announce, and the other way round.
-        let a = crate::profile::Announce::sign_in(ANNOUNCE_DOMAIN, &sk(2), [0xAA; 32], 3, "zb1", [1; 32]);
+        let a = crate::profile::Announce::sign_in(
+            ANNOUNCE_DOMAIN,
+            &sk(2),
+            [0xAA; 32],
+            3,
+            "zb1",
+            [1; 32],
+        );
         assert!(a.verify_in(ANNOUNCE_DOMAIN).is_ok() && a.verify().is_err());
     }
 
@@ -561,15 +815,33 @@ mod tests {
             name: "n".repeat(MAX_NAME),
             tagline: "t".repeat(MAX_TAGLINE),
             description: "d".repeat(MAX_DESCRIPTION),
-            links: vec![("files".into(), format!("https://{}", "u".repeat(MAX_URL - 8))); MAX_LINKS],
+            links: vec![
+                (
+                    "files".into(),
+                    format!("https://{}", "u".repeat(MAX_URL - 8))
+                );
+                MAX_LINKS
+            ],
             about: "a".repeat(MAX_ABOUT),
             readme: "r".repeat(MAX_README),
-            image: Some(Image { cid: "z".repeat(60), sha256: "0".repeat(64), mime: "image/webp".into() }),
+            image: Some(Image {
+                cid: "z".repeat(60),
+                sha256: "0".repeat(64),
+                mime: "image/webp".into(),
+            }),
             fetch_error: Some("e".repeat(MAX_ERROR)),
             ..project("x")
         };
-        let body = Body { projects: (0..MAX_PROJECTS).map(|_| Project { id: new_id(), ..full.clone() }).collect() };
-        let n = to_bytes(&build(&sk(2), &[0xAA; 32], &[0xBB; 32], 1, 1, &body, &[7; 32]).unwrap()).len();
+        let body = Body {
+            projects: (0..MAX_PROJECTS)
+                .map(|_| Project {
+                    id: new_id(),
+                    ..full.clone()
+                })
+                .collect(),
+        };
+        let n = to_bytes(&build(&sk(2), &[0xAA; 32], &[0xBB; 32], 1, 1, &body, &[7; 32]).unwrap())
+            .len();
         assert!(n < crate::sync::MAX_FALLBACK / 2, "{n} bytes");
     }
 
@@ -583,12 +855,27 @@ mod tests {
             std::fs::write(&p, b).unwrap();
             p.display().to_string()
         };
-        assert_eq!(read_cover(&format!("file://{}", at("a.png", &png))).unwrap(), (png.clone(), "image/png"));
-        assert!(read_cover(&at("a.svg", b"<svg/>")).unwrap_err().contains("PNG, JPEG or WebP"));
+        assert_eq!(
+            read_cover(&format!("file://{}", at("a.png", &png))).unwrap(),
+            (png.clone(), "image/png")
+        );
+        assert!(read_cover(&at("a.svg", b"<svg/>"))
+            .unwrap_err()
+            .contains("PNG, JPEG or WebP"));
         let big = [&png[..], &vec![0; MAX_IMAGE]].concat();
-        assert_eq!(read_cover(&at("big.png", &big)).unwrap_err(), "The image is 201 KiB. The limit is 200 KiB: pick a smaller image.");
-        assert!(read_cover(&dir.join("none.png").display().to_string()).unwrap_err().starts_with("No image file at"));
-        assert!(read_cover(&dir.display().to_string()).unwrap_err().starts_with("No image file at"), "a folder");
+        assert_eq!(
+            read_cover(&at("big.png", &big)).unwrap_err(),
+            "The image is 201 KiB. The limit is 200 KiB: pick a smaller image."
+        );
+        assert!(read_cover(&dir.join("none.png").display().to_string())
+            .unwrap_err()
+            .starts_with("No image file at"));
+        assert!(
+            read_cover(&dir.display().to_string())
+                .unwrap_err()
+                .starts_with("No image file at"),
+            "a folder"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -611,36 +898,85 @@ mod tests {
         let picked = dir.parent().unwrap().join("pick.png");
         std::fs::write(&picked, &png).unwrap();
         let preview = preview_cover(&dir, &picked.display().to_string()).unwrap();
-        assert!(preview_cover(&dir, "/no/such.png").unwrap_err().starts_with("No image file at"));
+        assert!(preview_cover(&dir, "/no/such.png")
+            .unwrap_err()
+            .starts_with("No image file at"));
         std::fs::write(dir.join("zOld"), &png).unwrap();
         let on_disk = sync_covers(&dir, &["zA", "zSvg", "zBig", "zGone", "../x", "zA"], bytes);
         assert_eq!(on_disk, ["zA", "zA"]);
         assert_eq!(std::fs::read(dir.join("zA")).unwrap(), png);
-        let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        let mut left: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
         left.sort();
-        assert_eq!(left, [preview.clone(), "zA".into()], "zOld pruned, the preview kept");
+        assert_eq!(
+            left,
+            [preview.clone(), "zA".into()],
+            "zOld pruned, the preview kept"
+        );
         std::fs::write(&picked, [&png[..], b"2"].concat()).unwrap();
         let next = preview_cover(&dir, &picked.display().to_string()).unwrap();
-        assert!(next != preview && !dir.join(&preview).exists() && dir.join(next).exists(), "one preview, renamed with its bytes");
+        assert!(
+            next != preview && !dir.join(&preview).exists() && dir.join(next).exists(),
+            "one preview, renamed with its bytes"
+        );
         std::fs::remove_dir_all(&user).unwrap();
     }
 
     #[test]
     fn a_file_from_before_custom_covers_still_verifies_and_opens() {
         let keys = BTreeMap::from([(1, [7u8; 32])]);
-        let img = Image { cid: "zb1".into(), sha256: "0".repeat(64), mime: "image/png".into() };
-        let mut e = build(&sk(2), &[0xAA; 32], &[0xBB; 32], 1, 1, &Body { projects: vec![Project { image: Some(img), ..project("Tap") }] }, &keys[&1]).unwrap();
+        let img = Image {
+            cid: "zb1".into(),
+            sha256: "0".repeat(64),
+            mime: "image/png".into(),
+        };
+        let mut e = build(
+            &sk(2),
+            &[0xAA; 32],
+            &[0xBB; 32],
+            1,
+            1,
+            &Body {
+                projects: vec![Project {
+                    image: Some(img),
+                    ..project("Tap")
+                }],
+            },
+            &keys[&1],
+        )
+        .unwrap();
         // The body as an older version wrote it: no `cover_custom`.
-        let boxed = [hex::decode(&e.nonce).unwrap(), hex::decode(&e.ciphertext).unwrap()].concat();
-        let mut j: serde_json::Value = serde_json::from_slice(&decrypt(&keys[&1], &boxed).unwrap()).unwrap();
-        j["projects"][0].as_object_mut().unwrap().remove("cover_custom").unwrap();
+        let boxed = [
+            hex::decode(&e.nonce).unwrap(),
+            hex::decode(&e.ciphertext).unwrap(),
+        ]
+        .concat();
+        let mut j: serde_json::Value =
+            serde_json::from_slice(&decrypt(&keys[&1], &boxed).unwrap()).unwrap();
+        j["projects"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("cover_custom")
+            .unwrap();
         let boxed = encrypt(&keys[&1], &serde_json::to_vec(&j).unwrap());
         (e.nonce, e.ciphertext) = (hex::encode(&boxed[..24]), hex::encode(&boxed[24..]));
         e.sig_ed = hex::encode(sk(2).sign(&sig_message(&e).unwrap()).to_bytes());
-        let p = open(&from_bytes(&to_bytes(&e)).unwrap(), &keys).unwrap().projects.remove(0);
+        let p = open(&from_bytes(&to_bytes(&e)).unwrap(), &keys)
+            .unwrap()
+            .projects
+            .remove(0);
         assert!(p.image.is_some() && !p.cover_custom);
         // A custom flag without an image means nothing.
-        assert!(!check_project(&Project { cover_custom: true, ..project("Tap") }).unwrap().cover_custom);
+        assert!(
+            !check_project(&Project {
+                cover_custom: true,
+                ..project("Tap")
+            })
+            .unwrap()
+            .cover_custom
+        );
     }
 
     #[test]
@@ -651,14 +987,26 @@ mod tests {
             urls.lock().unwrap().push(url.to_string());
             match url {
                 u if u.ends_with("/readme") => Err("404".into()),
-                u if u.starts_with("https://api.github.com/") => Ok(br#"{"description":"Fixes taps"}"#.to_vec()),
+                u if u.starts_with("https://api.github.com/") => {
+                    Ok(br#"{"description":"Fixes taps"}"#.to_vec())
+                }
                 _ => Ok(png.clone()),
             }
         };
         let f = fetch_github(&get, "https://github.com/asha/tap.git");
-        assert_eq!((f.about.as_deref(), f.readme.as_deref(), f.error.as_deref()), (Some("Fixes taps"), None, Some("README: 404")));
+        assert_eq!(
+            (f.about.as_deref(), f.readme.as_deref(), f.error.as_deref()),
+            (Some("Fixes taps"), None, Some("README: 404"))
+        );
         assert_eq!(f.image.unwrap().1, "image/png");
-        assert_eq!(*urls.lock().unwrap(), ["https://api.github.com/repos/asha/tap", "https://api.github.com/repos/asha/tap/readme", "https://opengraph.githubassets.com/1/asha/tap"]);
+        assert_eq!(
+            *urls.lock().unwrap(),
+            [
+                "https://api.github.com/repos/asha/tap",
+                "https://api.github.com/repos/asha/tap/readme",
+                "https://opengraph.githubassets.com/1/asha/tap"
+            ]
+        );
         let svg = |_: &str, _: &str, _: usize| Ok(b"<svg/>".to_vec());
         assert!(fetch_github(&svg, "asha/tap").image.is_none());
     }

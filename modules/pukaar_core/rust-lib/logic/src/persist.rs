@@ -36,7 +36,10 @@ pub trait SiteFile: Sized + Serialize + DeserializeOwned + Default {
 
     #[must_use]
     fn load(dir: &Path, site: Id) -> Self {
-        let mut s: Self = fs::read(path_of::<Self>(dir, &site)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let mut s: Self = fs::read(path_of::<Self>(dir, &site))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
         s.bind(dir.to_path_buf(), site);
         s
     }
@@ -53,10 +56,12 @@ pub trait SiteFile: Sized + Serialize + DeserializeOwned + Default {
         if self.folder().as_os_str().is_empty() {
             return; // not loaded from a folder (a test)
         }
-        let r = serde_json::to_vec(self).map_err(io::Error::other).and_then(|b| {
-            fs::create_dir_all(self.folder())?;
-            write_atomic(&path_of::<Self>(self.folder(), &self.site()), &b)
-        });
+        let r = serde_json::to_vec(self)
+            .map_err(io::Error::other)
+            .and_then(|b| {
+                fs::create_dir_all(self.folder())?;
+                write_atomic(&path_of::<Self>(self.folder(), &self.site()), &b)
+            });
         if let Err(e) = r {
             eprintln!("pukaar: could not save {}: {e}", Self::PREFIX);
         }
@@ -145,7 +150,9 @@ pub fn load_or_create_key(dir: &Path) -> io::Result<SigningKey> {
 /// The user funds it before the first write, so it must show before any site exists.
 pub fn account_b58(dir: &Path) -> io::Result<String> {
     let key = load_or_create_key(dir)?;
-    Ok(crate::chain::b58(&crate::lezkey::lez_account_id(&crate::lezkey::derive_lez_secret(&key.to_bytes()))))
+    Ok(crate::chain::b58(&crate::lezkey::lez_account_id(
+        &crate::lezkey::derive_lez_secret(&key.to_bytes()),
+    )))
 }
 
 pub fn load(dir: &Path) -> io::Result<Option<Node>> {

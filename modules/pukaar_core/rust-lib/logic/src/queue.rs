@@ -16,18 +16,26 @@
 //!   back before an entry is `Done`.
 //! - A failed send, a rejection or a timeout is never retried by the queue. The user acts again.
 
-use crate::chain::{backup_pda, checkpoint_pda, decode_backup, decode_checkpoint, decode_member, decode_site, member_pda, site_pda, AccountId};
+use crate::chain::{
+    backup_pda, checkpoint_pda, decode_backup, decode_checkpoint, decode_member, decode_site,
+    member_pda, site_pda, AccountId,
+};
 use crate::event::{sha256, Key};
 use crate::fetch::{Details, Places, SharedFetched, Store};
 use crate::joinreq;
 use crate::lezkey::{derive_lez_secret, lez_account_id};
 use crate::profile::{self, Announce, MAX_INLINE_PROFILE};
+use crate::rpc::{
+    balance, claim_ms, clock_ms, get_account, last_block, lez, Rpc, SharedChain, FLOOR_LEPTA,
+};
 use crate::showcase::{self, Project};
-use crate::rpc::{balance, claim_ms, clock_ms, get_account, last_block, lez, Rpc, SharedChain, FLOOR_LEPTA};
 use crate::sync::{Wire, WriteKind};
 use crate::writes::{self, Ctx, PlaceOp, Pointed, SuperOp, Tx};
 use ed25519_dalek::SigningKey;
-use pukaar_sites_rules::{request_id, ApproveItem, BackupPointer, CheckpointRecord, JoinBody, Member, MemberStatus, Pointer, ProfileItem, Rank, Role, Site, JOIN_BODY_LEN, JOIN_REQ_LEN};
+use pukaar_sites_rules::{
+    request_id, ApproveItem, BackupPointer, CheckpointRecord, JoinBody, Member, MemberStatus,
+    Pointer, ProfileItem, Rank, Role, Site, JOIN_BODY_LEN, JOIN_REQ_LEN,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -122,29 +130,57 @@ pub struct ProfReq {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Intent {
     /// Blobs: details.json, places.json, keyring.json.
-    CreateSite { salt: Key, pukaar_key: Key },
+    CreateSite {
+        salt: Key,
+        pukaar_key: Key,
+    },
     /// Blob: the new keyring. `roster_len` is the one read when it was made.
-    Approve { roster_len: u32, items: Vec<ApproveReq> },
-    SetRole { items: Vec<(AccountId, u8)> },
+    Approve {
+        roster_len: u32,
+        items: Vec<ApproveReq>,
+    },
+    SetRole {
+        items: Vec<(AccountId, u8)>,
+    },
     /// Blob: the new keyring (a new epoch, without the revoked members).
-    Revoke { items: Vec<RevokeReq> },
-    SetProfile { items: Vec<ProfReq> },
+    Revoke {
+        items: Vec<RevokeReq>,
+    },
+    SetProfile {
+        items: Vec<ProfReq>,
+    },
     /// Blob: details.json with the reason texts added.
-    Details { reasons: Vec<String> },
+    Details {
+        reasons: Vec<String>,
+    },
     /// Blob: places.json with the edits applied.
-    Places { ops: Vec<PlaceOp> },
+    Places {
+        ops: Vec<PlaceOp>,
+    },
     SuperAdd(AccountId),
     SuperRemove(AccountId),
     SuperTransfer(AccountId),
     /// `anchor`: the Merkle root over everyone's heads, written once for each (site, root). No file. `signer` is
     /// our Pukaar key (the member record must hold it). It costs a fee of its own (about 523,304 lepta).
-    Anchor { heads_root: Key, n_events: u64, signer: Key },
+    Anchor {
+        heads_root: Key,
+        n_events: u64,
+        signer: Key,
+    },
     /// `set_backup`: the CID of our encrypted meetings backup goes in our own pointer record, which each backup
     /// overwrites. The file is in Storage already. No one else needs to see it, so no `Wire::ChainPending`.
-    Backup { cid: String, sha: Key },
+    Backup {
+        cid: String,
+        sha: Key,
+    },
     /// O5: an admin signs the name of a staff member. Blob: the profile file. The pointer goes to the chain
     /// at once with `set_profile_batch`, one item.
-    StaffName { user: AccountId, key: Key, name: String, version: u64 },
+    StaffName {
+        user: AccountId,
+        key: Key,
+        name: String,
+        version: u64,
+    },
     /// Not a chain write: seal our profile, upload it and send the announce. Blob: the profile file.
     Publish {
         name: String,
@@ -161,7 +197,11 @@ pub enum Intent {
     },
     /// Not a chain write: fetch GitHub for the projects in `fetch`, upload their covers, then seal the whole list,
     /// upload it and send the announce. A failed fetch is noted in the project, never an error.
-    PublishShowcase { version: u64, projects: Vec<Project>, fetch: Vec<String> },
+    PublishShowcase {
+        version: u64,
+        projects: Vec<Project>,
+        fetch: Vec<String>,
+    },
 }
 
 impl Intent {
@@ -220,14 +260,39 @@ impl Intent {
         match self {
             Approve { items, .. } => items
                 .iter()
-                .filter_map(|i| Some((crate::chain::b58(&body_of(&i.request)?.user_account), format!("Approved as {}", role(i.role)))))
+                .filter_map(|i| {
+                    Some((
+                        crate::chain::b58(&body_of(&i.request)?.user_account),
+                        format!("Approved as {}", role(i.role)),
+                    ))
+                })
                 .collect(),
-            SetRole { items } => items.iter().map(|(u, r)| (crate::chain::b58(u), format!("Role changed to {}", role(*r)))).collect(),
+            SetRole { items } => items
+                .iter()
+                .map(|(u, r)| {
+                    (
+                        crate::chain::b58(u),
+                        format!("Role changed to {}", role(*r)),
+                    )
+                })
+                .collect(),
             Revoke { items } => items
                 .iter()
-                .map(|i| (crate::chain::b58(&i.user), if i.reason.is_empty() { "Removed from the site".into() } else { format!("Removed: {}", i.reason) }))
+                .map(|i| {
+                    (
+                        crate::chain::b58(&i.user),
+                        if i.reason.is_empty() {
+                            "Removed from the site".into()
+                        } else {
+                            format!("Removed: {}", i.reason)
+                        },
+                    )
+                })
                 .collect(),
-            SetProfile { items } => items.iter().map(|i| (crate::chain::b58(&i.user), "Profile refreshed".into())).collect(),
+            SetProfile { items } => items
+                .iter()
+                .map(|i| (crate::chain::b58(&i.user), "Profile refreshed".into()))
+                .collect(),
             _ => vec![],
         }
     }
@@ -236,7 +301,10 @@ impl Intent {
     fn users(&self) -> Vec<AccountId> {
         use Intent::*;
         match self {
-            Approve { items, .. } => items.iter().filter_map(|i| body_of(&i.request).map(|b| b.user_account)).collect(),
+            Approve { items, .. } => items
+                .iter()
+                .filter_map(|i| body_of(&i.request).map(|b| b.user_account))
+                .collect(),
             SetRole { items } => items.iter().map(|(u, _)| *u).collect(),
             Revoke { items } => items.iter().map(|i| i.user).collect(),
             SetProfile { items } => items.iter().map(|i| i.user).collect(),
@@ -258,12 +326,16 @@ impl Intent {
                 items.retain(|i| {
                     let req: Option<[u8; JOIN_REQ_LEN]> = i.request.clone().try_into().ok();
                     let user = body_of(&i.request).map(|b| b.user_account);
-                    !(req.zip(user).is_some_and(|(q, u)| m(&u).is_some_and(|x| active(x) && x.request_id == request_id(&q))))
+                    !(req.zip(user).is_some_and(|(q, u)| {
+                        m(&u).is_some_and(|x| active(x) && x.request_id == request_id(&q))
+                    }))
                 });
                 items.is_empty()
             }
             SetRole { items } => {
-                items.retain(|(u, c)| !m(u).is_some_and(|x| active(x) && x.role == writes::role_from_code(*c)));
+                items.retain(|(u, c)| {
+                    !m(u).is_some_and(|x| active(x) && x.role == writes::role_from_code(*c))
+                });
                 items.is_empty()
             }
             Revoke { items } => {
@@ -274,7 +346,9 @@ impl Intent {
                 items.retain(|i| m(&i.user).is_none_or(|x| x.profile_version < i.prof.version));
                 items.is_empty()
             }
-            StaffName { user, version, .. } => m(user).is_some_and(|x| x.profile_version >= *version),
+            StaffName { user, version, .. } => {
+                m(user).is_some_and(|x| x.profile_version >= *version)
+            }
             Details { .. } => site.zip(blob_cid).is_some_and(|(s, c)| s.details_cid == c),
             Places { .. } => site.zip(blob_cid).is_some_and(|(s, c)| s.places_cid == c),
             SuperAdd(t) => site.is_some_and(|s| s.is_super(t)),
@@ -306,7 +380,10 @@ impl Blob {
     }
 
     fn pointed(&self) -> Result<Pointed, String> {
-        Ok((self.cid.clone().ok_or("a file is not in Storage yet")?, sha256(&self.bytes)))
+        Ok((
+            self.cid.clone().ok_or("a file is not in Storage yet")?,
+            sha256(&self.bytes),
+        ))
     }
 }
 
@@ -428,7 +505,10 @@ impl Queue {
     /// Read `writes.json`. A file that cannot be read gives an empty queue. A `Sending` entry is turned
     /// into `Sent` without a hash: it may or may not have gone out, so it is never sent again.
     pub fn load(dir: &std::path::Path) -> Queue {
-        let mut q: Queue = std::fs::read(dir.join("writes.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let mut q: Queue = std::fs::read(dir.join("writes.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
         q.dir = Some(dir.to_path_buf());
         for e in q.entries.iter_mut().filter(|e| e.state == St::Sending) {
             e.state = St::Sent;
@@ -443,21 +523,40 @@ impl Queue {
 
     pub fn save(&self) {
         let Some(dir) = &self.dir else { return };
-        let r = serde_json::to_vec(self).map_err(std::io::Error::other).and_then(|b| {
-            let (tmp, to) = (dir.join("writes.tmp"), dir.join("writes.json"));
-            std::fs::create_dir_all(dir)?;
-            std::fs::write(&tmp, b)?;
-            std::fs::rename(tmp, to)
-        });
+        let r = serde_json::to_vec(self)
+            .map_err(std::io::Error::other)
+            .and_then(|b| {
+                let (tmp, to) = (dir.join("writes.tmp"), dir.join("writes.json"));
+                std::fs::create_dir_all(dir)?;
+                std::fs::write(&tmp, b)?;
+                std::fs::rename(tmp, to)
+            });
         if let Err(e) = r {
             eprintln!("pukaar: could not save the write queue: {e}");
         }
     }
 
-    pub fn push(&mut self, site: Key, intent: Intent, state: St, blobs: Vec<Blob>, now_ms: u64) -> u64 {
+    pub fn push(
+        &mut self,
+        site: Key,
+        intent: Intent,
+        state: St,
+        blobs: Vec<Blob>,
+        now_ms: u64,
+    ) -> u64 {
         self.next_id += 1;
         let id = self.next_id;
-        self.entries.push(Entry { id, site, intent, state, blobs, tx: None, reason: None, since_ms: now_ms, tries: 0 });
+        self.entries.push(Entry {
+            id,
+            site,
+            intent,
+            state,
+            blobs,
+            tx: None,
+            reason: None,
+            since_ms: now_ms,
+            tries: 0,
+        });
         self.save();
         id
     }
@@ -495,25 +594,34 @@ impl Queue {
 
     /// The newest backup pointer write of `site`, for the Meetings page.
     pub fn backup_write(&self, site: &Key) -> Option<&Entry> {
-        self.entries.iter().rev().find(|e| e.site == *site && matches!(e.intent, Intent::Backup { .. }))
+        self.entries
+            .iter()
+            .rev()
+            .find(|e| e.site == *site && matches!(e.intent, Intent::Backup { .. }))
     }
 
     /// The writes that wait for `send_batch`.
     pub fn held(&self, site: &Key) -> impl Iterator<Item = &Entry> {
         let site = *site;
-        self.entries.iter().filter(move |e| e.site == site && e.state == St::Held)
+        self.entries
+            .iter()
+            .filter(move |e| e.site == site && e.state == St::Held)
     }
 
     /// Entries that are not finished (held ones too), for the checks of the module methods.
     pub fn open(&self, site: &Key) -> impl Iterator<Item = &Entry> {
         let site = *site;
-        self.entries.iter().filter(move |e| e.site == site && !e.terminal())
+        self.entries
+            .iter()
+            .filter(move |e| e.site == site && !e.terminal())
     }
 
     /// Keep a join request from Delivery. It must be for this site, signed twice and not expired. A
     /// newer request of the same Pukaar key replaces the older. True when it was kept.
     pub fn keep_request(&mut self, site: &Key, req: &[u8], now_ms: u64) -> bool {
-        let Ok((body, id)) = joinreq::parse(req) else { return false };
+        let Ok((body, id)) = joinreq::parse(req) else {
+            return false;
+        };
         if body.site_id != *site || body.valid_until_ms <= now_ms || self.rejected.contains(&id) {
             return false;
         }
@@ -539,20 +647,38 @@ impl Queue {
 
     /// When the join request that we sent stops being valid (ms).
     pub fn mine_valid_until(&self) -> Option<u64> {
-        self.mine.as_deref().and_then(body_of).map(|b| b.valid_until_ms)
+        self.mine
+            .as_deref()
+            .and_then(body_of)
+            .map(|b| b.valid_until_ms)
     }
 
     /// The accounts that this node wrote about (any entry) or got a join request from. After a restart
     /// they bring back a member that no keyring lists any more, for example a removed one.
     pub fn accounts(&self, site: &Key) -> Vec<AccountId> {
-        let written = self.entries.iter().filter(|e| e.site == *site).flat_map(|e| e.intent.users());
-        let asked = self.requests.iter().filter_map(|r| body_of(r)).filter(|b| b.site_id == *site).map(|b| b.user_account);
+        let written = self
+            .entries
+            .iter()
+            .filter(|e| e.site == *site)
+            .flat_map(|e| e.intent.users());
+        let asked = self
+            .requests
+            .iter()
+            .filter_map(|r| body_of(r))
+            .filter(|b| b.site_id == *site)
+            .map(|b| b.user_account);
         written.chain(asked).collect()
     }
 
     /// The newest join request of a Pukaar key that has not expired and was not rejected.
     pub fn request_for(&self, key: &Key, now_ms: u64) -> Option<(JoinBody, Vec<u8>)> {
-        self.requests.iter().find_map(|r| body_of(r).filter(|b| b.pukaar_ed_pk == *key && b.valid_until_ms > now_ms && !self.is_rejected(r)).map(|b| (b, r.clone())))
+        self.requests.iter().find_map(|r| {
+            body_of(r)
+                .filter(|b| {
+                    b.pukaar_ed_pk == *key && b.valid_until_ms > now_ms && !self.is_rejected(r)
+                })
+                .map(|b| (b, r.clone()))
+        })
     }
 
     fn is_rejected(&self, req: &[u8]) -> bool {
@@ -573,7 +699,9 @@ impl Queue {
 
     /// The id of the join request that we sent.
     pub fn mine_id(&self) -> Option<Key> {
-        <&[u8; JOIN_REQ_LEN]>::try_from(self.mine.as_deref()?).ok().map(request_id)
+        <&[u8; JOIN_REQ_LEN]>::try_from(self.mine.as_deref()?)
+            .ok()
+            .map(request_id)
     }
 
     /// Does an approval of this Pukaar key wait or run?
@@ -584,13 +712,20 @@ impl Queue {
     /// The requests that wait: not expired, not rejected, and not ours.
     pub fn requests(&self, me: &Key, now_ms: u64) -> Vec<JoinBody> {
         let waits = |r: &&Vec<u8>| !self.is_rejected(r);
-        self.requests.iter().filter(waits).filter_map(|r| body_of(r)).filter(|b| b.valid_until_ms > now_ms && b.pukaar_ed_pk != *me).collect()
+        self.requests
+            .iter()
+            .filter(waits)
+            .filter_map(|r| body_of(r))
+            .filter(|b| b.valid_until_ms > now_ms && b.pukaar_ed_pk != *me)
+            .collect()
     }
 
     /// Turn the held writes and the refreshes into batches of `BATCH` (10). Returns the new ids. An approval
     /// and a role change are `Queued` or `Preparing`; a revoke first sends the reason texts (`Details`).
     pub fn make_batches(&mut self, site: &Key, refreshes: Vec<ProfReq>, now_ms: u64) -> Vec<u64> {
-        let (mine, rest): (Vec<Entry>, Vec<Entry>) = std::mem::take(&mut self.entries).into_iter().partition(|e| e.site == *site && e.state == St::Held);
+        let (mine, rest): (Vec<Entry>, Vec<Entry>) = std::mem::take(&mut self.entries)
+            .into_iter()
+            .partition(|e| e.site == *site && e.state == St::Held);
         self.entries = rest;
         let (mut approve, mut roles, mut revokes) = (vec![], vec![], vec![]);
         for e in mine {
@@ -604,18 +739,51 @@ impl Queue {
         let mut ids = vec![];
         let n = writes::BATCH;
         for c in approve.chunks(n) {
-            ids.push(self.push(*site, Intent::Approve { roster_len: 0, items: c.to_vec() }, St::Preparing, vec![], now_ms));
+            ids.push(self.push(
+                *site,
+                Intent::Approve {
+                    roster_len: 0,
+                    items: c.to_vec(),
+                },
+                St::Preparing,
+                vec![],
+                now_ms,
+            ));
         }
         for c in roles.chunks(n) {
-            ids.push(self.push(*site, Intent::SetRole { items: c.to_vec() }, St::Queued, vec![], now_ms));
+            ids.push(self.push(
+                *site,
+                Intent::SetRole { items: c.to_vec() },
+                St::Queued,
+                vec![],
+                now_ms,
+            ));
         }
         for c in revokes.chunks(n) {
             let reasons = c.iter().map(|r| r.reason.clone()).collect();
-            ids.push(self.push(*site, Intent::Details { reasons }, St::Preparing, vec![], now_ms));
-            ids.push(self.push(*site, Intent::Revoke { items: c.to_vec() }, St::Preparing, vec![], now_ms));
+            ids.push(self.push(
+                *site,
+                Intent::Details { reasons },
+                St::Preparing,
+                vec![],
+                now_ms,
+            ));
+            ids.push(self.push(
+                *site,
+                Intent::Revoke { items: c.to_vec() },
+                St::Preparing,
+                vec![],
+                now_ms,
+            ));
         }
         for c in refreshes.chunks(n) {
-            ids.push(self.push(*site, Intent::SetProfile { items: c.to_vec() }, St::Queued, vec![], now_ms));
+            ids.push(self.push(
+                *site,
+                Intent::SetProfile { items: c.to_vec() },
+                St::Queued,
+                vec![],
+                now_ms,
+            ));
         }
         ids
     }
@@ -695,7 +863,10 @@ impl Env<'_> {
     }
 
     fn import(&self) -> KeyState {
-        match self.writer.import_key(&hex::encode(derive_lez_secret(&self.key.to_bytes()))) {
+        match self
+            .writer
+            .import_key(&hex::encode(derive_lez_secret(&self.key.to_bytes())))
+        {
             Ok(()) => KeyState::Ready,
             Err(e) => KeyState::Failed(e),
         }
@@ -727,26 +898,43 @@ fn reads(env: &Env, e: &Entry) -> Result<Reads, String> {
         if members.contains_key(&u) {
             continue;
         }
-        let d = get_account(env.rpc, &env.program, &member_pda(&env.program, &e.site, &u))?;
+        let d = get_account(
+            env.rpc,
+            &env.program,
+            &member_pda(&env.program, &e.site, &u),
+        )?;
         if !d.is_empty() {
             members.insert(u, decode_member(&d)?);
         }
     }
     let mut anchored = None;
     if let Intent::Anchor { heads_root, .. } = &e.intent {
-        let d = get_account(env.rpc, &env.program, &checkpoint_pda(&env.program, &e.site, heads_root))?;
+        let d = get_account(
+            env.rpc,
+            &env.program,
+            &checkpoint_pda(&env.program, &e.site, heads_root),
+        )?;
         if !d.is_empty() {
             anchored = Some(decode_checkpoint(&d)?);
         }
     }
     let mut backup = None;
     if matches!(e.intent, Intent::Backup { .. }) {
-        let d = get_account(env.rpc, &env.program, &backup_pda(&env.program, &e.site, &env.me()))?;
+        let d = get_account(
+            env.rpc,
+            &env.program,
+            &backup_pda(&env.program, &e.site, &env.me()),
+        )?;
         if !d.is_empty() {
             backup = Some(decode_backup(&d)?);
         }
     }
-    Ok(Reads { site, members, anchored, backup })
+    Ok(Reads {
+        site,
+        members,
+        anchored,
+        backup,
+    })
 }
 
 fn claimed(r: &Reads, me: &AccountId) -> Rank {
@@ -782,9 +970,24 @@ pub fn tick(q: &Mutex<Queue>, env: &Env) {
             let was = e.state;
             step(env, &mut e, &mut ks, &commit);
             // An anchor that the chain shows now: keep where and when we saw it (best effort: a failed read gives block 0).
-            if let (true, Intent::Anchor { heads_root, n_events, .. }) = (was != St::Done && e.state == St::Done, &e.intent) {
+            if let (
+                true,
+                Intent::Anchor {
+                    heads_root,
+                    n_events,
+                    ..
+                },
+            ) = (was != St::Done && e.state == St::Done, &e.intent)
+            {
                 let at_ms = clock_ms(env.rpc).unwrap_or(env.now_ms);
-                note = Some(AnchorNote { site: e.site, heads_root: *heads_root, n_events: *n_events, block: last_block(env.rpc).unwrap_or(0), at_ms, tx: e.tx.clone() });
+                note = Some(AnchorNote {
+                    site: e.site,
+                    heads_root: *heads_root,
+                    n_events: *n_events,
+                    block: last_block(env.rpc).unwrap_or(0),
+                    at_ms,
+                    tx: e.tx.clone(),
+                });
             }
             Some(e)
         }
@@ -832,9 +1035,14 @@ fn fetch_blob(env: &Env, cid: &str, sha: &[u8; 32]) -> Result<Vec<u8>, String> {
     if let Some(b) = held {
         return Ok(b);
     }
-    let b = env.store.try_download(cid).map_err(|e| format!("storage: {e}"))?;
+    let b = env
+        .store
+        .try_download(cid)
+        .map_err(|e| format!("storage: {e}"))?;
     if sha256(&b) != *sha {
-        return Err(format!("storage: {cid} does not match the SHA-256 on the chain"));
+        return Err(format!(
+            "storage: {cid} does not match the SHA-256 on the chain"
+        ));
     }
     env.fetched.lock().unwrap().put(cid, &b);
     Ok(b)
@@ -846,8 +1054,12 @@ fn need_site(env: &Env, e: &Entry) -> Result<Site, String> {
 }
 
 /// The keyring of the site and our site keys.
-fn open_ring(env: &Env, site: &Site) -> Result<(profile::Keyring, std::collections::BTreeMap<u64, Key>), String> {
-    let ring = profile::keyring_from_bytes(&fetch_blob(env, &site.keyring_cid, &site.keyring_sha256)?)?;
+fn open_ring(
+    env: &Env,
+    site: &Site,
+) -> Result<(profile::Keyring, std::collections::BTreeMap<u64, Key>), String> {
+    let ring =
+        profile::keyring_from_bytes(&fetch_blob(env, &site.keyring_cid, &site.keyring_sha256)?)?;
     if ring.epoch != site.key_epoch {
         return Err("the keyring is not the one of the current epoch".into());
     }
@@ -878,22 +1090,33 @@ fn upload_all(env: &Env, e: &mut Entry) -> Result<bool, String> {
 
 fn prepare(env: &Env, e: &mut Entry) -> Result<(), String> {
     // Its files are made in steps, so it does not go through the shared path below.
-    if let Intent::PublishShowcase { version, projects, fetch } = e.intent.clone() {
+    if let Intent::PublishShowcase {
+        version,
+        projects,
+        fetch,
+    } = e.intent.clone()
+    {
         return prepare_showcase(env, e, projects, version, fetch);
     }
     if e.blobs.is_empty() {
         match e.intent.clone() {
             Intent::Details { reasons } => {
                 let site = need_site(env, e)?;
-                let mut d = Details::from_bytes(&fetch_blob(env, &site.details_cid, &site.details_sha256)?)?;
+                let mut d = Details::from_bytes(&fetch_blob(
+                    env,
+                    &site.details_cid,
+                    &site.details_sha256,
+                )?)?;
                 for r in reasons {
-                    d.revoke_reasons.insert(hex::encode(writes::reason_hash(&r)), r);
+                    d.revoke_reasons
+                        .insert(hex::encode(writes::reason_hash(&r)), r);
                 }
                 e.blobs = vec![Blob::new(d.to_bytes())];
             }
             Intent::Places { ops } => {
                 let site = need_site(env, e)?;
-                let mut p = Places::from_bytes(&fetch_blob(env, &site.places_cid, &site.places_sha256)?)?;
+                let mut p =
+                    Places::from_bytes(&fetch_blob(env, &site.places_cid, &site.places_sha256)?)?;
                 for op in &ops {
                     if let Err(why) = writes::apply_place_op(&mut p, op) {
                         e.reject(why, env.now_ms);
@@ -903,16 +1126,44 @@ fn prepare(env: &Env, e: &mut Entry) -> Result<(), String> {
                 e.blobs = vec![Blob::new(p.to_bytes())];
             }
             Intent::Approve { items, .. } => return prepare_approve(env, e, items),
-            Intent::StaffName { user, name, version, key } => return prepare_staff_name(env, e, user, key, name, version),
+            Intent::StaffName {
+                user,
+                name,
+                version,
+                key,
+            } => return prepare_staff_name(env, e, user, key, name, version),
             Intent::Revoke { items } => {
                 let site = need_site(env, e)?;
                 let (ring, mut keys) = open_ring(env, &site)?;
                 let gone: Vec<AccountId> = items.iter().map(|i| i.user).collect();
-                let staying: Vec<(Key, Key)> = profile::entries(&ring)?.into_iter().filter(|(a, _)| !gone.contains(a)).collect();
+                let staying: Vec<(Key, Key)> = profile::entries(&ring)?
+                    .into_iter()
+                    .filter(|(a, _)| !gone.contains(a))
+                    .collect();
                 let next = profile::rotate(&e.site, &mut keys, &staying)?;
                 e.blobs = vec![Blob::new(profile::keyring_to_bytes(&next))];
             }
-            Intent::Publish { name, version, bio, experience, socials, private } => return prepare_publish(env, e, profile::Body { display_name: name, bio, experience, socials, private }, version),
+            Intent::Publish {
+                name,
+                version,
+                bio,
+                experience,
+                socials,
+                private,
+            } => {
+                return prepare_publish(
+                    env,
+                    e,
+                    profile::Body {
+                        display_name: name,
+                        bio,
+                        experience,
+                        socials,
+                        private,
+                    },
+                    version,
+                )
+            }
             // The other writes carry no file, or their files were made with the entry (create_site).
             _ => {}
         }
@@ -926,11 +1177,23 @@ fn prepare(env: &Env, e: &mut Entry) -> Result<(), String> {
 fn prepare_approve(env: &Env, e: &mut Entry, mut items: Vec<ApproveReq>) -> Result<(), String> {
     let site = need_site(env, e)?;
     let (mut ring, keys) = open_ring(env, &site)?;
-    let newest = *keys.get(&site.key_epoch).ok_or("we hold no site key of the current epoch")?;
+    let newest = *keys
+        .get(&site.key_epoch)
+        .ok_or("we hold no site key of the current epoch")?;
     let mut seats = vec![];
     for it in &mut items {
         let body = body_of(&it.request).ok_or("bad join request")?;
-        let a = env.fetched.lock().unwrap().announce_of(&body.pukaar_ed_pk).ok_or_else(|| format!("no profile from {} yet", crate::node::fingerprint(&body.pukaar_ed_pk)))?;
+        let a = env
+            .fetched
+            .lock()
+            .unwrap()
+            .announce_of(&body.pukaar_ed_pk)
+            .ok_or_else(|| {
+                format!(
+                    "no profile from {} yet",
+                    crate::node::fingerprint(&body.pukaar_ed_pk)
+                )
+            })?;
         let mut file = profile::from_bytes(&fetch_blob(env, &a.cid, &a.sha256)?)?;
         if writes::role_from_code(it.role) == Role::Resident {
             profile::add_site_wrap(&mut file, env.key, &keys)?;
@@ -940,17 +1203,36 @@ fn prepare_approve(env: &Env, e: &mut Entry, mut items: Vec<ApproveReq>) -> Resu
             if !it.name.trim().is_empty() {
                 text.display_name = it.name.trim().into();
             }
-            file = profile::build(env.key, &e.site, &body.user_account, a.version, site.key_epoch, &text, Some(&newest), &[])?;
+            file = profile::build(
+                env.key,
+                &e.site,
+                &body.user_account,
+                a.version,
+                site.key_epoch,
+                &text,
+                Some(&newest),
+                &[],
+            )?;
         }
         let out = profile::to_bytes(&file);
-        let cid = env.store.upload(&out).map_err(|e| format!("storage: {e}"))?;
+        let cid = env
+            .store
+            .upload(&out)
+            .map_err(|e| format!("storage: {e}"))?;
         env.fetched.lock().unwrap().put(&cid, &out);
-        it.profile = Some(Prof { cid, sha: sha256(&out), version: a.version });
+        it.profile = Some(Prof {
+            cid,
+            sha: sha256(&out),
+            version: a.version,
+        });
         seats.push((body.user_account, body.pukaar_ed_pk));
     }
     profile::add_seats(&mut ring, &newest, &seats)?;
     e.blobs = vec![Blob::new(profile::keyring_to_bytes(&ring))];
-    e.intent = Intent::Approve { roster_len: site.roster_len, items };
+    e.intent = Intent::Approve {
+        roster_len: site.roster_len,
+        items,
+    };
     if upload_all(env, e)? {
         e.to(St::Queued, env.now_ms);
     }
@@ -959,13 +1241,44 @@ fn prepare_approve(env: &Env, e: &mut Entry, mut items: Vec<ApproveReq>) -> Resu
 
 /// O5: build the profile of a staff member with our signature (the site key is the reader). The bio and the
 /// experience stay as they are. `prepare` uploads the file and the entry goes on as `set_profile_batch`.
-fn prepare_staff_name(env: &Env, e: &mut Entry, user: AccountId, key: Key, name: String, version: u64) -> Result<(), String> {
+fn prepare_staff_name(
+    env: &Env,
+    e: &mut Entry,
+    user: AccountId,
+    key: Key,
+    name: String,
+    version: u64,
+) -> Result<(), String> {
     let site = need_site(env, e)?;
     let (_, keys) = open_ring(env, &site)?;
-    let newest = *keys.get(&site.key_epoch).ok_or("we hold no site key of the current epoch")?;
-    let about = env.fetched.lock().unwrap().about.get(&key).cloned().unwrap_or_default();
-    let body = profile::Body { display_name: name, bio: about.bio, experience: about.experience, socials: about.socials, private: about.private };
-    let file = profile::build(env.key, &e.site, &user, version, site.key_epoch, &body, Some(&newest), &[])?;
+    let newest = *keys
+        .get(&site.key_epoch)
+        .ok_or("we hold no site key of the current epoch")?;
+    let about = env
+        .fetched
+        .lock()
+        .unwrap()
+        .about
+        .get(&key)
+        .cloned()
+        .unwrap_or_default();
+    let body = profile::Body {
+        display_name: name,
+        bio: about.bio,
+        experience: about.experience,
+        socials: about.socials,
+        private: about.private,
+    };
+    let file = profile::build(
+        env.key,
+        &e.site,
+        &user,
+        version,
+        site.key_epoch,
+        &body,
+        Some(&newest),
+        &[],
+    )?;
     e.blobs = vec![Blob::new(profile::to_bytes(&file))];
     if upload_all(env, e)? {
         e.to(St::Queued, env.now_ms);
@@ -975,29 +1288,68 @@ fn prepare_staff_name(env: &Env, e: &mut Entry, user: AccountId, key: Key, name:
 
 /// Seal our profile (the site key when we are in the keyring, else the admins) and upload it. Then the
 /// announce goes to the site and the entry is done. The chain pointer follows in the next admin batch.
-fn prepare_publish(env: &Env, e: &mut Entry, body: profile::Body, version: u64) -> Result<(), String> {
+fn prepare_publish(
+    env: &Env,
+    e: &mut Entry,
+    body: profile::Body,
+    version: u64,
+) -> Result<(), String> {
     if e.blobs.is_empty() {
         let (site, _) = env.chain.lock().unwrap().snapshot();
         let site = site.ok_or("waiting for the chain")?;
         let (member, admins) = {
             let c = env.chain.lock().unwrap();
-            (c.role_at(&env.key.verifying_key().to_bytes(), 0).is_some(), c.admin_keys())
+            (
+                c.role_at(&env.key.verifying_key().to_bytes(), 0).is_some(),
+                c.admin_keys(),
+            )
         };
-        let site_key = env.fetched.lock().unwrap().site_keys().get(&site.key_epoch).copied();
+        let site_key = env
+            .fetched
+            .lock()
+            .unwrap()
+            .site_keys()
+            .get(&site.key_epoch)
+            .copied();
         if member && site_key.is_none() && env.now_ms.saturating_sub(e.since_ms) < 60_000 {
             return Err("waiting for the site key".into());
         }
         let readers = if site_key.is_some() { vec![] } else { admins };
-        let body = profile::Body { display_name: body.display_name.trim().into(), ..body };
-        let file = profile::build(env.key, &e.site, &env.me(), version, site.key_epoch, &body, site_key.as_ref(), &readers)?;
+        let body = profile::Body {
+            display_name: body.display_name.trim().into(),
+            ..body
+        };
+        let file = profile::build(
+            env.key,
+            &e.site,
+            &env.me(),
+            version,
+            site.key_epoch,
+            &body,
+            site_key.as_ref(),
+            &readers,
+        )?;
         e.blobs = vec![Blob::new(profile::to_bytes(&file))];
     }
     if upload_all(env, e)? {
         let b = &e.blobs[0];
-        let a = Announce::sign(env.key, e.site, version, b.cid.as_deref().unwrap_or(""), sha256(&b.bytes));
+        let a = Announce::sign(
+            env.key,
+            e.site,
+            version,
+            b.cid.as_deref().unwrap_or(""),
+            sha256(&b.bytes),
+        );
         env.fetched.lock().unwrap().note_announce(a.clone());
         // The file goes with the announce when it fits: an admin then approves without Storage.
-        (env.broadcast)(if b.bytes.len() <= MAX_INLINE_PROFILE { Wire::ProfileBlob { announce: a, file: b.bytes.clone() } } else { Wire::ProfileAnnounce(a) });
+        (env.broadcast)(if b.bytes.len() <= MAX_INLINE_PROFILE {
+            Wire::ProfileBlob {
+                announce: a,
+                file: b.bytes.clone(),
+            }
+        } else {
+            Wire::ProfileAnnounce(a)
+        });
         e.to(St::Done, env.now_ms);
     }
     Ok(())
@@ -1007,29 +1359,62 @@ fn prepare_publish(env: &Env, e: &mut Entry, body: profile::Body, version: u64) 
 /// projects in `fetch` (once, a failure is noted in the project and the job goes on), upload the covers (a picked
 /// cover comes in `e.blobs` from `ops::showcase_save`), then seal
 /// the list under the site key, upload it and announce it.
-fn prepare_showcase(env: &Env, e: &mut Entry, mut projects: Vec<Project>, version: u64, fetch: Vec<String>) -> Result<(), String> {
-    let site = env.chain.lock().unwrap().snapshot().0.ok_or("waiting for the chain")?;
-    let Some(site_key) = env.fetched.lock().unwrap().site_keys().get(&site.key_epoch).copied() else {
+fn prepare_showcase(
+    env: &Env,
+    e: &mut Entry,
+    mut projects: Vec<Project>,
+    version: u64,
+    fetch: Vec<String>,
+) -> Result<(), String> {
+    let site = env
+        .chain
+        .lock()
+        .unwrap()
+        .snapshot()
+        .0
+        .ok_or("waiting for the chain")?;
+    let Some(site_key) = env
+        .fetched
+        .lock()
+        .unwrap()
+        .site_keys()
+        .get(&site.key_epoch)
+        .copied()
+    else {
         // The queue moves one entry at a time: do not hold the chain writes behind us for long.
         if env.now_ms.saturating_sub(e.since_ms) > 60_000 {
-            e.reject("the site key has not arrived yet: try again in a minute", env.now_ms);
+            e.reject(
+                "the site key has not arrived yet: try again in a minute",
+                env.now_ms,
+            );
             return Ok(());
         }
         return Err("waiting for the site key".into());
     };
     if !fetch.is_empty() {
-        for p in projects.iter_mut().filter(|p| fetch.contains(&p.id) && !p.repo.is_empty()) {
+        for p in projects
+            .iter_mut()
+            .filter(|p| fetch.contains(&p.id) && !p.repo.is_empty())
+        {
             let f = showcase::fetch_github(env.http, &p.repo);
             (p.fetched_ms, p.fetch_error) = (env.now_ms, f.error);
             p.about = f.about.unwrap_or(std::mem::take(&mut p.about));
             p.readme = f.readme.unwrap_or(std::mem::take(&mut p.readme));
             // A cover that the member picked stays: only the GitHub text is new.
             if let Some((bytes, mime)) = f.image.filter(|_| !p.cover_custom) {
-                p.image = Some(showcase::Image { cid: String::new(), sha256: hex::encode(sha256(&bytes)), mime: mime.into() });
+                p.image = Some(showcase::Image {
+                    cid: String::new(),
+                    sha256: hex::encode(sha256(&bytes)),
+                    mime: mime.into(),
+                });
                 e.blobs.push(Blob::new(bytes));
             }
         }
-        e.intent = Intent::PublishShowcase { version, projects: projects.clone(), fetch: vec![] };
+        e.intent = Intent::PublishShowcase {
+            version,
+            projects: projects.clone(),
+            fetch: vec![],
+        };
     }
     let no_cid = |p: &Project| p.image.as_ref().is_some_and(|i| i.cid.is_empty());
     if projects.iter().any(no_cid) {
@@ -1038,22 +1423,46 @@ fn prepare_showcase(env: &Env, e: &mut Entry, mut projects: Vec<Project>, versio
         }
         for p in &mut projects {
             if let Some(i) = p.image.as_mut().filter(|i| i.cid.is_empty()) {
-                i.cid = e.blobs.iter().find(|b| hex::encode(sha256(&b.bytes)) == i.sha256).and_then(|b| b.cid.clone()).unwrap_or_default();
+                i.cid = e
+                    .blobs
+                    .iter()
+                    .find(|b| hex::encode(sha256(&b.bytes)) == i.sha256)
+                    .and_then(|b| b.cid.clone())
+                    .unwrap_or_default();
             }
             if no_cid(p) {
                 p.image = None;
             }
         }
         e.blobs.clear();
-        e.intent = Intent::PublishShowcase { version, projects: projects.clone(), fetch: vec![] };
+        e.intent = Intent::PublishShowcase {
+            version,
+            projects: projects.clone(),
+            fetch: vec![],
+        };
     }
     if e.blobs.is_empty() {
-        let file = showcase::build(env.key, &e.site, &env.me(), version, site.key_epoch, &showcase::Body { projects }, &site_key)?;
+        let file = showcase::build(
+            env.key,
+            &e.site,
+            &env.me(),
+            version,
+            site.key_epoch,
+            &showcase::Body { projects },
+            &site_key,
+        )?;
         e.blobs = vec![Blob::new(showcase::to_bytes(&file))];
     }
     if upload_all(env, e)? {
         let b = &e.blobs[0];
-        let a = Announce::sign_in(showcase::ANNOUNCE_DOMAIN, env.key, e.site, version, b.cid.as_deref().unwrap_or(""), sha256(&b.bytes));
+        let a = Announce::sign_in(
+            showcase::ANNOUNCE_DOMAIN,
+            env.key,
+            e.site,
+            version,
+            b.cid.as_deref().unwrap_or(""),
+            sha256(&b.bytes),
+        );
         env.fetched.lock().unwrap().note_showcase(a.clone());
         (env.broadcast)(Wire::ShowcaseAnnounce(a));
         e.to(St::Done, env.now_ms);
@@ -1064,41 +1473,99 @@ fn prepare_showcase(env: &Env, e: &mut Entry, mut projects: Vec<Project>, versio
 // ---- Queued: build and send ----
 
 fn build(ctx: &Ctx, e: &Entry, r: &Reads) -> Result<Tx, String> {
-    let blob = |i: usize| e.blobs.get(i).ok_or_else(|| "a file is missing".to_string())?.pointed();
+    let blob = |i: usize| {
+        e.blobs
+            .get(i)
+            .ok_or_else(|| "a file is missing".to_string())?
+            .pointed()
+    };
     Ok(match &e.intent {
-        Intent::CreateSite { salt, pukaar_key } => writes::create_site(ctx, *salt, *pukaar_key, blob(0)?, blob(1)?, blob(2)?),
+        Intent::CreateSite { salt, pukaar_key } => {
+            writes::create_site(ctx, *salt, *pukaar_key, blob(0)?, blob(1)?, blob(2)?)
+        }
         Intent::Approve { roster_len, items } => {
             let mut v = vec![];
             for i in items {
                 let p = i.profile.clone().ok_or("an approval has no profile file")?;
-                let request = i.request.clone().try_into().map_err(|_| "bad join request")?;
-                let item = ApproveItem { request, role: writes::role_from_code(i.role), profile_cid: p.cid, profile_sha256: p.sha, profile_version: p.version };
+                let request = i
+                    .request
+                    .clone()
+                    .try_into()
+                    .map_err(|_| "bad join request")?;
+                let item = ApproveItem {
+                    request,
+                    role: writes::role_from_code(i.role),
+                    profile_cid: p.cid,
+                    profile_sha256: p.sha,
+                    profile_version: p.version,
+                };
                 let is_new = !r.members.contains_key(&writes::requester(&item)?);
                 v.push((item, is_new));
             }
             writes::approve_batch(ctx, *roster_len, blob(0)?, v)?
         }
-        Intent::SetRole { items } => writes::set_role_batch(ctx, items.iter().map(|(u, c)| (*u, writes::role_from_code(*c))).collect()),
-        Intent::Revoke { items } => writes::revoke_batch(ctx, blob(0)?, items.iter().map(|i| (i.user, writes::reason_hash(&i.reason))).collect()),
-        Intent::SetProfile { items } => {
-            writes::set_profile_batch(ctx, items.iter().map(|i| ProfileItem { user: i.user, cid: i.prof.cid.clone(), sha256: i.prof.sha, version: i.prof.version }).collect())
-        }
+        Intent::SetRole { items } => writes::set_role_batch(
+            ctx,
+            items
+                .iter()
+                .map(|(u, c)| (*u, writes::role_from_code(*c)))
+                .collect(),
+        ),
+        Intent::Revoke { items } => writes::revoke_batch(
+            ctx,
+            blob(0)?,
+            items
+                .iter()
+                .map(|i| (i.user, writes::reason_hash(&i.reason)))
+                .collect(),
+        ),
+        Intent::SetProfile { items } => writes::set_profile_batch(
+            ctx,
+            items
+                .iter()
+                .map(|i| ProfileItem {
+                    user: i.user,
+                    cid: i.prof.cid.clone(),
+                    sha256: i.prof.sha,
+                    version: i.prof.version,
+                })
+                .collect(),
+        ),
         Intent::StaffName { user, version, .. } => {
             let (cid, sha256) = blob(0)?;
-            writes::set_profile_batch(ctx, vec![ProfileItem { user: *user, cid, sha256, version: *version }])
+            writes::set_profile_batch(
+                ctx,
+                vec![ProfileItem {
+                    user: *user,
+                    cid,
+                    sha256,
+                    version: *version,
+                }],
+            )
         }
         Intent::Details { .. } => writes::set_pointer(ctx, Pointer::Details, blob(0)?),
         Intent::Places { .. } => writes::set_pointer(ctx, Pointer::Places, blob(0)?),
         Intent::SuperAdd(t) => writes::super_admin(ctx, SuperOp::Add, *t),
         Intent::SuperRemove(t) => writes::super_admin(ctx, SuperOp::Remove, *t),
         Intent::SuperTransfer(t) => writes::super_admin(ctx, SuperOp::Transfer, *t),
-        Intent::Anchor { heads_root, n_events, signer } => writes::anchor(ctx, *heads_root, *n_events, *signer),
+        Intent::Anchor {
+            heads_root,
+            n_events,
+            signer,
+        } => writes::anchor(ctx, *heads_root, *n_events, *signer),
         Intent::Backup { cid, sha } => writes::set_backup(ctx, cid, *sha),
-        Intent::Publish { .. } | Intent::PublishShowcase { .. } => return Err("a profile is no chain write".into()),
+        Intent::Publish { .. } | Intent::PublishShowcase { .. } => {
+            return Err("a profile is no chain write".into())
+        }
     })
 }
 
-fn send(env: &Env, e: &mut Entry, ks: &mut KeyState, commit: &dyn Fn(&Entry)) -> Result<(), String> {
+fn send(
+    env: &Env,
+    e: &mut Entry,
+    ks: &mut KeyState,
+    commit: &dyn Fn(&Entry),
+) -> Result<(), String> {
     let now = env.now_ms;
     if *ks != KeyState::Ready {
         *ks = env.import();
@@ -1128,7 +1595,13 @@ fn send(env: &Env, e: &mut Entry, ks: &mut KeyState, commit: &dyn Fn(&Entry)) ->
             return Ok(());
         }
     }
-    let ctx = Ctx { program: env.program, site_id: e.site, signer: me, claimed: claimed(&r, &me), now_ms: claim_ms(env.rpc)? };
+    let ctx = Ctx {
+        program: env.program,
+        site_id: e.site,
+        signer: me,
+        claimed: claimed(&r, &me),
+        now_ms: claim_ms(env.rpc)?,
+    };
     let tx = match build(&ctx, e, &r) {
         Ok(t) => t,
         Err(why) => {
@@ -1139,7 +1612,8 @@ fn send(env: &Env, e: &mut Entry, ks: &mut KeyState, commit: &dyn Fn(&Entry)) ->
     // The fee hold of a failed write is lost, so a balance under the floor holds the write. It is read now, not
     // at prepare: the balance may have dropped while the entry waited. The entry stays `Queued` (nothing was
     // sent) and the next tick reads again, so it goes on when funds arrive.
-    let have = balance(env.rpc, &me).map_err(|e| format!("could not read the balance of your account: {e}"))?;
+    let have = balance(env.rpc, &me)
+        .map_err(|e| format!("could not read the balance of your account: {e}"))?;
     if have < FLOOR_LEPTA {
         return Err(short_of_funds(have, &me));
     }
@@ -1148,7 +1622,10 @@ fn send(env: &Env, e: &mut Entry, ks: &mut KeyState, commit: &dyn Fn(&Entry)) ->
     commit(e);
     match env.writer.send(&tx) {
         Ok(hash) => {
-            if let (Some(kind), Some(tx)) = (e.intent.kind(), hex::decode(&hash).ok().and_then(|b| Key::try_from(b).ok())) {
+            if let (Some(kind), Some(tx)) = (
+                e.intent.kind(),
+                hex::decode(&hash).ok().and_then(|b| Key::try_from(b).ok()),
+            ) {
                 (env.broadcast)(Wire::ChainPending { tx, kind });
             }
             e.tx = Some(hash);
@@ -1200,7 +1677,10 @@ fn confirm(env: &Env, e: &mut Entry) -> Result<(), String> {
     if effect_on_chain(env, e)? {
         e.to(St::Done, now);
     } else if now.saturating_sub(e.since_ms) > LAND_WINDOW_MS {
-        e.reject("the chain took the transaction, but the program did not apply it", now);
+        e.reject(
+            "the chain took the transaction, but the program did not apply it",
+            now,
+        );
     }
     Ok(())
 }

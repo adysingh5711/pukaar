@@ -64,20 +64,30 @@ pub fn check_len_ms(len: u64) -> Result<u64, String> {
     if (MIN_LEN_MIN * 60_000..=MAX_LEN_MIN * 60_000).contains(&len) {
         Ok(len)
     } else {
-        Err(format!("A meeting must last {MIN_LEN_MIN} to {MAX_LEN_MIN} minutes."))
+        Err(format!(
+            "A meeting must last {MIN_LEN_MIN} to {MAX_LEN_MIN} minutes."
+        ))
     }
 }
 
 /// A reminder lead time in minutes (0 = none), or the refusal in plain words.
 pub fn check_lead_min(min: u64) -> Result<u64, String> {
-    if min <= MAX_LEAD_MIN { Ok(min) } else { Err(format!("The reminder time must be 0 to {MAX_LEAD_MIN} minutes.")) }
+    if min <= MAX_LEAD_MIN {
+        Ok(min)
+    } else {
+        Err(format!(
+            "The reminder time must be 0 to {MAX_LEAD_MIN} minutes."
+        ))
+    }
 }
 
 /// A meeting description (plain text, may be empty), trimmed, or the refusal in plain words.
 pub fn check_desc(desc: &str) -> Result<&str, String> {
     let d = desc.trim();
     if d.chars().count() > MAX_DESC_CHARS || d.len() > MAX_DESC_BYTES {
-        Err(format!("The description can have up to {MAX_DESC_CHARS} characters."))
+        Err(format!(
+            "The description can have up to {MAX_DESC_CHARS} characters."
+        ))
     } else if d.chars().any(char::is_control) {
         Err("The description cannot have control characters or line breaks.".into())
     } else {
@@ -201,17 +211,29 @@ impl Meeting {
 
     /// The person across from `me` in a 1:1 meeting: the organizer, or the first invitee.
     fn other(&self, me: &Key) -> Key {
-        if self.requester == *me { self.invitee } else { self.requester }
+        if self.requester == *me {
+            self.invitee
+        } else {
+            self.requester
+        }
     }
 
     /// Everybody in the meeting but `me`: who our messages about it go to.
     fn peers(&self, me: &Key) -> Vec<Key> {
-        std::iter::once(&self.requester).chain(self.invited()).filter(|k| *k != me).copied().collect()
+        std::iter::once(&self.requester)
+            .chain(self.invited())
+            .filter(|k| *k != me)
+            .copied()
+            .collect()
     }
 
     /// Where `who` (an invitee) stands.
     fn answer(&self, who: &Key) -> Answer {
-        self.steps().iter().rev().find(|s| s.who == *who).map_or(Answer::Pending, |s| s.did.into())
+        self.steps()
+            .iter()
+            .rev()
+            .find(|s| s.who == *who)
+            .map_or(Answer::Pending, |s| s.did.into())
     }
 
     /// Not declined, cancelled or over: it still counts.
@@ -239,10 +261,21 @@ impl Meeting {
         if self.requester == *me {
             let all: Vec<Key> = self.invited().copied().collect();
             return match self.status {
-                Status::Cancelled if self.cancelled_by == Some(*me) => Some((Kind::Cancel { id }, all)),
+                Status::Cancelled if self.cancelled_by == Some(*me) => {
+                    Some((Kind::Cancel { id }, all))
+                }
                 Status::Proposed | Status::Confirmed => {
-                    let waiting: Vec<Key> = all.iter().filter(|i| self.answer(i) == Answer::Pending).copied().collect();
-                    (!waiting.is_empty()).then(|| (Kind::propose(id, self.start_ms, self.end_ms, &self.desc, &all), waiting))
+                    let waiting: Vec<Key> = all
+                        .iter()
+                        .filter(|i| self.answer(i) == Answer::Pending)
+                        .copied()
+                        .collect();
+                    (!waiting.is_empty()).then(|| {
+                        (
+                            Kind::propose(id, self.start_ms, self.end_ms, &self.desc, &all),
+                            waiting,
+                        )
+                    })
                 }
                 _ => None,
             };
@@ -289,14 +322,35 @@ impl Meeting {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
-    Propose { id: Key, start_ms: u64, end_ms: u64 },
-    Accept { id: Key },
-    Decline { id: Key },
-    Cancel { id: Key },
+    Propose {
+        id: Key,
+        start_ms: u64,
+        end_ms: u64,
+    },
+    Accept {
+        id: Key,
+    },
+    Decline {
+        id: Key,
+    },
+    Cancel {
+        id: Key,
+    },
     /// A proposal with a description. Added after the others, so older messages still read the same.
-    ProposeNote { id: Key, start_ms: u64, end_ms: u64, desc: String },
+    ProposeNote {
+        id: Key,
+        start_ms: u64,
+        end_ms: u64,
+        desc: String,
+    },
     /// A proposal to 2 or more invitees, with all of them. Added after the others too.
-    ProposeGroup { id: Key, start_ms: u64, end_ms: u64, desc: String, invitees: Vec<Key> },
+    ProposeGroup {
+        id: Key,
+        start_ms: u64,
+        end_ms: u64,
+        desc: String,
+        invitees: Vec<Key>,
+    },
 }
 
 /// A proposal of any form. `guests` is empty for the two older forms: the one invitee is the receiver.
@@ -311,7 +365,10 @@ struct Prop<'a> {
 impl Prop<'_> {
     /// A group proposal has 2 to `MAX_INVITEES` different invitees, not the sender, and the receiver is one.
     fn guests_ok(&self, from: &Key, to: &Key) -> bool {
-        self.guests.is_empty() || ((2..=MAX_INVITEES).contains(&self.guests.len()) && self.guests.contains(to) && distinct(from, self.guests))
+        self.guests.is_empty()
+            || ((2..=MAX_INVITEES).contains(&self.guests.len())
+                && self.guests.contains(to)
+                && distinct(from, self.guests))
     }
 }
 
@@ -326,19 +383,57 @@ impl Kind {
     fn propose(id: Key, start_ms: u64, end_ms: u64, desc: &str, to: &[Key]) -> Kind {
         let desc = desc.to_owned();
         match to {
-            [_, _, ..] => Kind::ProposeGroup { id, start_ms, end_ms, desc, invitees: to.to_vec() },
-            _ if desc.is_empty() => Kind::Propose { id, start_ms, end_ms },
-            _ => Kind::ProposeNote { id, start_ms, end_ms, desc },
+            [_, _, ..] => Kind::ProposeGroup {
+                id,
+                start_ms,
+                end_ms,
+                desc,
+                invitees: to.to_vec(),
+            },
+            _ if desc.is_empty() => Kind::Propose {
+                id,
+                start_ms,
+                end_ms,
+            },
+            _ => Kind::ProposeNote {
+                id,
+                start_ms,
+                end_ms,
+                desc,
+            },
         }
     }
 
     /// The parts of a proposal of any form.
     fn proposal(&self) -> Option<Prop<'_>> {
-        let prop = |id, start_ms, end_ms, desc, guests| Some(Prop { id, start_ms, end_ms, desc, guests });
+        let prop = |id, start_ms, end_ms, desc, guests| {
+            Some(Prop {
+                id,
+                start_ms,
+                end_ms,
+                desc,
+                guests,
+            })
+        };
         match self {
-            Kind::Propose { id, start_ms, end_ms } => prop(id, *start_ms, *end_ms, "", &[]),
-            Kind::ProposeNote { id, start_ms, end_ms, desc } => prop(id, *start_ms, *end_ms, desc, &[]),
-            Kind::ProposeGroup { id, start_ms, end_ms, desc, invitees } => prop(id, *start_ms, *end_ms, desc, invitees),
+            Kind::Propose {
+                id,
+                start_ms,
+                end_ms,
+            } => prop(id, *start_ms, *end_ms, "", &[]),
+            Kind::ProposeNote {
+                id,
+                start_ms,
+                end_ms,
+                desc,
+            } => prop(id, *start_ms, *end_ms, desc, &[]),
+            Kind::ProposeGroup {
+                id,
+                start_ms,
+                end_ms,
+                desc,
+                invitees,
+            } => prop(id, *start_ms, *end_ms, desc, invitees),
             _ => None,
         }
     }
@@ -371,17 +466,34 @@ pub type Msg = Signed<Body>;
 
 impl<T: Serialize> Signed<T> {
     fn message(domain: &[u8], site: &Key, body: &T) -> Vec<u8> {
-        [domain, &site[..], &postcard::to_allocvec(body).expect("postcard encode")].concat()
+        [
+            domain,
+            &site[..],
+            &postcard::to_allocvec(body).expect("postcard encode"),
+        ]
+        .concat()
     }
 
     pub(crate) fn new(key: &SigningKey, domain: &[u8], site: &Key, body: T) -> Self {
-        let sig = key.sign(&Self::message(domain, site, &body)).to_bytes().to_vec();
+        let sig = key
+            .sign(&Self::message(domain, site, &body))
+            .to_bytes()
+            .to_vec();
         Signed { body, sig }
     }
 
     pub(crate) fn check(&self, domain: &[u8], site: &Key, from: &Key) -> bool {
-        let (Ok(vk), Ok(sig)) = (VerifyingKey::from_bytes(from), <[u8; 64]>::try_from(&self.sig[..])) else { return false };
-        vk.verify_strict(&Self::message(domain, site, &self.body), &ed25519_dalek::Signature::from_bytes(&sig)).is_ok()
+        let (Ok(vk), Ok(sig)) = (
+            VerifyingKey::from_bytes(from),
+            <[u8; 64]>::try_from(&self.sig[..]),
+        ) else {
+            return false;
+        };
+        vk.verify_strict(
+            &Self::message(domain, site, &self.body),
+            &ed25519_dalek::Signature::from_bytes(&sig),
+        )
+        .is_ok()
     }
 }
 
@@ -494,7 +606,11 @@ impl Meetings {
 
     /// Our busy ranges that are not over yet, the next `MAX_RANGES`.
     fn my_ranges(&self, me: &Key, now: u64) -> Vec<Range> {
-        let mut r: Vec<Range> = self.busy_meetings(me).filter(|m| m.end_ms > now).map(Meeting::range).collect();
+        let mut r: Vec<Range> = self
+            .busy_meetings(me)
+            .filter(|m| m.end_ms > now)
+            .map(Meeting::range)
+            .collect();
         r.sort_unstable();
         r.truncate(MAX_RANGES);
         r
@@ -503,16 +619,32 @@ impl Meetings {
     /// The busy ranges of `who`, or `None` when they share nothing (or we have not heard).
     #[must_use]
     pub fn peer_ranges(&self, who: &Key) -> Option<&[Range]> {
-        self.peers.iter().find(|p| p.who == *who && p.shared).map(|p| &p.ranges[..])
+        self.peers
+            .iter()
+            .find(|p| p.who == *who && p.shared)
+            .map(|p| &p.ranges[..])
     }
 
     /// What `r` runs into. `skip` leaves one meeting out (a proposal that we judge against the rest).
     #[must_use]
-    pub fn clashes(&self, me: &Key, other: Option<&Key>, r: Range, skip: Option<&Key>) -> Clashes<'_> {
+    pub fn clashes(
+        &self,
+        me: &Key,
+        other: Option<&Key>,
+        r: Range,
+        skip: Option<&Key>,
+    ) -> Clashes<'_> {
         let skip = skip.copied();
         Clashes {
-            mine: self.busy_meetings(me).filter(|m| Some(m.id) != skip && hit(m.range(), r)).collect(),
-            theirs: other.and_then(|o| self.peer_ranges(o)).map_or_else(Vec::new, |p| p.iter().copied().filter(|b| hit(*b, r)).collect()),
+            mine: self
+                .busy_meetings(me)
+                .filter(|m| Some(m.id) != skip && hit(m.range(), r))
+                .collect(),
+            theirs: other
+                .and_then(|o| self.peer_ranges(o))
+                .map_or_else(Vec::new, |p| {
+                    p.iter().copied().filter(|b| hit(*b, r)).collect()
+                }),
         }
     }
 
@@ -524,7 +656,11 @@ impl Meetings {
             .map(|i| {
                 let range = (first + i * STEP_MS, first + i * STEP_MS + len_ms);
                 let c = self.clashes(me, Some(other), range, None);
-                Slot { range, mine: !c.mine.is_empty(), theirs: !c.theirs.is_empty() }
+                Slot {
+                    range,
+                    mine: !c.mine.is_empty(),
+                    theirs: !c.theirs.is_empty(),
+                }
             })
             .collect()
     }
@@ -533,9 +669,17 @@ impl Meetings {
     /// signature. The reason of a refusal is plain text for the user.
     fn apply(&mut self, m: &Msg, now: u64) -> Result<(), &'static str> {
         let Body { from, to, kind } = &m.body;
-        let step = |did| Step { who: *from, did, at_ms: now };
+        let step = |did| Step {
+            who: *from,
+            did,
+            at_ms: now,
+        };
         if let Some(p) = kind.proposal() {
-            let ok = p.end_ms > p.start_ms && p.end_ms - p.start_ms <= MAX_LEN_MS && from != to && check_desc(p.desc).is_ok() && p.guests_ok(from, to);
+            let ok = p.end_ms > p.start_ms
+                && p.end_ms - p.start_ms <= MAX_LEN_MS
+                && from != to
+                && check_desc(p.desc).is_ok()
+                && p.guests_ok(from, to);
             if !ok || self.find(p.id).is_some() {
                 return Err("This meeting time is not valid.");
             }
@@ -562,8 +706,12 @@ impl Meetings {
             });
             return Ok(());
         }
-        let (Kind::Accept { id } | Kind::Decline { id } | Kind::Cancel { id }) = kind else { unreachable!("a proposal is handled above") };
-        let Some(mt) = self.list.iter_mut().find(|x| x.id == *id) else { return Err("No such meeting.") };
+        let (Kind::Accept { id } | Kind::Decline { id } | Kind::Cancel { id }) = kind else {
+            unreachable!("a proposal is handled above")
+        };
+        let Some(mt) = self.list.iter_mut().find(|x| x.id == *id) else {
+            return Err("No such meeting.");
+        };
         if from == to || !mt.has(from) || !mt.has(to) {
             return Err("This is not your meeting.");
         }
@@ -575,7 +723,9 @@ impl Meetings {
             (Kind::Decline { .. }, false) if waiting => Did::Declined,
             // The organizer withdraws the meeting for everybody; an invitee who accepted leaves, and only their part ends.
             (Kind::Cancel { .. }, true) if mt.live() => Did::Cancelled,
-            (Kind::Cancel { .. }, false) if mt.live() && answer == Answer::Accepted => Did::Cancelled,
+            (Kind::Cancel { .. }, false) if mt.live() && answer == Answer::Accepted => {
+                Did::Cancelled
+            }
             _ => return Err("This meeting cannot change that way now."),
         };
         mt.log_step(step(did));
@@ -589,30 +739,66 @@ impl Meetings {
         if did == Did::Cancelled {
             mt.cancelled_by = Some(*from);
         }
-        mt.status = if organizer { Status::Cancelled } else { settle(mt.invited().map(|i| mt.answer(i))) };
+        mt.status = if organizer {
+            Status::Cancelled
+        } else {
+            settle(mt.invited().map(|i| mt.answer(i)))
+        };
         Ok(())
     }
 
     /// Run `f`; when it changed a meeting, save, and give the new summary if our busy ranges changed.
     /// `Err` is the refusal of `f`.
-    fn change(&mut self, key: &SigningKey, now: u64, f: impl FnOnce(&mut Self) -> Result<(), &'static str>) -> Result<Vec<Vec<u8>>, &'static str> {
+    fn change(
+        &mut self,
+        key: &SigningKey,
+        now: u64,
+        f: impl FnOnce(&mut Self) -> Result<(), &'static str>,
+    ) -> Result<Vec<Vec<u8>>, &'static str> {
         let me = key.verifying_key().to_bytes();
         let before = self.my_ranges(&me, now);
         f(self)?;
         self.save();
-        Ok(if before == self.my_ranges(&me, now) { vec![] } else { vec![self.publish_busy(key, now)] })
+        Ok(if before == self.my_ranges(&me, now) {
+            vec![]
+        } else {
+            vec![self.publish_busy(key, now)]
+        })
     }
 
     /// A signed message for `to`, in a sealed box that only `to` can open.
     fn sealed(key: &SigningKey, site: &Key, to: Key, kind: Kind) -> Option<(Msg, Vec<u8>)> {
-        let msg = Signed::new(key, MEET_DOMAIN, site, Body { from: key.verifying_key().to_bytes(), to, kind });
-        let boxed = seal(&x25519_public(&VerifyingKey::from_bytes(&to).ok()?), &postcard::to_allocvec(&msg).expect("postcard encode"));
+        let msg = Signed::new(
+            key,
+            MEET_DOMAIN,
+            site,
+            Body {
+                from: key.verifying_key().to_bytes(),
+                to,
+                kind,
+            },
+        );
+        let boxed = seal(
+            &x25519_public(&VerifyingKey::from_bytes(&to).ok()?),
+            &postcard::to_allocvec(&msg).expect("postcard encode"),
+        );
         Some((msg, Wire::Meet(boxed).encode()))
     }
 
     /// Our own action: apply it, then give the wire messages to send (one sealed message for each of `to`, and a new summary).
-    fn send(&mut self, key: &SigningKey, site: &Key, to: &[Key], kind: &Kind, now: u64) -> Result<Vec<Vec<u8>>, String> {
-        let sealed = to.iter().map(|t| Self::sealed(key, site, *t, kind.clone())).collect::<Option<Vec<_>>>().ok_or("That person's key is not valid.")?;
+    fn send(
+        &mut self,
+        key: &SigningKey,
+        site: &Key,
+        to: &[Key],
+        kind: &Kind,
+        now: u64,
+    ) -> Result<Vec<Vec<u8>>, String> {
+        let sealed = to
+            .iter()
+            .map(|t| Self::sealed(key, site, *t, kind.clone()))
+            .collect::<Option<Vec<_>>>()
+            .ok_or("That person's key is not valid.")?;
         let first = &sealed.first().ok_or("Nobody is invited.")?.0;
         let mut out = self.change(key, now, |s| s.apply(first, now))?;
         out.splice(0..0, sealed.into_iter().map(|(_, wire)| wire));
@@ -622,7 +808,15 @@ impl Meetings {
     /// Propose a meeting to `to` (1 to `MAX_INVITEES` people). It does not matter if the time clashes: the app only warns.
     /// Gives the id and the messages to send.
     /// `desc` is the optional description (`check_desc`).
-    pub fn propose(&mut self, key: &SigningKey, site: &Key, to: &[Key], range: Range, desc: &str, now: u64) -> Result<(Key, Vec<Vec<u8>>), String> {
+    pub fn propose(
+        &mut self,
+        key: &SigningKey,
+        site: &Key,
+        to: &[Key],
+        range: Range,
+        desc: &str,
+        now: u64,
+    ) -> Result<(Key, Vec<Vec<u8>>), String> {
         if range.1 <= range.0 {
             return Err("The meeting must end after it starts.".into());
         }
@@ -633,16 +827,41 @@ impl Meetings {
         let desc = check_desc(desc)?;
         let me = key.verifying_key().to_bytes();
         if to.is_empty() || to.len() > MAX_INVITEES || !distinct(&me, to) {
-            return Err(format!("Invite 1 to {MAX_INVITEES} other people, each once."));
+            return Err(format!(
+                "Invite 1 to {MAX_INVITEES} other people, each once."
+            ));
         }
-        let stamp = [&me[..], &to.concat(), &range.0.to_be_bytes(), &range.1.to_be_bytes(), &now.to_be_bytes()].concat();
+        let stamp = [
+            &me[..],
+            &to.concat(),
+            &range.0.to_be_bytes(),
+            &range.1.to_be_bytes(),
+            &now.to_be_bytes(),
+        ]
+        .concat();
         let id = sha256(&[MEET_DOMAIN, &stamp].concat());
-        Ok((id, self.send(key, site, to, &Kind::propose(id, range.0, range.1, desc, to), now)?))
+        Ok((
+            id,
+            self.send(
+                key,
+                site,
+                to,
+                &Kind::propose(id, range.0, range.1, desc, to),
+                now,
+            )?,
+        ))
     }
 
     /// Accept, decline or cancel the meeting `id`: the others in it get the answer. The invitee cannot accept after the
     /// meeting ended. An invitee who cancels leaves.
-    pub fn answer(&mut self, key: &SigningKey, site: &Key, id: &Key, act: Act, now: u64) -> Result<Vec<Vec<u8>>, String> {
+    pub fn answer(
+        &mut self,
+        key: &SigningKey,
+        site: &Key,
+        id: &Key,
+        act: Act,
+        now: u64,
+    ) -> Result<Vec<Vec<u8>>, String> {
         let m = self.find(id).ok_or("No such meeting.")?;
         if act == Act::Accept && m.end_ms <= now {
             return Err("This meeting is over, so it cannot be accepted.".into());
@@ -658,25 +877,54 @@ impl Meetings {
 
     /// A `Wire::Meet` from Delivery. Only a message for us, from a member, with a good signature counts.
     /// Gives the summary to send when our busy ranges changed.
-    pub fn on_meet(&mut self, key: &SigningKey, site: &Key, sealed: &[u8], members: &[Key], now: u64) -> Vec<Vec<u8>> {
-        let Some(m) = open(key, sealed).and_then(|p| postcard::from_bytes::<Msg>(&p).ok()) else { return vec![] };
-        let guests = m.body.kind.proposal().is_none_or(|p| p.guests.iter().all(|g| members.contains(g)));
-        let ok = m.body.to == key.verifying_key().to_bytes() && members.contains(&m.body.from) && guests && m.check(MEET_DOMAIN, site, &m.body.from);
+    pub fn on_meet(
+        &mut self,
+        key: &SigningKey,
+        site: &Key,
+        sealed: &[u8],
+        members: &[Key],
+        now: u64,
+    ) -> Vec<Vec<u8>> {
+        let Some(m) = open(key, sealed).and_then(|p| postcard::from_bytes::<Msg>(&p).ok()) else {
+            return vec![];
+        };
+        let guests = m
+            .body
+            .kind
+            .proposal()
+            .is_none_or(|p| p.guests.iter().all(|g| members.contains(g)));
+        let ok = m.body.to == key.verifying_key().to_bytes()
+            && members.contains(&m.body.from)
+            && guests
+            && m.check(MEET_DOMAIN, site, &m.body.from);
         if !ok {
             return vec![];
         }
-        self.change(key, now, |s| s.apply(&m, now)).unwrap_or_default()
+        self.change(key, now, |s| s.apply(&m, now))
+            .unwrap_or_default()
     }
 
     /// A `Wire::Busy` from Delivery. True when it was news.
     pub fn on_busy(&mut self, site: &Key, b: &Signed<BusyBody>, members: &[Key]) -> bool {
-        let BusyBody { from, ts, shared, ranges } = &b.body;
-        let ok = members.contains(from) && ranges.len() <= MAX_RANGES && b.check(BUSY_DOMAIN, site, from);
+        let BusyBody {
+            from,
+            ts,
+            shared,
+            ranges,
+        } = &b.body;
+        let ok = members.contains(from)
+            && ranges.len() <= MAX_RANGES
+            && b.check(BUSY_DOMAIN, site, from);
         let held = self.peers.iter().position(|p| p.who == *from);
         if !ok || held.is_some_and(|i| self.peers[i].ts >= *ts) {
             return false;
         }
-        let peer = Peer { who: *from, ts: *ts, shared: *shared, ranges: if *shared { ranges.clone() } else { vec![] } };
+        let peer = Peer {
+            who: *from,
+            ts: *ts,
+            shared: *shared,
+            ranges: if *shared { ranges.clone() } else { vec![] },
+        };
         match held {
             Some(i) => self.peers[i] = peer,
             None => self.peers.push(peer),
@@ -688,8 +936,23 @@ impl Meetings {
     /// Our summary at the number `busy_ts`: the ranges while we share, else an empty one that says so.
     fn busy_wire(&self, key: &SigningKey, site: &Key, now: u64) -> Vec<u8> {
         let from = key.verifying_key().to_bytes();
-        let ranges = if self.share { self.my_ranges(&from, now) } else { vec![] };
-        Wire::Busy(Signed::new(key, BUSY_DOMAIN, site, BusyBody { from, ts: self.busy_ts, shared: self.share, ranges })).encode()
+        let ranges = if self.share {
+            self.my_ranges(&from, now)
+        } else {
+            vec![]
+        };
+        Wire::Busy(Signed::new(
+            key,
+            BUSY_DOMAIN,
+            site,
+            BusyBody {
+                from,
+                ts: self.busy_ts,
+                shared: self.share,
+                ranges,
+            },
+        ))
+        .encode()
     }
 
     /// A new summary: its number is above every one that we sent.
@@ -705,33 +968,54 @@ impl Meetings {
     #[must_use]
     pub fn resend(&self, key: &SigningKey, site: &Key, now: u64) -> Vec<Vec<u8>> {
         let me = key.verifying_key().to_bytes();
-        let own = self.list.iter().filter(|m| m.end_ms > now).filter_map(|m| m.last_act(&me)).flat_map(|(kind, to)| {
-            to.into_iter().filter_map(move |t| Self::sealed(key, site, t, kind.clone()).map(|(_, wire)| wire))
-        });
-        own.chain((self.busy_ts > 0).then(|| self.busy_wire(key, site, now))).collect()
+        let own = self
+            .list
+            .iter()
+            .filter(|m| m.end_ms > now)
+            .filter_map(|m| m.last_act(&me))
+            .flat_map(|(kind, to)| {
+                to.into_iter().filter_map(move |t| {
+                    Self::sealed(key, site, t, kind.clone()).map(|(_, wire)| wire)
+                })
+            });
+        own.chain((self.busy_ts > 0).then(|| self.busy_wire(key, site, now)))
+            .collect()
     }
 
     /// Change what we share and how early the reminder comes (0 = no reminder). Gives the summary to send when sharing changed.
-    pub fn set_prefs(&mut self, key: &SigningKey, share: bool, lead_min: u64, now: u64) -> Vec<Vec<u8>> {
+    pub fn set_prefs(
+        &mut self,
+        key: &SigningKey,
+        share: bool,
+        lead_min: u64,
+        now: u64,
+    ) -> Vec<Vec<u8>> {
         self.lead_min = lead_min.min(MAX_LEAD_MIN);
         let changed = self.share != share;
         self.share = share;
         self.save();
-        if changed { vec![self.publish_busy(key, now)] } else { vec![] }
+        if changed {
+            vec![self.publish_busy(key, now)]
+        } else {
+            vec![]
+        }
     }
 
     // ---- backup (feature 8) ----
 
     fn backup_key(key: &SigningKey) -> Key {
         let mut k = [0u8; 32];
-        Hkdf::<Sha256>::new(None, &key.to_bytes()).expand(BACKUP_INFO, &mut k).expect("32 bytes fit HKDF-SHA256");
+        Hkdf::<Sha256>::new(None, &key.to_bytes())
+            .expand(BACKUP_INFO, &mut k)
+            .expect("32 bytes fit HKDF-SHA256");
         k
     }
 
     /// The history, encrypted for the owner of `key`: the bytes that go to Storage.
     #[must_use]
     pub fn backup_bytes(&self, key: &SigningKey) -> Vec<u8> {
-        let plain = json!({ "schema": BACKUP_SCHEMA, "site": hex::encode(self.site), "list": self.list });
+        let plain =
+            json!({ "schema": BACKUP_SCHEMA, "site": hex::encode(self.site), "list": self.list });
         encrypt(&Self::backup_key(key), plain.to_string().as_bytes())
     }
 
@@ -744,14 +1028,18 @@ impl Meetings {
             site: String,
             list: Vec<Meeting>,
         }
-        let b: Backup = serde_json::from_slice(&decrypt(&Self::backup_key(key), bytes)?).map_err(|_| "This is not a meetings backup.")?;
+        let b: Backup = serde_json::from_slice(&decrypt(&Self::backup_key(key), bytes)?)
+            .map_err(|_| "This is not a meetings backup.")?;
         if b.schema != BACKUP_SCHEMA || b.site != hex::encode(self.site) {
             return Err("This backup is for another site.".into());
         }
         let me = key.verifying_key().to_bytes();
         let before = self.list.len();
         for m in b.list {
-            let ok = m.has(&me) && m.requester != m.invitee && m.end_ms > m.start_ms && self.find(&m.id).is_none();
+            let ok = m.has(&me)
+                && m.requester != m.invitee
+                && m.end_ms > m.start_ms
+                && self.find(&m.id).is_none();
             if ok {
                 self.list.push(m);
             }
@@ -764,8 +1052,14 @@ impl Meetings {
     pub fn backup_done(&mut self, r: Result<String, String>, now: u64) {
         self.job = None;
         match r {
-            Ok(cid) => (self.backup_cid, self.backup_at_ms, self.job_error) = (Some(cid), now, None),
-            Err(e) => self.job_error = Some(format!("The backup was skipped. Storage could not be reached: {e}")),
+            Ok(cid) => {
+                (self.backup_cid, self.backup_at_ms, self.job_error) = (Some(cid), now, None)
+            }
+            Err(e) => {
+                self.job_error = Some(format!(
+                    "The backup was skipped. Storage could not be reached: {e}"
+                ))
+            }
         }
         self.save();
     }
@@ -805,7 +1099,8 @@ impl Meetings {
     pub fn clashes_json(&self, me: &Key, c: &Clashes, names: &BTreeMap<Key, String>) -> Value {
         let mine = c.mine.iter().map(|m| {
             let mut v = Self::who_json(&m.other(me), names);
-            (v["start_ms"], v["end_ms"], v["status"]) = (m.start_ms.into(), m.end_ms.into(), m.shown(0).into());
+            (v["start_ms"], v["end_ms"], v["status"]) =
+                (m.start_ms.into(), m.end_ms.into(), m.shown(0).into());
             v
         });
         json!({ "mine": mine.collect::<Vec<_>>(), "theirs": c.theirs.iter().map(|r| Self::range_json(*r)).collect::<Vec<_>>() })
@@ -820,8 +1115,14 @@ impl Meetings {
             let open = m.status == Status::Proposed && m.end_ms > now;
             let mut v = Self::who_json(&m.other(me), names);
             v["id"] = id_hex(&m.id).into();
-            v["you"] = if m.requester == *me { "requester" } else { "invitee" }.into();
-            (v["start_ms"], v["end_ms"], v["status"]) = (m.start_ms.into(), m.end_ms.into(), m.shown(now).into());
+            v["you"] = if m.requester == *me {
+                "requester"
+            } else {
+                "invitee"
+            }
+            .into();
+            (v["start_ms"], v["end_ms"], v["status"]) =
+                (m.start_ms.into(), m.end_ms.into(), m.shown(now).into());
             v["cancelled_by_you"] = (m.cancelled_by == Some(*me)).into();
             v["signed"] = m.accept.is_some().into();
             v["desc"] = m.desc.as_str().into();
@@ -835,10 +1136,22 @@ impl Meetings {
                 })
                 .collect();
             // Our own answer, for an invitee: it says whether to show Accept and Decline, or Leave.
-            v["my_answer"] = if m.requester == *me { Value::Null } else { json!(m.answer(me)) };
-            v["log"] = m.steps().iter().map(|s| Self::step_json(s, me, names)).collect();
+            v["my_answer"] = if m.requester == *me {
+                Value::Null
+            } else {
+                json!(m.answer(me))
+            };
+            v["log"] = m
+                .steps()
+                .iter()
+                .map(|s| Self::step_json(s, me, names))
+                .collect();
             // A proposal that waits for us (or for them) shows what it runs into in our calendar.
-            v["clashes"] = if open { self.clashes_json(me, &self.clashes(me, None, m.range(), Some(&m.id)), names) } else { Value::Null };
+            v["clashes"] = if open {
+                self.clashes_json(me, &self.clashes(me, None, m.range(), Some(&m.id)), names)
+            } else {
+                Value::Null
+            };
             v
         });
         json!({
@@ -851,12 +1164,23 @@ impl Meetings {
 
     /// The free/busy view for a proposal to `other`: our ranges, theirs when they share, and the slots.
     #[must_use]
-    pub fn slots_json(&self, me: &Key, other: &Key, from_ms: u64, len_ms: u64, names: &BTreeMap<Key, String>, now: u64) -> Value {
-        let slots = self.slots(me, other, from_ms, len_ms, 7 * 48).into_iter().map(|s| {
-            let mut v = Self::range_json(s.range);
-            (v["mine"], v["theirs"]) = (s.mine.into(), s.theirs.into());
-            v
-        });
+    pub fn slots_json(
+        &self,
+        me: &Key,
+        other: &Key,
+        from_ms: u64,
+        len_ms: u64,
+        names: &BTreeMap<Key, String>,
+        now: u64,
+    ) -> Value {
+        let slots = self
+            .slots(me, other, from_ms, len_ms, 7 * 48)
+            .into_iter()
+            .map(|s| {
+                let mut v = Self::range_json(s.range);
+                (v["mine"], v["theirs"]) = (s.mine.into(), s.theirs.into());
+                v
+            });
         let mine = self.busy_meetings(me).filter(|m| m.end_ms > now).map(|m| {
             let mut v = Self::range_json(m.range());
             v["name"] = json!(names.get(&m.other(me)));
@@ -886,7 +1210,13 @@ mod tests {
 
     impl Person {
         fn new(seed: u8) -> Person {
-            Person { key: SigningKey::from_bytes(&[seed; 32]), m: Meetings { site: SITE, ..Meetings::default() } }
+            Person {
+                key: SigningKey::from_bytes(&[seed; 32]),
+                m: Meetings {
+                    site: SITE,
+                    ..Meetings::default()
+                },
+            }
         }
 
         fn pk(&self) -> Key {
@@ -899,11 +1229,19 @@ mod tests {
         }
 
         /// `deliver` when `to` gets the messages at `at` (its own clock).
-        fn deliver_at(&self, out: Vec<Vec<u8>>, to: &mut Person, members: &[Key], at: u64) -> Vec<Vec<u8>> {
+        fn deliver_at(
+            &self,
+            out: Vec<Vec<u8>>,
+            to: &mut Person,
+            members: &[Key],
+            at: u64,
+        ) -> Vec<Vec<u8>> {
             let mut back = vec![];
             for w in out {
                 match Wire::decode(&w) {
-                    Some(Wire::Meet(b)) => back.extend(to.m.on_meet(&to.key, &SITE, &b, members, at)),
+                    Some(Wire::Meet(b)) => {
+                        back.extend(to.m.on_meet(&to.key, &SITE, &b, members, at))
+                    }
                     Some(Wire::Busy(b)) => {
                         to.m.on_busy(&SITE, &b, members);
                     }
@@ -921,7 +1259,8 @@ mod tests {
     }
 
     fn propose(a: &mut Person, b: &Person, start: u64) -> (Key, Vec<Vec<u8>>) {
-        a.m.propose(&a.key, &SITE, &[b.pk()], (start, start + HOUR), "", NOW).unwrap()
+        a.m.propose(&a.key, &SITE, &[b.pk()], (start, start + HOUR), "", NOW)
+            .unwrap()
     }
 
     #[test]
@@ -930,17 +1269,24 @@ mod tests {
         let (id, out) = propose(&mut a, &b, NOW + 2 * HOUR);
         assert_eq!(a.m.find(&id).unwrap().status, Status::Proposed);
         // our own proposal makes us busy at once; the summary goes out with it
-        assert_eq!(a.m.my_ranges(&a.pk(), NOW), vec![(NOW + 2 * HOUR, NOW + 3 * HOUR)]);
+        assert_eq!(
+            a.m.my_ranges(&a.pk(), NOW),
+            vec![(NOW + 2 * HOUR, NOW + 3 * HOUR)]
+        );
         a.deliver(out, &mut b, &members);
         assert_eq!(b.m.find(&id).unwrap().status, Status::Proposed);
-        assert!(b.m.my_ranges(&b.pk(), NOW).is_empty(), "a request does not make the invitee busy");
+        assert!(
+            b.m.my_ranges(&b.pk(), NOW).is_empty(),
+            "a request does not make the invitee busy"
+        );
         let out = b.m.answer(&b.key, &SITE, &id, Act::Accept, NOW).unwrap();
         b.deliver(out, &mut a, &members);
         for p in [&a, &b] {
             assert_eq!(p.m.find(&id).unwrap().status, Status::Confirmed);
         }
         // the proof: a signed accept of the invitee that anyone can check
-        let proof: Msg = postcard::from_bytes(a.m.find(&id).unwrap().accept.as_ref().unwrap()).unwrap();
+        let proof: Msg =
+            postcard::from_bytes(a.m.find(&id).unwrap().accept.as_ref().unwrap()).unwrap();
         assert!(proof.check(MEET_DOMAIN, &SITE, &b.pk()));
         assert_eq!(proof.body.kind, Kind::Accept { id });
     }
@@ -950,11 +1296,20 @@ mod tests {
         let (mut a, b, _) = pair();
         let start = NOW + 2 * HOUR;
         let (first, _) = propose(&mut a, &b, start);
-        let c = a.m.clashes(&a.pk(), None, (start + HOUR / 2, start + HOUR + HOUR / 2), None);
+        let c = a.m.clashes(
+            &a.pk(),
+            None,
+            (start + HOUR / 2, start + HOUR + HOUR / 2),
+            None,
+        );
         assert_eq!(c.mine.len(), 1);
         assert_eq!(c.mine[0].id, first);
         // a slot that begins when a meeting ends is free
-        assert!(a.m.clashes(&a.pk(), None, (start + HOUR, start + 2 * HOUR), None).mine.is_empty());
+        assert!(a
+            .m
+            .clashes(&a.pk(), None, (start + HOUR, start + 2 * HOUR), None)
+            .mine
+            .is_empty());
         // an overlapping time is allowed
         let (second, _) = propose(&mut a, &b, start + HOUR / 2);
         assert_ne!(first, second);
@@ -970,13 +1325,21 @@ mod tests {
         let slots = a.m.slots(&a.pk(), &b.pk(), NOW, HOUR, 48);
         let at = |s: u64| slots.iter().find(|x| x.range.0 == s).unwrap();
         assert!(at(start).theirs && !at(start).mine);
-        assert!(!at(start + HOUR).theirs, "a slot that begins when the other meeting ends is free");
-        assert!(at(start - HOUR / 2).theirs, "half an hour of overlap counts");
+        assert!(
+            !at(start + HOUR).theirs,
+            "a slot that begins when the other meeting ends is free"
+        );
+        assert!(
+            at(start - HOUR / 2).theirs,
+            "half an hour of overlap counts"
+        );
         // b stops sharing: a sees no ranges, not an empty calendar
         let off = b.m.set_prefs(&b.key, false, 10, NOW + 1);
         b.deliver(off, &mut a, &members);
         assert!(a.m.peer_ranges(&b.pk()).is_none());
-        assert!(a.m.slots_json(&a.pk(), &b.pk(), NOW, HOUR, &BTreeMap::new(), NOW)["shared"] == false);
+        assert!(
+            a.m.slots_json(&a.pk(), &b.pk(), NOW, HOUR, &BTreeMap::new(), NOW)["shared"] == false
+        );
     }
 
     #[test]
@@ -984,10 +1347,13 @@ mod tests {
         let (mut a, mut b, members) = pair();
         let min = 60_000;
         let to = [b.pk()];
-        let try_range = |a: &mut Person, r: Range| a.m.propose(&a.key, &SITE, &to, r, "", NOW).map(|_| ());
+        let try_range =
+            |a: &mut Person, r: Range| a.m.propose(&a.key, &SITE, &to, r, "", NOW).map(|_| ());
         // An odd start (not on the half hour) and a custom length of 45 minutes pass.
         let (start, end) = (NOW + 7 * min, NOW + 52 * min);
-        let (id, out) = a.m.propose(&a.key, &SITE, &[b.pk()], (start, end), "", NOW).unwrap();
+        let (id, out) =
+            a.m.propose(&a.key, &SITE, &[b.pk()], (start, end), "", NOW)
+                .unwrap();
         a.deliver(out, &mut b, &members);
         // The invitee learns the start and end from the proposal itself.
         assert_eq!(b.m.find(&id).unwrap().range(), (start, end));
@@ -998,17 +1364,27 @@ mod tests {
         assert!(try_range(&mut a, (NOW + HOUR, NOW + HOUR)).is_err());
         assert!(try_range(&mut a, (NOW + 2 * HOUR, NOW + HOUR)).is_err());
         assert!(try_range(&mut a, (NOW - min, NOW + HOUR)).is_err());
-        assert!(check_len_ms(4 * min).is_err() && check_len_ms(481 * min).is_err() && check_len_ms(45 * min) == Ok(45 * min));
+        assert!(
+            check_len_ms(4 * min).is_err()
+                && check_len_ms(481 * min).is_err()
+                && check_len_ms(45 * min) == Ok(45 * min)
+        );
     }
 
     #[test]
     fn a_custom_reminder_lead_is_kept_zero_means_none_and_too_long_is_refused() {
         let mut a = Person::new(1);
         a.m.set_prefs(&a.key, true, 45, NOW);
-        assert_eq!(a.m.list_json(&a.pk(), &BTreeMap::new(), NOW)["lead_min"], 45);
+        assert_eq!(
+            a.m.list_json(&a.pk(), &BTreeMap::new(), NOW)["lead_min"],
+            45
+        );
         a.m.set_prefs(&a.key, true, 0, NOW);
         assert_eq!(a.m.list_json(&a.pk(), &BTreeMap::new(), NOW)["lead_min"], 0);
-        assert!(check_lead_min(MAX_LEAD_MIN + 1).is_err() && check_lead_min(MAX_LEAD_MIN) == Ok(MAX_LEAD_MIN));
+        assert!(
+            check_lead_min(MAX_LEAD_MIN + 1).is_err()
+                && check_lead_min(MAX_LEAD_MIN) == Ok(MAX_LEAD_MIN)
+        );
     }
 
     #[test]
@@ -1042,7 +1418,17 @@ mod tests {
         assert!(b.m.answer(&b.key, &SITE, &id, Act::Accept, late).is_err());
         assert_eq!(b.m.find(&id).unwrap().shown(late), "unaccepted");
         assert_eq!(b.m.find(&id).unwrap().shown(NOW), "proposed");
-        assert!(a.m.propose(&a.key, &SITE, &[b.pk()], (NOW - 2 * HOUR, NOW - HOUR), "", NOW).is_err());
+        assert!(a
+            .m
+            .propose(
+                &a.key,
+                &SITE,
+                &[b.pk()],
+                (NOW - 2 * HOUR, NOW - HOUR),
+                "",
+                NOW
+            )
+            .is_err());
     }
 
     #[test]
@@ -1051,7 +1437,17 @@ mod tests {
         let mut c = Person::new(3);
         let (id, out) = propose(&mut a, &b, NOW + 2 * HOUR);
         // c is no member (not in the list): the message is dropped even with a good signature
-        let (_, wire) = Meetings::sealed(&c.key, &SITE, b.pk(), Kind::Propose { id: [9; 32], start_ms: NOW + HOUR, end_ms: NOW + 2 * HOUR }).unwrap();
+        let (_, wire) = Meetings::sealed(
+            &c.key,
+            &SITE,
+            b.pk(),
+            Kind::Propose {
+                id: [9; 32],
+                start_ms: NOW + HOUR,
+                end_ms: NOW + 2 * HOUR,
+            },
+        )
+        .unwrap();
         c.deliver(vec![wire], &mut b, &members);
         assert!(b.m.list.is_empty());
         // only the addressee can open it
@@ -1060,15 +1456,52 @@ mod tests {
         assert!(c.m.list.is_empty());
         a.deliver(out, &mut b, &members);
         // c cannot accept for b: a message of c about this id is refused by the owner check
-        let msg = Signed::new(&c.key, MEET_DOMAIN, &SITE, Body { from: c.pk(), to: a.pk(), kind: Kind::Accept { id } });
+        let msg = Signed::new(
+            &c.key,
+            MEET_DOMAIN,
+            &SITE,
+            Body {
+                from: c.pk(),
+                to: a.pk(),
+                kind: Kind::Accept { id },
+            },
+        );
         assert!(a.m.apply(&msg, NOW).is_err());
         // a message signed with another key than `from` is dropped
-        let mut forged = Signed::new(&c.key, MEET_DOMAIN, &SITE, Body { from: b.pk(), to: a.pk(), kind: Kind::Accept { id } });
+        let mut forged = Signed::new(
+            &c.key,
+            MEET_DOMAIN,
+            &SITE,
+            Body {
+                from: b.pk(),
+                to: a.pk(),
+                kind: Kind::Accept { id },
+            },
+        );
         assert!(!forged.check(MEET_DOMAIN, &SITE, &b.pk()));
         forged.sig = vec![0; 3];
         assert!(!forged.check(MEET_DOMAIN, &SITE, &b.pk()));
         // a repeat of a proposal is ignored
-        assert!(a.m.apply(&Signed::new(&a.key, MEET_DOMAIN, &SITE, Body { from: a.pk(), to: b.pk(), kind: Kind::Propose { id, start_ms: 1, end_ms: 2 } }), NOW).is_err());
+        assert!(a
+            .m
+            .apply(
+                &Signed::new(
+                    &a.key,
+                    MEET_DOMAIN,
+                    &SITE,
+                    Body {
+                        from: a.pk(),
+                        to: b.pk(),
+                        kind: Kind::Propose {
+                            id,
+                            start_ms: 1,
+                            end_ms: 2
+                        }
+                    }
+                ),
+                NOW
+            )
+            .is_err());
     }
 
     #[test]
@@ -1102,7 +1535,11 @@ mod tests {
         assert_eq!(b.m.find(&id).unwrap().status, Status::Proposed);
         a.deliver(again, &mut b, &members);
         assert_eq!(b.m.list.len(), 1);
-        assert_eq!(a.m.resend(&a.key, &SITE, NOW + 3 * HOUR).len(), 1, "a meeting that is over is not repeated");
+        assert_eq!(
+            a.m.resend(&a.key, &SITE, NOW + 3 * HOUR).len(),
+            1,
+            "a meeting that is over is not repeated"
+        );
     }
 
     #[test]
@@ -1112,63 +1549,146 @@ mod tests {
         let (mut a, b, _) = pair();
         a.m = Meetings::load(&dir, SITE);
         let (id, _) = propose(&mut a, &b, NOW + 2 * HOUR);
-        assert_eq!(Meetings::load(&dir, SITE).find(&id).unwrap().status, Status::Proposed, "survives a restart");
+        assert_eq!(
+            Meetings::load(&dir, SITE).find(&id).unwrap().status,
+            Status::Proposed,
+            "survives a restart"
+        );
         let blob = a.m.backup_bytes(&a.key);
-        assert!(!String::from_utf8_lossy(&blob).contains("proposed"), "the backup is encrypted");
+        assert!(
+            !String::from_utf8_lossy(&blob).contains("proposed"),
+            "the backup is encrypted"
+        );
         let mut fresh = Meetings::load(&dir.join("new-device"), SITE);
-        assert!(fresh.restore(&b.key, &blob).is_err(), "another key cannot read it");
+        assert!(
+            fresh.restore(&b.key, &blob).is_err(),
+            "another key cannot read it"
+        );
         assert_eq!(fresh.restore(&a.key, &blob), Ok(1));
-        assert_eq!(fresh.restore(&a.key, &blob), Ok(0), "a second restore adds nothing");
+        assert_eq!(
+            fresh.restore(&a.key, &blob),
+            Ok(0),
+            "a second restore adds nothing"
+        );
         assert_eq!(fresh.find(&id).unwrap(), a.m.find(&id).unwrap());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The proposal as `to` receives it, and how the meeting looks in its list JSON.
     fn row(p: &Person, id: &Key) -> Value {
-        p.m.list_json(&p.pk(), &BTreeMap::new(), NOW)["meetings"].as_array().unwrap().iter().find(|r| r["id"] == id_hex(id)).unwrap().clone()
+        p.m.list_json(&p.pk(), &BTreeMap::new(), NOW)["meetings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == id_hex(id))
+            .unwrap()
+            .clone()
     }
 
     #[test]
     fn a_description_is_checked_travels_in_the_proposal_and_shows_on_both_sides() {
         let (mut a, mut b, members) = pair();
-        for bad in ["x".repeat(MAX_DESC_CHARS + 1), "two\nlines".into(), "bell\u{7}".into(), "é".repeat(MAX_DESC_BYTES / 2 + 1)] {
+        for bad in [
+            "x".repeat(MAX_DESC_CHARS + 1),
+            "two\nlines".into(),
+            "bell\u{7}".into(),
+            "é".repeat(MAX_DESC_BYTES / 2 + 1),
+        ] {
             assert!(check_desc(&bad).is_err(), "{bad:?}");
         }
         assert_eq!(check_desc("  Plan the visit  "), Ok("Plan the visit"));
         assert!(check_desc(&"x".repeat(MAX_DESC_CHARS)).is_ok() && check_desc("").is_ok());
         let range = (NOW + 2 * HOUR, NOW + 3 * HOUR);
-        assert!(a.m.propose(&a.key, &SITE, &[b.pk()], range, "bad\ttab", NOW).is_err());
+        assert!(a
+            .m
+            .propose(&a.key, &SITE, &[b.pk()], range, "bad\ttab", NOW)
+            .is_err());
         assert!(a.m.list.is_empty(), "a refused description saves nothing");
         // the longest allowed text still fits one sealed message
-        let (id, out) = a.m.propose(&a.key, &SITE, &[b.pk()], range, &"x".repeat(MAX_DESC_CHARS), NOW).unwrap();
-        assert!(matches!(Wire::decode(&out[0]), Some(Wire::Meet(_))), "the wire check accepts the longest text");
+        let (id, out) =
+            a.m.propose(
+                &a.key,
+                &SITE,
+                &[b.pk()],
+                range,
+                &"x".repeat(MAX_DESC_CHARS),
+                NOW,
+            )
+            .unwrap();
+        assert!(
+            matches!(Wire::decode(&out[0]), Some(Wire::Meet(_))),
+            "the wire check accepts the longest text"
+        );
         a.deliver(out, &mut b, &members);
         for p in [&a, &b] {
             assert_eq!(row(p, &id)["desc"], "x".repeat(MAX_DESC_CHARS));
         }
         // a repeat keeps the description; a proposal without one stays the old plain kind
-        assert!(a.m.resend(&a.key, &SITE, NOW).iter().any(|w| matches!(Wire::decode(w), Some(Wire::Meet(_)))));
-        assert_eq!(Kind::propose([1; 32], 1, 2, "", &[[8; 32]]), Kind::Propose { id: [1; 32], start_ms: 1, end_ms: 2 });
+        assert!(a
+            .m
+            .resend(&a.key, &SITE, NOW)
+            .iter()
+            .any(|w| matches!(Wire::decode(w), Some(Wire::Meet(_)))));
+        assert_eq!(
+            Kind::propose([1; 32], 1, 2, "", &[[8; 32]]),
+            Kind::Propose {
+                id: [1; 32],
+                start_ms: 1,
+                end_ms: 2
+            }
+        );
         // a received proposal with a bad description is refused too
-        let bad = Signed::new(&a.key, MEET_DOMAIN, &SITE, Body { from: a.pk(), to: b.pk(), kind: Kind::propose([5; 32], 1, 2, "a\nb", &[b.pk()]) });
+        let bad = Signed::new(
+            &a.key,
+            MEET_DOMAIN,
+            &SITE,
+            Body {
+                from: a.pk(),
+                to: b.pk(),
+                kind: Kind::propose([5; 32], 1, 2, "a\nb", &[b.pk()]),
+            },
+        );
         assert!(b.m.apply(&bad, NOW).is_err());
     }
 
     #[test]
     fn an_old_message_and_an_old_row_still_read_and_show_who_did_what() {
         // postcard writes the variant number first: the old kinds keep theirs, so an older message reads the same
-        let old = postcard::to_allocvec(&Kind::Propose { id: [3; 32], start_ms: 5, end_ms: 6 }).unwrap();
-        assert_eq!(postcard::from_bytes::<Kind>(&old), Ok(Kind::Propose { id: [3; 32], start_ms: 5, end_ms: 6 }));
+        let old = postcard::to_allocvec(&Kind::Propose {
+            id: [3; 32],
+            start_ms: 5,
+            end_ms: 6,
+        })
+        .unwrap();
+        assert_eq!(
+            postcard::from_bytes::<Kind>(&old),
+            Ok(Kind::Propose {
+                id: [3; 32],
+                start_ms: 5,
+                end_ms: 6
+            })
+        );
         assert_eq!(old[0], 0);
-        assert_eq!(postcard::to_allocvec(&Kind::Cancel { id: [3; 32] }).unwrap()[0], 3);
+        assert_eq!(
+            postcard::to_allocvec(&Kind::Cancel { id: [3; 32] }).unwrap()[0],
+            3
+        );
         // a row from before `desc` and `log` existed loads, and its history follows from the status
         let (mut a, b, _) = pair();
         let (id, _) = propose(&mut a, &b, NOW + 2 * HOUR);
         let mut v = serde_json::to_value(&a.m.list[0]).unwrap();
-        v.as_object_mut().unwrap().retain(|k, _| !["desc", "log"].contains(&k.as_str()));
+        v.as_object_mut()
+            .unwrap()
+            .retain(|k, _| !["desc", "log"].contains(&k.as_str()));
         let row: Meeting = serde_json::from_value(v).unwrap();
         assert_eq!((row.desc.as_str(), row.log.len()), ("", 0));
-        assert_eq!(row.steps().iter().map(|s| (s.did, s.who, s.at_ms)).collect::<Vec<_>>(), vec![(Did::Proposed, a.pk(), 0)]);
+        assert_eq!(
+            row.steps()
+                .iter()
+                .map(|s| (s.did, s.who, s.at_ms))
+                .collect::<Vec<_>>(),
+            vec![(Did::Proposed, a.pk(), 0)]
+        );
         assert_eq!(a.m.find(&id).unwrap().steps().len(), 1);
     }
 
@@ -1177,24 +1697,51 @@ mod tests {
         let (mut a, mut b, members) = pair();
         let (id, out) = propose(&mut a, &b, NOW + 2 * HOUR);
         a.deliver(out, &mut b, &members);
-        let out = b.m.answer(&b.key, &SITE, &id, Act::Accept, NOW + 5).unwrap();
+        let out =
+            b.m.answer(&b.key, &SITE, &id, Act::Accept, NOW + 5)
+                .unwrap();
         b.deliver_at(out, &mut a, &members, NOW + 5);
-        let out = b.m.answer(&b.key, &SITE, &id, Act::Cancel, NOW + 9).unwrap();
+        let out =
+            b.m.answer(&b.key, &SITE, &id, Act::Cancel, NOW + 9)
+                .unwrap();
         b.deliver_at(out, &mut a, &members, NOW + 9);
-        let want = vec![(a.pk(), Did::Proposed, NOW), (b.pk(), Did::Accepted, NOW + 5), (b.pk(), Did::Cancelled, NOW + 9)];
+        let want = vec![
+            (a.pk(), Did::Proposed, NOW),
+            (b.pk(), Did::Accepted, NOW + 5),
+            (b.pk(), Did::Cancelled, NOW + 9),
+        ];
         for p in [&a, &b] {
-            let got: Vec<_> = p.m.find(&id).unwrap().log.iter().map(|s| (s.who, s.did, s.at_ms)).collect();
+            let got: Vec<_> =
+                p.m.find(&id)
+                    .unwrap()
+                    .log
+                    .iter()
+                    .map(|s| (s.who, s.did, s.at_ms))
+                    .collect();
             assert_eq!(got, want);
             let log = &row(p, &id)["log"];
-            assert_eq!((log[2]["did"].as_str(), log[2]["you"].as_bool()), (Some("cancelled"), Some(p.pk() == b.pk())));
+            assert_eq!(
+                (log[2]["did"].as_str(), log[2]["you"].as_bool()),
+                (Some("cancelled"), Some(p.pk() == b.pk()))
+            );
         }
         // a decline, and a repeat of the same message, add one entry
         let (id, out) = propose(&mut a, &b, NOW + 5 * HOUR);
         a.deliver(out, &mut b, &members);
-        let out = b.m.answer(&b.key, &SITE, &id, Act::Decline, NOW + 3).unwrap();
+        let out =
+            b.m.answer(&b.key, &SITE, &id, Act::Decline, NOW + 3)
+                .unwrap();
         b.deliver(out.clone(), &mut a, &members);
         b.deliver(out, &mut a, &members);
-        assert_eq!(a.m.find(&id).unwrap().log.iter().map(|s| (s.who, s.did)).collect::<Vec<_>>(), vec![(a.pk(), Did::Proposed), (b.pk(), Did::Declined)]);
+        assert_eq!(
+            a.m.find(&id)
+                .unwrap()
+                .log
+                .iter()
+                .map(|s| (s.who, s.did))
+                .collect::<Vec<_>>(),
+            vec![(a.pk(), Did::Proposed), (b.pk(), Did::Declined)]
+        );
     }
 
     // ---- meetings with several invitees ----
@@ -1229,14 +1776,20 @@ mod tests {
         p.m.answer(&p.key, &SITE, id, act, NOW)
     }
 
-    fn propose_to(p: &mut Person, to: &[Key], range: Range, desc: &str) -> Result<(Key, Vec<Vec<u8>>), String> {
+    fn propose_to(
+        p: &mut Person,
+        to: &[Key],
+        range: Range,
+        desc: &str,
+    ) -> Result<(Key, Vec<Vec<u8>>), String> {
         p.m.propose(&p.key, &SITE, to, range, desc, NOW)
     }
 
     /// The organizer proposes to everybody else.
     fn propose_all(all: &mut [Person], members: &[Key], desc: &str) -> Key {
         let to = &members[1..];
-        let (id, out) = propose_to(&mut all[0], to, (NOW + 2 * HOUR, NOW + 3 * HOUR), desc).unwrap();
+        let (id, out) =
+            propose_to(&mut all[0], to, (NOW + 2 * HOUR, NOW + 3 * HOUR), desc).unwrap();
         spread(all, 0, &out, members);
         id
     }
@@ -1273,7 +1826,10 @@ mod tests {
             let m = p.m.find(&id).unwrap();
             assert_eq!(m.requester, members[0]);
             assert_eq!(m.invited().copied().collect::<Vec<_>>(), members[1..]);
-            assert_eq!((m.status, m.desc.as_str()), (Status::Proposed, "Plan the visit"));
+            assert_eq!(
+                (m.status, m.desc.as_str()),
+                (Status::Proposed, "Plan the visit")
+            );
         }
         // only the organizer is busy while nobody has answered
         assert_eq!(all[0].m.my_ranges(&members[0], NOW).len(), 1);
@@ -1282,9 +1838,16 @@ mod tests {
         // one accepted, two still pending: not confirmed; the accepter is busy; the others see the accept
         assert_eq!(status_of(&all, &id), vec![Status::Proposed; 4]);
         assert_eq!(all[1].m.my_ranges(&members[1], NOW).len(), 1);
-        assert_eq!(all[2].m.find(&id).unwrap().answer(&members[1]), Answer::Accepted);
+        assert_eq!(
+            all[2].m.find(&id).unwrap().answer(&members[1]),
+            Answer::Accepted
+        );
         act(&mut all, 2, &id, Act::Decline, &members);
-        assert_eq!(status_of(&all, &id), vec![Status::Proposed; 4], "one is still pending");
+        assert_eq!(
+            status_of(&all, &id),
+            vec![Status::Proposed; 4],
+            "one is still pending"
+        );
         act(&mut all, 3, &id, Act::Accept, &members);
         assert_eq!(status_of(&all, &id), vec![Status::Confirmed; 4]);
         // the decliner is not busy even though the meeting is confirmed
@@ -1292,12 +1855,31 @@ mod tests {
         assert_eq!(all[3].m.my_ranges(&members[3], NOW).len(), 1);
         // each accept is a signed proof of its person
         let m = all[0].m.find(&id).unwrap();
-        let from: Vec<Key> = m.accept.iter().chain(&m.later_accepts).map(|b| postcard::from_bytes::<Msg>(b).unwrap()).inspect(|p| assert!(p.check(MEET_DOMAIN, &SITE, &p.body.from))).map(|p| p.body.from).collect();
+        let from: Vec<Key> = m
+            .accept
+            .iter()
+            .chain(&m.later_accepts)
+            .map(|b| postcard::from_bytes::<Msg>(b).unwrap())
+            .inspect(|p| assert!(p.check(MEET_DOMAIN, &SITE, &p.body.from)))
+            .map(|p| p.body.from)
+            .collect();
         assert_eq!(from, vec![members[1], members[3]]);
         // the JSON gives each person's state
         let r = row(&all[2], &id);
-        let states: Vec<_> = r["invitees"].as_array().unwrap().iter().map(|i| i["state"].as_str().unwrap()).collect();
-        assert_eq!((states, r["my_answer"].as_str(), r["status"].as_str()), (vec!["accepted", "declined", "accepted"], Some("declined"), Some("confirmed")));
+        let states: Vec<_> = r["invitees"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["state"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            (states, r["my_answer"].as_str(), r["status"].as_str()),
+            (
+                vec!["accepted", "declined", "accepted"],
+                Some("declined"),
+                Some("confirmed")
+            )
+        );
         // the organizer withdraws the meeting for everybody
         act(&mut all, 0, &id, Act::Cancel, &members);
         assert_eq!(status_of(&all, &id), vec![Status::Cancelled; 4]);
@@ -1313,7 +1895,10 @@ mod tests {
         act(&mut all, 2, &id, Act::Decline, &members);
         assert_eq!(status_of(&all, &id), vec![Status::Declined; 3]);
         assert!(all[0].m.my_ranges(&members[0], NOW).is_empty());
-        assert!(try_act(&mut all[1], &id, Act::Accept).is_err(), "a declined meeting cannot be accepted");
+        assert!(
+            try_act(&mut all[1], &id, Act::Accept).is_err(),
+            "a declined meeting cannot be accepted"
+        );
     }
 
     #[test]
@@ -1327,18 +1912,46 @@ mod tests {
         act(&mut all, 1, &id, Act::Cancel, &members);
         for p in &all {
             let m = p.m.find(&id).unwrap();
-            assert_eq!((m.status, m.answer(&members[1]), m.answer(&members[2])), (Status::Confirmed, Answer::Left, Answer::Accepted));
+            assert_eq!(
+                (m.status, m.answer(&members[1]), m.answer(&members[2])),
+                (Status::Confirmed, Answer::Left, Answer::Accepted)
+            );
         }
-        assert!(all[1].m.my_ranges(&members[1], NOW).is_empty() && !all[2].m.my_ranges(&members[2], NOW).is_empty());
-        assert!(all[0].m.my_ranges(&members[0], NOW).len() == 1, "the organizer stays busy");
-        let log: Vec<_> = all[2].m.find(&id).unwrap().log.iter().map(|s| (s.who, s.did)).collect();
-        assert_eq!(log, vec![(members[0], Did::Proposed), (members[1], Did::Accepted), (members[2], Did::Accepted), (members[1], Did::Cancelled)]);
+        assert!(
+            all[1].m.my_ranges(&members[1], NOW).is_empty()
+                && !all[2].m.my_ranges(&members[2], NOW).is_empty()
+        );
+        assert!(
+            all[0].m.my_ranges(&members[0], NOW).len() == 1,
+            "the organizer stays busy"
+        );
+        let log: Vec<_> = all[2]
+            .m
+            .find(&id)
+            .unwrap()
+            .log
+            .iter()
+            .map(|s| (s.who, s.did))
+            .collect();
+        assert_eq!(
+            log,
+            vec![
+                (members[0], Did::Proposed),
+                (members[1], Did::Accepted),
+                (members[2], Did::Accepted),
+                (members[1], Did::Cancelled)
+            ]
+        );
         // the last one leaves too: nobody is left, the meeting is cancelled
         act(&mut all, 2, &id, Act::Cancel, &members);
         assert_eq!(status_of(&all, &id), vec![Status::Cancelled; 3]);
         // a repeat of the leave changes nothing
         let again = all[1].m.resend(&all[1].key, &SITE, NOW);
-        assert_eq!(again.len(), 3, "a leave to the organizer and the other invitee, and the summary");
+        assert_eq!(
+            again.len(),
+            3,
+            "a leave to the organizer and the other invitee, and the summary"
+        );
         spread(&mut all, 1, &again, &members);
         assert_eq!(all[0].m.find(&id).unwrap().log.len(), 5);
     }
@@ -1349,24 +1962,71 @@ mod tests {
         let id = propose_all(&mut all, &members, "");
         act(&mut all, 1, &id, Act::Accept, &members);
         let again = all[0].m.resend(&all[0].key, &SITE, NOW);
-        assert_eq!(again.len(), 2, "one proposal for the one who is pending, and the summary");
-        assert_eq!(all[0].m.find(&id).unwrap().last_act(&members[0]).map(|(_, to)| to), Some(vec![members[2]]));
+        assert_eq!(
+            again.len(),
+            2,
+            "one proposal for the one who is pending, and the summary"
+        );
+        assert_eq!(
+            all[0]
+                .m
+                .find(&id)
+                .unwrap()
+                .last_act(&members[0])
+                .map(|(_, to)| to),
+            Some(vec![members[2]])
+        );
     }
 
     #[test]
     fn a_bad_group_proposal_is_refused() {
         let (mut all, members) = crowd(3);
         let (a, b, c) = (members[0], members[1], members[2]);
-        let group = |from: &Person, to: Key, invitees: Vec<Key>| Signed::new(&from.key, MEET_DOMAIN, &SITE, Body { from: from.pk(), to, kind: Kind::ProposeGroup { id: [5; 32], start_ms: 1, end_ms: 2, desc: String::new(), invitees } });
+        let group = |from: &Person, to: Key, invitees: Vec<Key>| {
+            Signed::new(
+                &from.key,
+                MEET_DOMAIN,
+                &SITE,
+                Body {
+                    from: from.pk(),
+                    to,
+                    kind: Kind::ProposeGroup {
+                        id: [5; 32],
+                        start_ms: 1,
+                        end_ms: 2,
+                        desc: String::new(),
+                        invitees,
+                    },
+                },
+            )
+        };
         let ok = group(&all[0], b, vec![b, c]);
         assert!(all[1].m.apply(&ok, NOW).is_ok());
-        for (to, list) in [(b, vec![b]), (b, vec![b, b]), (b, vec![a, b]), (members[3], vec![b, c]), (b, (0..9).map(|i| [i; 32]).chain([b]).collect())] {
+        for (to, list) in [
+            (b, vec![b]),
+            (b, vec![b, b]),
+            (b, vec![a, b]),
+            (members[3], vec![b, c]),
+            (b, (0..9).map(|i| [i; 32]).chain([b]).collect()),
+        ] {
             let (mut fresh, msg) = (Person::new(9), group(&all[0], to, list.clone()));
             assert!(fresh.m.apply(&msg, NOW).is_err(), "{list:?}");
         }
         // somebody who is no member of the site cannot be invited
         let stranger = [99; 32];
-        let (_, wire) = Meetings::sealed(&all[0].key, &SITE, c, Kind::ProposeGroup { id: [6; 32], start_ms: NOW + HOUR, end_ms: NOW + 2 * HOUR, desc: String::new(), invitees: vec![c, stranger] }).unwrap();
+        let (_, wire) = Meetings::sealed(
+            &all[0].key,
+            &SITE,
+            c,
+            Kind::ProposeGroup {
+                id: [6; 32],
+                start_ms: NOW + HOUR,
+                end_ms: NOW + 2 * HOUR,
+                desc: String::new(),
+                invitees: vec![c, stranger],
+            },
+        )
+        .unwrap();
         spread(&mut all, 0, &[wire], &members);
         assert!(all[2].m.find(&[6; 32]).is_none());
         // the organizer's own checks: nobody, yourself, twice, and too many
@@ -1377,9 +2037,14 @@ mod tests {
             assert!(propose_to(&mut all[0], &bad, r, "").is_err(), "{bad:?}");
         }
         // the longest description with the most people still fits one sealed message
-        let eight: Vec<Key> = (50..50 + MAX_INVITEES as u8).map(|i| Person::new(i).pk()).collect();
+        let eight: Vec<Key> = (50..50 + MAX_INVITEES as u8)
+            .map(|i| Person::new(i).pk())
+            .collect();
         let (_, out) = propose_to(&mut all[0], &eight, r, &"é".repeat(MAX_DESC_BYTES / 2)).unwrap();
-        assert!(out.iter().take(MAX_INVITEES).all(|w| matches!(Wire::decode(w), Some(Wire::Meet(_)))));
+        assert!(out
+            .iter()
+            .take(MAX_INVITEES)
+            .all(|w| matches!(Wire::decode(w), Some(Wire::Meet(_)))));
     }
 
     #[test]
@@ -1387,17 +2052,41 @@ mod tests {
         let (mut a, b, _) = pair();
         let (id, _) = propose(&mut a, &b, NOW + 2 * HOUR);
         let mut v = serde_json::to_value(&a.m.list[0]).unwrap();
-        v.as_object_mut().unwrap().retain(|k, _| !["also", "later_accepts"].contains(&k.as_str()));
+        v.as_object_mut()
+            .unwrap()
+            .retain(|k, _| !["also", "later_accepts"].contains(&k.as_str()));
         a.m.list[0] = serde_json::from_value(v).unwrap();
         let r = row(&a, &id);
         assert_eq!(r["invitees"].as_array().unwrap().len(), 1);
-        assert_eq!((r["invitees"][0]["with"].as_str(), r["invitees"][0]["state"].as_str()), (Some(id_hex(&b.pk()).as_str()), Some("pending")));
+        assert_eq!(
+            (
+                r["invitees"][0]["with"].as_str(),
+                r["invitees"][0]["state"].as_str()
+            ),
+            (Some(id_hex(&b.pk()).as_str()), Some("pending"))
+        );
         assert_eq!(r["with"], id_hex(&b.pk()));
         // the old wire kinds keep their numbers, and the new kind comes after them
-        let new = Kind::ProposeGroup { id, start_ms: 1, end_ms: 2, desc: String::new(), invitees: vec![b.pk(), [3; 32]] };
+        let new = Kind::ProposeGroup {
+            id,
+            start_ms: 1,
+            end_ms: 2,
+            desc: String::new(),
+            invitees: vec![b.pk(), [3; 32]],
+        };
         assert_eq!(postcard::to_allocvec(&new).unwrap()[0], 5);
-        assert_eq!(postcard::from_bytes::<Kind>(&postcard::to_allocvec(&new).unwrap()), Ok(new));
-        assert_eq!(Kind::propose(id, 1, 2, "", &[b.pk()]), Kind::Propose { id, start_ms: 1, end_ms: 2 });
+        assert_eq!(
+            postcard::from_bytes::<Kind>(&postcard::to_allocvec(&new).unwrap()),
+            Ok(new)
+        );
+        assert_eq!(
+            Kind::propose(id, 1, 2, "", &[b.pk()]),
+            Kind::Propose {
+                id,
+                start_ms: 1,
+                end_ms: 2
+            }
+        );
         // an old confirmed row (no log, a signed accept) still counts b as accepted, busy, and able to leave
         let (mut c, mut d, members) = pair();
         let (id, out) = propose(&mut c, &d, NOW + 2 * HOUR);
@@ -1406,15 +2095,24 @@ mod tests {
         d.deliver(out, &mut c, &members);
         for p in [&mut c, &mut d] {
             let mut v = serde_json::to_value(&p.m.list[0]).unwrap();
-            v.as_object_mut().unwrap().retain(|k, _| !["also", "later_accepts", "log"].contains(&k.as_str()));
+            v.as_object_mut()
+                .unwrap()
+                .retain(|k, _| !["also", "later_accepts", "log"].contains(&k.as_str()));
             p.m.list[0] = serde_json::from_value(v).unwrap();
         }
         assert_eq!(d.m.find(&id).unwrap().answer(&d.pk()), Answer::Accepted);
         assert_eq!(d.m.my_ranges(&d.pk(), NOW).len(), 1);
         let out = d.m.answer(&d.key, &SITE, &id, Act::Cancel, NOW).unwrap();
         d.deliver(out, &mut c, &members);
-        assert_eq!((c.m.find(&id).unwrap().status, d.m.find(&id).unwrap().status), (Status::Cancelled, Status::Cancelled));
+        assert_eq!(
+            (c.m.find(&id).unwrap().status, d.m.find(&id).unwrap().status),
+            (Status::Cancelled, Status::Cancelled)
+        );
         let kinds: Vec<_> = c.m.find(&id).unwrap().log.iter().map(|s| s.did).collect();
-        assert_eq!(kinds, vec![Did::Proposed, Did::Accepted, Did::Cancelled], "the old history is kept when a new step is added");
+        assert_eq!(
+            kinds,
+            vec![Did::Proposed, Did::Accepted, Did::Cancelled],
+            "the old history is kept when a new step is added"
+        );
     }
 }

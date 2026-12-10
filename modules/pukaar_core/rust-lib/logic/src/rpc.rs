@@ -33,22 +33,30 @@ pub struct HttpRpc {
 #[cfg(feature = "http")]
 impl HttpRpc {
     pub fn new(url: &str) -> Self {
-        let cfg = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(5))).build();
-        HttpRpc { agent: cfg.into(), url: url.to_string() }
+        let cfg = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(5)))
+            .build();
+        HttpRpc {
+            agent: cfg.into(),
+            url: url.to_string(),
+        }
     }
 }
 
 #[cfg(feature = "http")]
 impl Rpc for HttpRpc {
     fn call(&self, method: &str, params: Value) -> Result<String, String> {
-        let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }).to_string();
+        let body =
+            json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }).to_string();
         let mut resp = self
             .agent
             .post(&self.url)
             .header("content-type", "application/json")
             .send(body)
             .map_err(|e| format!("{method}: {e}"))?;
-        resp.body_mut().read_to_string().map_err(|e| format!("{method}: {e}"))
+        resp.body_mut()
+            .read_to_string()
+            .map_err(|e| format!("{method}: {e}"))
     }
 }
 
@@ -62,7 +70,9 @@ fn result_of(text: &str) -> Result<Value, String> {
 }
 
 pub fn last_block(rpc: &dyn Rpc) -> Result<u64, String> {
-    result_of(&rpc.call("getLastBlockId", json!([]))?)?.as_u64().ok_or_else(|| "no block id in the response".to_string())
+    result_of(&rpc.call("getLastBlockId", json!([]))?)?
+        .as_u64()
+        .ok_or_else(|| "no block id in the response".to_string())
 }
 
 /// The zone of the chain (`getZoneId`, LEZ v0.4.1): 32 bytes that every signature is bound to, so a
@@ -70,7 +80,10 @@ pub fn last_block(rpc: &dyn Rpc) -> Result<u64, String> {
 pub fn zone_id(rpc: &dyn Rpc) -> Result<[u8; 32], String> {
     let v = result_of(&rpc.call("getZoneId", json!([]))?)?;
     let hex = v.as_str().ok_or("no zone id in the response")?;
-    hex::decode(hex).ok().and_then(|b| b.try_into().ok()).ok_or_else(|| format!("bad zone id {hex}"))
+    hex::decode(hex)
+        .ok()
+        .and_then(|b| b.try_into().ok())
+        .ok_or_else(|| format!("bad zone id {hex}"))
 }
 
 /// Why `check_zone` refused the chain.
@@ -103,7 +116,10 @@ impl std::error::Error for ZoneMismatch {}
 pub fn check_zone(rpc: &dyn Rpc, expected: &[u8; 32]) -> Result<(), ZoneMismatch> {
     match zone_id(rpc) {
         Ok(found) if found == *expected => Ok(()),
-        Ok(found) => Err(ZoneMismatch::Different { expected: *expected, found }),
+        Ok(found) => Err(ZoneMismatch::Different {
+            expected: *expected,
+            found,
+        }),
         Err(e) => Err(ZoneMismatch::Unreadable(e)),
     }
 }
@@ -194,7 +210,11 @@ pub fn read_roster(
 /// can only ask the clock by message, and the guest checks the claim that way. A write claims `claim_ms`, not
 /// this time.
 pub fn clock_ms(rpc: &dyn Rpc) -> Result<u64, String> {
-    let data = get_account(rpc, &crate::writes::clock_program(), &crate::writes::CLOCK_ACCOUNT)?;
+    let data = get_account(
+        rpc,
+        &crate::writes::clock_program(),
+        &crate::writes::CLOCK_ACCOUNT,
+    )?;
     let t = data.get(8..16).ok_or("the clock account holds no time")?;
     Ok(u64::from_le_bytes(t.try_into().expect("8 bytes")))
 }
@@ -220,7 +240,9 @@ pub fn claim_ms(rpc: &dyn Rpc) -> Result<u64, String> {
 }
 
 fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 /// The role name that `Main.qml` knows: a super admin is an "Admin" with `super_admin` set.
@@ -302,7 +324,12 @@ impl Chain {
     pub fn persist_in(&mut self, dir: &std::path::Path) {
         let file = dir.join(format!("accounts-{}", hex::encode(self.site_id)));
         let kept = std::fs::read(&file).unwrap_or_default();
-        self.users.extend(kept.as_chunks::<32>().0.iter().map(|c| <AccountId>::from(*c)));
+        self.users.extend(
+            kept.as_chunks::<32>()
+                .0
+                .iter()
+                .map(|c| <AccountId>::from(*c)),
+        );
         self.file = Some(file);
     }
 
@@ -311,7 +338,10 @@ impl Chain {
         let bytes: Vec<u8> = self.users.iter().flatten().copied().collect();
         let tmp = file.with_extension("tmp");
         let dir = file.parent().map_or(Ok(()), std::fs::create_dir_all);
-        if let Err(e) = dir.and_then(|()| std::fs::write(&tmp, bytes)).and_then(|()| std::fs::rename(&tmp, file)) {
+        if let Err(e) = dir
+            .and_then(|()| std::fs::write(&tmp, bytes))
+            .and_then(|()| std::fs::rename(&tmp, file))
+        {
             eprintln!("pukaar: could not save the known accounts: {e}");
         }
     }
@@ -336,7 +366,9 @@ impl Chain {
     /// An event, a join request or an announce names this account (with this Pukaar key when the
     /// message names one). Read it unless we know it already. True when it was added.
     pub fn hint(&mut self, user: AccountId, key: Option<&Key>) -> bool {
-        let known = self.users.contains(&user) || self.expect.contains_key(&user) || self.hints.contains(&user);
+        let known = self.users.contains(&user)
+            || self.expect.contains_key(&user)
+            || self.hints.contains(&user);
         let seen = key.is_some_and(|k| self.roster.has_key(k));
         if known || seen || self.hints.len() >= MAX_HINTS {
             return false;
@@ -346,7 +378,10 @@ impl Chain {
 
     /// The Site record and the records of every member the chain gave us.
     pub fn snapshot(&self) -> (Option<pukaar_sites_rules::Site>, Vec<Member>) {
-        (self.roster.site.clone(), self.roster.members().cloned().collect())
+        (
+            self.roster.site.clone(),
+            self.roster.members().cloned().collect(),
+        )
     }
 
     /// True when the caller must run `refresh` now: the last try is over 10 s old and none runs.
@@ -367,19 +402,32 @@ impl Chain {
     }
 
     /// `role_at` for the author of an event: the `Member` record at `account` must hold `who`.
-    pub fn role_of_author(&self, who: &Key, account: Option<&AccountId>, _block: u64) -> Option<Rank> {
+    pub fn role_of_author(
+        &self,
+        who: &Key,
+        account: Option<&AccountId>,
+        _block: u64,
+    ) -> Option<Rank> {
         self.roster.role_for(who, account, now_ms())
     }
 
     /// The Pukaar keys of the active admins and super admins: they can read a first profile.
     pub fn admin_keys(&self) -> Vec<Key> {
-        self.roster.admins(now_ms()).into_iter().map(|m| m.pukaar_key).collect()
+        self.roster
+            .admins(now_ms())
+            .into_iter()
+            .map(|m| m.pukaar_key)
+            .collect()
     }
 
     /// Active members and super admins by Pukaar key: they elect the Heads answerers.
     pub fn approved_keys(&self) -> BTreeSet<Key> {
         let now = now_ms();
-        self.roster.members().filter(|m| self.roster.role_of(&m.user, now).is_some()).map(|m| m.pukaar_key).collect()
+        self.roster
+            .members()
+            .filter(|m| self.roster.role_of(&m.user, now).is_some())
+            .map(|m| m.pukaar_key)
+            .collect()
     }
 
     pub fn status_json(&self) -> Value {
@@ -392,7 +440,11 @@ impl Chain {
     }
 
     fn row(&self, m: &Member, names: &BTreeMap<Key, String>) -> Value {
-        let sup = self.roster.site.as_ref().is_some_and(|s| s.is_super(&m.user));
+        let sup = self
+            .roster
+            .site
+            .as_ref()
+            .is_some_and(|s| s.is_super(&m.user));
         json!({
             "key": hex::encode(m.pukaar_key), "fingerprint": fingerprint(&m.pukaar_key),
             "name": names.get(&m.pukaar_key), "super_admin": sup, "demotions": [],
@@ -421,7 +473,9 @@ impl Chain {
         all.sort_by_key(|m| (m.granted_at_ms, m.pukaar_key));
         let (mut members, mut supers) = (vec![], vec![]);
         for m in &all {
-            let Some(rank) = self.roster.role_of(&m.user, now) else { continue };
+            let Some(rank) = self.roster.role_of(&m.user, now) else {
+                continue;
+            };
             let mut v = self.row(m, names);
             v["role"] = rank_name(rank).into();
             if rank == Rank::SuperAdmin {
@@ -429,15 +483,24 @@ impl Chain {
             }
             members.push(v);
         }
-        let mut gone: Vec<&&Member> = all.iter().filter(|m| m.status == MemberStatus::Removed || m.revoked.is_some()).collect();
+        let mut gone: Vec<&&Member> = all
+            .iter()
+            .filter(|m| m.status == MemberStatus::Removed || m.revoked.is_some())
+            .collect();
         gone.sort_by_key(|m| std::cmp::Reverse(m.revoked.as_ref().map_or(0, |r| r.at_ms)));
-        let revoked: Vec<Value> = gone.iter().filter_map(|m| self.revoked_row(m, names)).collect();
+        let revoked: Vec<Value> = gone
+            .iter()
+            .filter_map(|m| self.revoked_row(m, names))
+            .collect();
         json!({ "members": members, "super_admins": supers, "revoked": revoked })
     }
 
     /// The record of the member with this Pukaar key, removed or not.
     pub fn member_by_key(&self, key: &Key) -> Option<Member> {
-        self.roster.members().find(|m| m.pukaar_key == *key).cloned()
+        self.roster
+            .members()
+            .find(|m| m.pukaar_key == *key)
+            .cloned()
     }
 
     /// Our own removal, if the chain holds one.
@@ -464,14 +527,20 @@ pub fn refresh(chain: &Mutex<Chain>, rpc: &dyn Rpc) {
             roster.retain_matching(&c.expect);
             // A hint with a record becomes a kept account. One without is dropped: the next message
             // that names it adds it again.
-            let found: Vec<AccountId> = c.hints.iter().copied().filter(|a| roster.member(a).is_some()).collect();
+            let found: Vec<AccountId> = c
+                .hints
+                .iter()
+                .copied()
+                .filter(|a| roster.member(a).is_some())
+                .collect();
             c.hints.clear();
             let before = c.users.len();
             c.users.extend(found);
             if c.users.len() != before {
                 c.save_users();
             }
-            (c.roster, c.block, c.ok, c.error, c.missing, c.read_ms) = (roster, block, true, None, false, now_ms());
+            (c.roster, c.block, c.ok, c.error, c.missing, c.read_ms) =
+                (roster, block, true, None, false, now_ms());
         }
         Err(e) => (c.ok, c.missing, c.error) = (false, e == NOT_ON_CHAIN, Some(e)),
     }
@@ -493,7 +562,12 @@ mod tests {
         fn call(&self, method: &str, params: Value) -> Result<String, String> {
             *self.calls.lock().unwrap() += 1;
             match method {
-                "getLastBlockId" => self.block.lock().unwrap().map(|b| format!(r#"{{"jsonrpc":"2.0","id":1,"result":{b}}}"#)).ok_or("offline".into()),
+                "getLastBlockId" => self
+                    .block
+                    .lock()
+                    .unwrap()
+                    .map(|b| format!(r#"{{"jsonrpc":"2.0","id":1,"result":{b}}}"#))
+                    .ok_or("offline".into()),
                 "getAccount" => {
                     let id = params[0].as_str().unwrap();
                     // An account the chain does not know answers with no actor states.
@@ -509,7 +583,11 @@ mod tests {
     const SITE: &str = include_str!("../tests/fixtures/getaccount_site.json");
 
     fn program() -> AccountId {
-        bs58::decode(PROGRAM).into_vec().unwrap().try_into().unwrap()
+        bs58::decode(PROGRAM)
+            .into_vec()
+            .unwrap()
+            .try_into()
+            .unwrap()
     }
     fn site_id() -> [u8; 32] {
         hex::decode(SITE_ID).unwrap().try_into().unwrap()
@@ -519,7 +597,9 @@ mod tests {
         crate::lezkey::lez_account_id(&crate::lezkey::derive_lez_secret(&[n; 32]))
     }
     fn key(n: u8) -> Key {
-        ed25519_dalek::SigningKey::from_bytes(&[n; 32]).verifying_key().to_bytes()
+        ed25519_dalek::SigningKey::from_bytes(&[n; 32])
+            .verifying_key()
+            .to_bytes()
     }
 
     fn fake() -> Fake {
@@ -527,13 +607,26 @@ mod tests {
         let mut m = HashMap::new();
         m.insert(b58(&site_pda(&p, &s)), SITE.to_string());
         for (n, f) in [
-            (1u8, include_str!("../tests/fixtures/getaccount_member_t1.json")),
-            (2, include_str!("../tests/fixtures/getaccount_member_t2.json")),
-            (3, include_str!("../tests/fixtures/getaccount_member_t3_revoked.json")),
+            (
+                1u8,
+                include_str!("../tests/fixtures/getaccount_member_t1.json"),
+            ),
+            (
+                2,
+                include_str!("../tests/fixtures/getaccount_member_t2.json"),
+            ),
+            (
+                3,
+                include_str!("../tests/fixtures/getaccount_member_t3_revoked.json"),
+            ),
         ] {
             m.insert(b58(&member_pda(&p, &s, &acct(n))), f.to_string());
         }
-        Fake { accounts: Mutex::new(m), block: Mutex::new(Some(100)), calls: Mutex::new(0) }
+        Fake {
+            accounts: Mutex::new(m),
+            block: Mutex::new(Some(100)),
+            calls: Mutex::new(0),
+        }
     }
 
     /// A chain that tracks t1, t2 and t3, as the join requests of 2.3b will make it.
@@ -547,11 +640,31 @@ mod tests {
 
     #[test]
     fn lez_text_and_balance_read() {
-        assert_eq!([lez(0), lez(4_500_000), lez(1_000_000_000), lez(12_345_678_900)], ["0", "0.0045", "1", "12.3456789"]);
+        assert_eq!(
+            [
+                lez(0),
+                lez(4_500_000),
+                lez(1_000_000_000),
+                lez(12_345_678_900)
+            ],
+            ["0", "0.0045", "1", "12.3456789"]
+        );
         let f = fake();
-        assert_eq!(balance(&f, &acct(2)), Ok(0), "an unknown account holds nothing");
-        let body = |b: u128| format!(r#"{{"result":{{"nonce":0,"data":{{"actor_states":{{"11111111111111111111111111111111":{:?}}}}}}}}}"#, b.to_le_bytes().to_vec());
-        f.accounts.lock().unwrap().insert(b58(&acct(2)), body(11_434_640));
+        assert_eq!(
+            balance(&f, &acct(2)),
+            Ok(0),
+            "an unknown account holds nothing"
+        );
+        let body = |b: u128| {
+            format!(
+                r#"{{"result":{{"nonce":0,"data":{{"actor_states":{{"11111111111111111111111111111111":{:?}}}}}}}}}"#,
+                b.to_le_bytes().to_vec()
+            )
+        };
+        f.accounts
+            .lock()
+            .unwrap()
+            .insert(b58(&acct(2)), body(11_434_640));
         assert_eq!(balance(&f, &acct(2)), Ok(11_434_640));
     }
 
@@ -567,16 +680,38 @@ mod tests {
 
     #[test]
     fn the_zone_is_read_and_checked_against_the_pinned_one() {
-        let live = Canned(r#"{"jsonrpc":"2.0","id":1,"result":"52a0e23142834d7fd34215a14622015982d3c0b2e5c0252a74addf9bb6671bcb"}"#);
+        let live = Canned(
+            r#"{"jsonrpc":"2.0","id":1,"result":"52a0e23142834d7fd34215a14622015982d3c0b2e5c0252a74addf9bb6671bcb"}"#,
+        );
         let pinned: [u8; 32] = hex::decode(ZONE).unwrap().try_into().unwrap();
         assert_eq!(zone_id(&live), Ok(pinned));
         assert_eq!(check_zone(&live, &pinned), Ok(()));
         let e = check_zone(&live, &[1; 32]).unwrap_err();
-        assert_eq!(e, ZoneMismatch::Different { expected: [1; 32], found: pinned });
-        assert!(e.to_string().contains(ZONE) && e.to_string().contains("0101"), "{e}");
-        for bad in [r#"{"result":"abcd"}"#, r#"{"result":7}"#, r#"{"error":{"code":-32601,"message":"no"}}"#, "nope"] {
+        assert_eq!(
+            e,
+            ZoneMismatch::Different {
+                expected: [1; 32],
+                found: pinned
+            }
+        );
+        assert!(
+            e.to_string().contains(ZONE) && e.to_string().contains("0101"),
+            "{e}"
+        );
+        for bad in [
+            r#"{"result":"abcd"}"#,
+            r#"{"result":7}"#,
+            r#"{"error":{"code":-32601,"message":"no"}}"#,
+            "nope",
+        ] {
             assert!(zone_id(&Canned(bad)).is_err(), "{bad}");
-            assert!(matches!(check_zone(&Canned(bad), &pinned), Err(ZoneMismatch::Unreadable(_))), "{bad}");
+            assert!(
+                matches!(
+                    check_zone(&Canned(bad), &pinned),
+                    Err(ZoneMismatch::Unreadable(_))
+                ),
+                "{bad}"
+            );
         }
     }
 
@@ -592,7 +727,10 @@ mod tests {
         );
         assert_eq!(clock_ms(&f), Ok(ts));
         assert_eq!(claim_ms(&f), Ok(ts - CLAIM_MARGIN_MS));
-        assert!(clock_ms(&Canned(r#"{"jsonrpc":"2.0","id":1,"result":null}"#)).is_err(), "no clock account");
+        assert!(
+            clock_ms(&Canned(r#"{"jsonrpc":"2.0","id":1,"result":null}"#)).is_err(),
+            "no clock account"
+        );
     }
 
     #[test]
@@ -603,7 +741,11 @@ mod tests {
         assert_eq!(c.lock().unwrap().balance, Some(0));
         f.accounts.lock().unwrap().insert(b58(&acct(2)), r#"{"result":{"nonce":0,"data":{"actor_states":{"11111111111111111111111111111111":[1,0]}}}}"#.into());
         refresh(&c, &f); // two bytes: not a balance
-        assert_eq!(c.lock().unwrap().balance, Some(0), "the last good value stays");
+        assert_eq!(
+            c.lock().unwrap().balance,
+            Some(0),
+            "the last good value stays"
+        );
     }
 
     #[test]
@@ -619,7 +761,10 @@ mod tests {
         assert_eq!(c.role_at(&[9; 32], 100), None, "a stranger");
         assert_eq!(c.approved_keys().len(), 2);
         let s = c.status_json();
-        assert_eq!((s["roster_len"].as_u64(), s["known"].as_u64()), (Some(4), Some(3)));
+        assert_eq!(
+            (s["roster_len"].as_u64(), s["known"].as_u64()),
+            (Some(4), Some(3))
+        );
     }
 
     #[test]
@@ -628,7 +773,11 @@ mod tests {
         refresh(&c, &f);
         let c = c.lock().unwrap();
         for block in [0, 1, 99, 100, 101, u64::MAX] {
-            assert_eq!(c.role_at(&key(2), block), Some(Rank::Admin), "block {block}");
+            assert_eq!(
+                c.role_at(&key(2), block),
+                Some(Rank::Admin),
+                "block {block}"
+            );
             assert_eq!(c.role_at(&key(3), block), None, "block {block}");
         }
     }
@@ -637,9 +786,15 @@ mod tests {
     fn edit(f: &Fake, n: u8, change: impl Fn(&mut Member)) {
         let p = program();
         let at = b58(&member_pda(&p, &site_id(), &acct(n)));
-        let mut m = crate::chain::decode_member(&shard_of(&f.accounts.lock().unwrap()[&at], &p).unwrap()).unwrap();
+        let mut m =
+            crate::chain::decode_member(&shard_of(&f.accounts.lock().unwrap()[&at], &p).unwrap())
+                .unwrap();
         change(&mut m);
-        let json = format!(r#"{{"jsonrpc":"2.0","id":1,"result":{{"nonce":0,"data":{{"actor_states":{{"{}":{:?}}}}}}}}}"#, b58(&p), m.encode());
+        let json = format!(
+            r#"{{"jsonrpc":"2.0","id":1,"result":{{"nonce":0,"data":{{"actor_states":{{"{}":{:?}}}}}}}}}"#,
+            b58(&p),
+            m.encode()
+        );
         f.accounts.lock().unwrap().insert(at, json);
     }
 
@@ -650,24 +805,72 @@ mod tests {
         let (c, f) = (chain(), fake());
         edit(&f, 2, |m| m.role = pukaar_sites_rules::Role::Resident);
         refresh(&c, &f); // block 100: t2 is a resident
-        let mut n = crate::node::Node::join(ed25519_dalek::SigningKey::from_bytes(&[2; 32]), site_id());
+        let mut n =
+            crate::node::Node::join(ed25519_dalek::SigningKey::from_bytes(&[2; 32]), site_id());
         n.attach_chain(c.clone());
-        n.config = crate::reducer::Config { categories: vec!["water".into()], max_open_per_author: 5, ..Default::default() };
-        n.locations = vec![crate::event::Location { code: "W-01".into(), label: "Tap".into(), group: "Water".into() }];
-        let issue = n.publish(Body::Report { category: "water".into(), location: "W-01".into(), landmark: String::new(), text: "leak".into() }, 10).unwrap().id;
-        let old = n.publish(Body::Acknowledge { issue, note: "on it".into(), eta_h: 1 }, 11).unwrap(); // signed at block 100
-        assert!(n.state().rejected[&old.id].contains("only stewards"), "a resident cannot acknowledge");
+        n.config = crate::reducer::Config {
+            categories: vec!["water".into()],
+            max_open_per_author: 5,
+            ..Default::default()
+        };
+        n.locations = vec![crate::event::Location {
+            code: "W-01".into(),
+            label: "Tap".into(),
+            group: "Water".into(),
+        }];
+        let issue = n
+            .publish(
+                Body::Report {
+                    category: "water".into(),
+                    location: "W-01".into(),
+                    landmark: String::new(),
+                    text: "leak".into(),
+                },
+                10,
+            )
+            .unwrap()
+            .id;
+        let old = n
+            .publish(
+                Body::Acknowledge {
+                    issue,
+                    note: "on it".into(),
+                    eta_h: 1,
+                },
+                11,
+            )
+            .unwrap(); // signed at block 100
+        assert!(
+            n.state().rejected[&old.id].contains("only stewards"),
+            "a resident cannot acknowledge"
+        );
         *f.block.lock().unwrap() = Some(200);
         edit(&f, 2, |m| m.role = pukaar_sites_rules::Role::Steward);
         refresh(&c, &f);
-        assert!(!n.state().rejected.contains_key(&old.id), "promoted: the old event counts with the newest role");
+        assert!(
+            !n.state().rejected.contains_key(&old.id),
+            "promoted: the old event counts with the newest role"
+        );
         *f.block.lock().unwrap() = Some(300);
-        let revoke = pukaar_sites_rules::Revocation { by: acct(1), at_ms: 1, reason_sha256: [0; 32] };
+        let revoke = pukaar_sites_rules::Revocation {
+            by: acct(1),
+            at_ms: 1,
+            reason_sha256: [0; 32],
+        };
         edit(&f, 2, |m| m.revoked = Some(revoke.clone()));
         refresh(&c, &f);
-        assert!(n.state().rejected[&old.id].contains("not an approved member"), "revoked: every old event is rejected");
+        assert!(
+            n.state().rejected[&old.id].contains("not an approved member"),
+            "revoked: every old event is rejected"
+        );
         for block in [0, 100, 299, 300, u64::MAX] {
-            assert_eq!(c.lock().unwrap().role_of_author(&key(2), Some(&acct(2)), block), None, "block {block}");
+            assert_eq!(
+                c.lock()
+                    .unwrap()
+                    .role_of_author(&key(2), Some(&acct(2)), block),
+                None,
+                "block {block}"
+            );
         }
     }
 
@@ -681,7 +884,11 @@ mod tests {
         {
             let g = c.lock().unwrap();
             assert!(!g.ok && g.error.as_deref().is_some_and(|e| e.contains("offline")));
-            assert_eq!((g.block, g.role_at(&key(2), 0)), (100, Some(Rank::Admin)), "old cache stays");
+            assert_eq!(
+                (g.block, g.role_at(&key(2), 0)),
+                (100, Some(Rank::Admin)),
+                "old cache stays"
+            );
         }
         *f.block.lock().unwrap() = Some(105);
         let t2 = b58(&member_pda(&program(), &site_id(), &acct(2)));
@@ -698,7 +905,12 @@ mod tests {
         let c = Chain::shared(program(), [7; 32], acct(1));
         refresh(&c, &fake());
         let g = c.lock().unwrap();
-        assert!(!g.ok && g.error.as_deref().is_some_and(|e| e.contains("not on the chain")));
+        assert!(
+            !g.ok
+                && g.error
+                    .as_deref()
+                    .is_some_and(|e| e.contains("not on the chain"))
+        );
         assert_eq!(g.status_json()["missing"], true);
     }
 
@@ -722,15 +934,36 @@ mod tests {
         let p = c.lock().unwrap().people_json(&names);
         let members = p["members"].as_array().unwrap();
         assert_eq!(members.len(), 2);
-        let t2 = members.iter().find(|m| m["key"] == hex::encode(key(2))).unwrap();
-        assert_eq!((t2["role"].as_str(), t2["name"].as_str(), t2["super_admin"].as_bool()), (Some("Admin"), Some("Beta"), Some(false)));
+        let t2 = members
+            .iter()
+            .find(|m| m["key"] == hex::encode(key(2)))
+            .unwrap();
+        assert_eq!(
+            (
+                t2["role"].as_str(),
+                t2["name"].as_str(),
+                t2["super_admin"].as_bool()
+            ),
+            (Some("Admin"), Some("Beta"), Some(false))
+        );
         assert_eq!(t2["fingerprint"].as_str().unwrap().len(), 6);
         // The joining time comes from the member record.
-        let granted = c.lock().unwrap().snapshot().1.iter().find(|m| m.pukaar_key == key(2)).unwrap().granted_at_ms;
+        let granted = c
+            .lock()
+            .unwrap()
+            .snapshot()
+            .1
+            .iter()
+            .find(|m| m.pukaar_key == key(2))
+            .unwrap()
+            .granted_at_ms;
         assert_eq!(t2["granted_at_ms"].as_u64(), Some(granted));
         assert!(t2["demotions"].as_array().unwrap().is_empty());
         let t1 = members.iter().find(|m| m["super_admin"] == true).unwrap();
-        assert_eq!(t1["role"], "Admin", "a super admin is an Admin with the flag");
+        assert_eq!(
+            t1["role"], "Admin",
+            "a super admin is an Admin with the flag"
+        );
         assert_eq!(p["super_admins"].as_array().unwrap().len(), 1);
         let gone = p["revoked"].as_array().unwrap();
         assert_eq!(gone.len(), 1);
@@ -753,26 +986,46 @@ mod tests {
     fn a_node_reads_roles_lists_and_identity_from_the_cache() {
         use crate::event::Body;
         let c = chain();
-        let mut n = crate::node::Node::join(ed25519_dalek::SigningKey::from_bytes(&[2; 32]), site_id());
+        let mut n =
+            crate::node::Node::join(ed25519_dalek::SigningKey::from_bytes(&[2; 32]), site_id());
         n.attach_chain(c.clone());
         // details.json and places.json come in 2.3b: stand in for them here.
-        n.config = crate::reducer::Config { categories: vec!["water".into()], max_open_per_author: 5, ..Default::default() };
-        n.locations = vec![crate::event::Location { code: "W-01".into(), label: "Tap".into(), group: "Water".into() }];
-        let report = Body::Report { category: "water".into(), location: "W-01".into(), landmark: String::new(), text: "leak".into() };
+        n.config = crate::reducer::Config {
+            categories: vec!["water".into()],
+            max_open_per_author: 5,
+            ..Default::default()
+        };
+        n.locations = vec![crate::event::Location {
+            code: "W-01".into(),
+            label: "Tap".into(),
+            group: "Water".into(),
+        }];
+        let report = Body::Report {
+            category: "water".into(),
+            location: "W-01".into(),
+            landmark: String::new(),
+            text: "leak".into(),
+        };
         // Before the first read nobody has a role, so the event is rejected.
         let e = n.publish(report.clone(), 10).unwrap();
         assert_eq!(n.chain_block, 0);
         assert!(n.state().rejected.contains_key(&e.id));
         assert_eq!(idj(&n)["pending"], "none");
         refresh(&c, &fake());
-        assert!(!n.state().rejected.contains_key(&e.id), "accepted once the chain is read");
+        assert!(
+            !n.state().rejected.contains_key(&e.id),
+            "accepted once the chain is read"
+        );
         let e2 = n.publish(report, 11).unwrap();
         assert_eq!(n.chain_block, 100, "our events name the newest block read");
         assert_eq!(e2.u.chain_block, 100);
         assert_eq!(n.approved_keys().len(), 2);
 
         let me = idj(&n);
-        assert_eq!((me["role"].as_str(), me["super_admin"].as_bool()), (Some("Admin"), Some(false)));
+        assert_eq!(
+            (me["role"].as_str(), me["super_admin"].as_bool()),
+            (Some("Admin"), Some(false))
+        );
         assert!(me["revoked"].is_null());
         let info: Value = serde_json::from_str(&n.site_info_json()).unwrap();
         assert_eq!(info["members"].as_array().unwrap().len(), 2);
@@ -780,20 +1033,41 @@ mod tests {
         assert_eq!(info["super_admins"].as_array().unwrap().len(), 1);
         assert_eq!(info["pending"], json!([]));
         let ch = &info["chain"];
-        assert_eq!((ch["block"].as_u64(), ch["ok"].as_bool(), ch["error"].is_null()), (Some(100), Some(true), true));
+        assert_eq!(
+            (
+                ch["block"].as_u64(),
+                ch["ok"].as_bool(),
+                ch["error"].is_null()
+            ),
+            (Some(100), Some(true), true)
+        );
         assert!(ch["details_cid"].is_string());
         // The chain goes away: the lists stay, the error shows.
-        let gone = Fake { block: Mutex::new(None), ..fake() };
+        let gone = Fake {
+            block: Mutex::new(None),
+            ..fake()
+        };
         refresh(&c, &gone);
         let info: Value = serde_json::from_str(&n.site_info_json()).unwrap();
         assert_eq!(info["members"].as_array().unwrap().len(), 2);
-        assert_eq!((info["chain"]["ok"].as_bool(), info["chain"]["block"].as_u64()), (Some(false), Some(100)));
+        assert_eq!(
+            (
+                info["chain"]["ok"].as_bool(),
+                info["chain"]["block"].as_u64()
+            ),
+            (Some(false), Some(100))
+        );
         assert!(info["chain"]["error"].as_str().unwrap().contains("offline"));
 
         // t3 sees its own removal.
-        let mut n3 = crate::node::Node::join(ed25519_dalek::SigningKey::from_bytes(&[3; 32]), site_id());
+        let mut n3 =
+            crate::node::Node::join(ed25519_dalek::SigningKey::from_bytes(&[3; 32]), site_id());
         n3.attach_chain(c);
         let me = idj(&n3);
-        assert!(me["role"].is_null() && me["revoked"]["by"].is_string() && me["revoked"]["ts"].as_u64() > Some(0));
+        assert!(
+            me["role"].is_null()
+                && me["revoked"]["by"].is_string()
+                && me["revoked"]["ts"].as_u64() > Some(0)
+        );
     }
 }

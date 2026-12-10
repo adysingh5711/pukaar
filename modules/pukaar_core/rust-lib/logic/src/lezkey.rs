@@ -14,7 +14,7 @@ use crypto_box::aead::OsRng;
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use hkdf::Hkdf;
 use k256::schnorr;
-use pukaar_sites_rules::{lez_keygen_candidate, lez_key_seed};
+use pukaar_sites_rules::{lez_key_seed, lez_keygen_candidate};
 use sha2::Sha256;
 
 const INFO: &[u8] = b"pukaar/lez-key/v1";
@@ -23,7 +23,9 @@ const INFO: &[u8] = b"pukaar/lez-key/v1";
 #[must_use]
 pub fn derive_lez_secret(seed: &[u8; 32]) -> [u8; 32] {
     let mut out = [0u8; 32];
-    Hkdf::<Sha256>::new(None, seed).expand(INFO, &mut out).expect("32 bytes fit HKDF-SHA256");
+    Hkdf::<Sha256>::new(None, seed)
+        .expand(INFO, &mut out)
+        .expect("32 bytes fit HKDF-SHA256");
     out
 }
 
@@ -67,7 +69,9 @@ pub fn schnorr_sign(secret: &[u8; 32], hash: &[u8; 32]) -> [u8; 64] {
 }
 
 fn sign_key_with_aux(key: &schnorr::SigningKey, hash: &[u8; 32], aux: &[u8; 32]) -> [u8; 64] {
-    key.sign_prehash_with_aux_rand(hash, aux).expect("BIP340 signing").to_bytes()
+    key.sign_prehash_with_aux_rand(hash, aux)
+        .expect("BIP340 signing")
+        .to_bytes()
 }
 
 /// The X25519 public key of a Pukaar key (libsodium `crypto_sign_ed25519_pk_to_curve25519`).
@@ -113,7 +117,8 @@ mod tests {
     // signature program's actor state `[KeyType::Schnorr, key commitment]` is the commitment of the key at nonce 3.
     const WALLET_SECRET: &str = "10a26a9aec7d34b82364eeae45c5294dbb0a764b000b94eeb9b58511dc487c4d";
     const WALLET_ACCOUNT_B58: &str = "7VDm7YRPvimbZgCzuFqCGf6RwPsTV3XY5W9DzT71oain";
-    const WALLET_KEY_STATE: &str = "00f7f996a330f6c7f7ab427ad7ef7f5f2c503b3336acdc2462d4290a91841aa868";
+    const WALLET_KEY_STATE: &str =
+        "00f7f996a330f6c7f7ab427ad7ef7f5f2c503b3336acdc2462d4290a91841aa868";
 
     #[test]
     fn the_secret_is_the_hkdf_output_and_is_not_a_schnorr_key() {
@@ -127,17 +132,27 @@ mod tests {
     fn account_id_and_keys_match_lez_v0_4_1() {
         // Known answers of `signing_keys.rs` / `schnorr.rs` for the secret [7; 32] (also in the rules crate).
         let pk0 = lez_public_key(&[7; 32]);
-        assert_eq!(hex::encode(pk0), "c633dbb2522dd340094b469d8a4b2acb067731140e2e4880978269116aa05d8c");
+        assert_eq!(
+            hex::encode(pk0),
+            "c633dbb2522dd340094b469d8a4b2acb067731140e2e4880978269116aa05d8c"
+        );
         assert_eq!(
             hex::encode(lez_account_id(&[7; 32])),
             "a3b531a5663f74825b2aade813c53fe1c042a1a7c1512e1966f4bdb43e31aa7b"
         );
         // Wallet and testnet: the id, and the commitment that the chain stores for the account.
         let wallet = h::<32>(WALLET_SECRET);
-        assert_eq!(bs58::encode(lez_account_id(&wallet)).into_string(), WALLET_ACCOUNT_B58);
+        assert_eq!(
+            bs58::encode(lez_account_id(&wallet)).into_string(),
+            WALLET_ACCOUNT_B58
+        );
         let pk3 = x_only(&lez_signing_key(&wallet, 3));
         let state = [&[0u8][..], &pukaar_sites_rules::lez_key_commitment(&pk3)].concat();
-        assert_eq!(hex::encode(state), WALLET_KEY_STATE, "the key at nonce 3 is the one the chain holds");
+        assert_eq!(
+            hex::encode(state),
+            WALLET_KEY_STATE,
+            "the key at nonce 3 is the one the chain holds"
+        );
     }
 
     #[test]
@@ -145,11 +160,22 @@ mod tests {
         let secret = [7u8; 32];
         let key = |n| lez_signing_key(&secret, n).to_bytes();
         assert_ne!(key(0), key(1));
-        assert_eq!(key(1), lez_signing_key(&secret, 1).to_bytes(), "deterministic");
+        assert_eq!(
+            key(1),
+            lez_signing_key(&secret, 1).to_bytes(),
+            "deterministic"
+        );
         // The nonce-1 key is the first valid candidate of the nonce-1 seed.
         let seed = pukaar_sites_rules::lez_key_seed(&secret, 1);
-        assert_eq!(key(1).as_slice(), pukaar_sites_rules::lez_keygen_candidate(&seed, 0), "a valid first candidate");
-        assert_eq!(lez_account_id(&secret), pukaar_sites_rules::lez_account_id(&lez_public_key(&secret)));
+        assert_eq!(
+            key(1).as_slice(),
+            pukaar_sites_rules::lez_keygen_candidate(&seed, 0),
+            "a valid first candidate"
+        );
+        assert_eq!(
+            lez_account_id(&secret),
+            pukaar_sites_rules::lez_account_id(&lez_public_key(&secret))
+        );
     }
 
     #[test]
@@ -188,11 +214,16 @@ mod tests {
         let sig = schnorr_sign(&secret, &msg);
         let vk = schnorr::VerifyingKey::from_bytes(&lez_public_key(&secret)).unwrap();
         let ok = |m: &[u8; 32], s: &[u8; 64]| {
-            vk.verify_prehash(m, &schnorr::Signature::try_from(&s[..]).unwrap()).is_ok()
+            vk.verify_prehash(m, &schnorr::Signature::try_from(&s[..]).unwrap())
+                .is_ok()
         };
         assert!(ok(&msg, &sig));
         assert!(!ok(&[0; 32], &sig));
-        assert_ne!(sig, schnorr_sign(&secret, &msg), "aux randomness must be fresh");
+        assert_ne!(
+            sig,
+            schnorr_sign(&secret, &msg),
+            "aux randomness must be fresh"
+        );
     }
 
     #[test]

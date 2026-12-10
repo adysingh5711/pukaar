@@ -103,7 +103,10 @@ fn the_chain_block_is_signed_and_survives_the_wire() {
     let other = sign(&k, u);
     assert_ne!(e.bytes[64..], other.bytes[64..]);
     let mut forged = e.bytes.clone();
-    let at = (0..forged.len()).rev().find(|&i| forged[i..].starts_with(&[0xd2, 0x09])).unwrap();
+    let at = (0..forged.len())
+        .rev()
+        .find(|&i| forged[i..].starts_with(&[0xd2, 0x09]))
+        .unwrap();
     forged[at] ^= 1; // 1234 as a varint is d2 09
     assert_eq!(decode(&forged), Err(DecodeError::BadSig));
 }
@@ -112,18 +115,36 @@ fn the_chain_block_is_signed_and_survives_the_wire() {
 fn only_issue_events_and_checkpoints_are_bodies() {
     // The variant index is on the wire. Report is first, Checkpoint is last.
     let k = new_key();
-    let u = |body| Unsigned { body, ..report(&k, "x") };
+    let u = |body| Unsigned {
+        body,
+        ..report(&k, "x")
+    };
     for body in [
-        Body::Comment { issue: [1; 32], text: "hi".into() },
-        Body::MarkDuplicate { issue: [1; 32], of: [2; 32] },
-        Body::Checkpoint { heads: vec![([3; 32], 7)], lez_tx: "tx".into() },
+        Body::Comment {
+            issue: [1; 32],
+            text: "hi".into(),
+        },
+        Body::MarkDuplicate {
+            issue: [1; 32],
+            of: [2; 32],
+        },
+        Body::Checkpoint {
+            heads: vec![([3; 32], 7)],
+            lez_tx: "tx".into(),
+        },
     ] {
         let e = sign(&k, u(body));
         assert_eq!(decode(&e.bytes).unwrap(), e);
     }
     let tag = |b: &Body| postcard::to_allocvec(b).unwrap()[0];
     assert_eq!(tag(&report(&k, "x").body), 0);
-    assert_eq!(tag(&Body::Checkpoint { heads: vec![], lez_tx: String::new() }), 9);
+    assert_eq!(
+        tag(&Body::Checkpoint {
+            heads: vec![],
+            lez_tx: String::new()
+        }),
+        9
+    );
 }
 
 #[test]
@@ -131,15 +152,40 @@ fn every_text_is_capped_on_receipt() {
     let k = new_key();
     let long = "a".repeat(MAX_TEXT + 1);
     for body in [
-        Body::Comment { issue: [1; 32], text: long.clone() },
-        Body::Update { issue: [1; 32], note: "ok".into(), next_step: long.clone(), eta_h: 1 },
-        Body::Reopen { issue: [1; 32], reason: long.clone() },
-        Body::Checkpoint { heads: vec![], lez_tx: long.clone() },
+        Body::Comment {
+            issue: [1; 32],
+            text: long.clone(),
+        },
+        Body::Update {
+            issue: [1; 32],
+            note: "ok".into(),
+            next_step: long.clone(),
+            eta_h: 1,
+        },
+        Body::Reopen {
+            issue: [1; 32],
+            reason: long.clone(),
+        },
+        Body::Checkpoint {
+            heads: vec![],
+            lez_tx: long.clone(),
+        },
     ] {
-        let e = sign(&k, Unsigned { body, ..report(&k, "x") });
+        let e = sign(
+            &k,
+            Unsigned {
+                body,
+                ..report(&k, "x")
+            },
+        );
         assert_eq!(decode(&e.bytes), Err(DecodeError::TextTooLong));
     }
-    assert!(Body::MarkDuplicate { issue: [1; 32], of: [2; 32] }.texts().is_empty());
+    assert!(Body::MarkDuplicate {
+        issue: [1; 32],
+        of: [2; 32]
+    }
+    .texts()
+    .is_empty());
 }
 
 #[test]
@@ -148,10 +194,18 @@ fn the_author_account_is_signed_and_survives_the_wire() {
     let e = sign(&k, report(&k, "x"));
     assert_eq!(decode(&e.bytes).unwrap().u.author_account, [9; 32]);
     // The account sits in the signed payload: another account is another event, and a flipped byte fails.
-    let other = sign(&k, Unsigned { author_account: [8; 32], ..report(&k, "x") });
+    let other = sign(
+        &k,
+        Unsigned {
+            author_account: [8; 32],
+            ..report(&k, "x")
+        },
+    );
     assert_ne!(e.bytes[64..], other.bytes[64..]);
     let mut forged = e.bytes.clone();
-    let at = (0..forged.len()).find(|&i| forged[i..].starts_with(&[9; 32])).unwrap();
+    let at = (0..forged.len())
+        .find(|&i| forged[i..].starts_with(&[9; 32]))
+        .unwrap();
     forged[at] = 8;
     assert_eq!(decode(&forged), Err(DecodeError::BadSig));
 }

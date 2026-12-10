@@ -211,7 +211,13 @@ fn a_peer_on_the_losing_branch_gets_the_winner_even_when_ahead() {
 // ---- the format 2 wire codec ----
 
 fn announce() -> Announce {
-    Announce::sign(&new_key(), SITE, 2, "zDvZRwzmCaFRr2ZEHrYKsbNrmCP3V2tHPNVrKvDDDs2Kw3bnkDC", [5; 32])
+    Announce::sign(
+        &new_key(),
+        SITE,
+        2,
+        "zDvZRwzmCaFRr2ZEHrYKsbNrmCP3V2tHPNVrKvDDDs2Kw3bnkDC",
+        [5; 32],
+    )
 }
 
 #[test]
@@ -222,16 +228,32 @@ fn every_message_kind_round_trips() {
         Wire::Heads(vec![([1; 32], 4), ([2; 32], 0)]),
         Wire::JoinReq(vec![9; JOIN_REQ_LEN]),
         Wire::ProfileAnnounce(announce()),
-        Wire::ChainPending { tx: [3; 32], kind: WriteKind::Approve },
-        Wire::ProfileBlob { announce: announce(), file: vec![7; 900] },
-        Wire::BlobReq { cid: "zCid".into(), sha256: [4; 32] },
-        Wire::BlobChunk { cid: "zCid".into(), sha256: [4; 32], index: 1, total: 3, bytes: vec![8; BLOB_CHUNK] },
+        Wire::ChainPending {
+            tx: [3; 32],
+            kind: WriteKind::Approve,
+        },
+        Wire::ProfileBlob {
+            announce: announce(),
+            file: vec![7; 900],
+        },
+        Wire::BlobReq {
+            cid: "zCid".into(),
+            sha256: [4; 32],
+        },
+        Wire::BlobChunk {
+            cid: "zCid".into(),
+            sha256: [4; 32],
+            index: 1,
+            total: 3,
+            bytes: vec![8; BLOB_CHUNK],
+        },
     ];
     for m in msgs {
         assert_eq!(Wire::decode(&m.encode()), Some(m));
     }
     // a ProfileAnnounce keeps its signature through the wire
-    let Some(Wire::ProfileAnnounce(a)) = Wire::decode(&Wire::ProfileAnnounce(announce()).encode()) else {
+    let Some(Wire::ProfileAnnounce(a)) = Wire::decode(&Wire::ProfileAnnounce(announce()).encode())
+    else {
         panic!()
     };
     a.verify().unwrap();
@@ -240,7 +262,10 @@ fn every_message_kind_round_trips() {
 #[test]
 fn a_join_request_has_exactly_290_bytes() {
     for n in [0, 1, JOIN_REQ_LEN - 1, JOIN_REQ_LEN + 1, 1000] {
-        assert!(Wire::decode(&Wire::JoinReq(vec![1; n]).encode()).is_none(), "{n} bytes");
+        assert!(
+            Wire::decode(&Wire::JoinReq(vec![1; n]).encode()).is_none(),
+            "{n} bytes"
+        );
     }
     assert!(Wire::decode(&Wire::JoinReq(vec![1; JOIN_REQ_LEN]).encode()).is_some());
 }
@@ -251,23 +276,61 @@ fn size_limits_hold() {
     assert!(Wire::decode(&big_event).is_none(), "event over the cap");
     let ok_event = Wire::Event(vec![0; pukaar_logic::event::MAX_EVENT_BYTES]).encode();
     assert!(ok_event.len() <= MAX_WIRE_BYTES && Wire::decode(&ok_event).is_some());
-    assert!(Wire::decode(&vec![0; MAX_WIRE_BYTES + 1]).is_none(), "whole message over the cap");
-    let long_cid = Announce { cid: "z".repeat(MAX_CID + 1), ..announce() };
+    assert!(
+        Wire::decode(&vec![0; MAX_WIRE_BYTES + 1]).is_none(),
+        "whole message over the cap"
+    );
+    let long_cid = Announce {
+        cid: "z".repeat(MAX_CID + 1),
+        ..announce()
+    };
     assert!(Wire::decode(&Wire::ProfileAnnounce(long_cid).encode()).is_none());
-    let short_sig = Announce { sig: vec![0; 63], ..announce() };
+    let short_sig = Announce {
+        sig: vec![0; 63],
+        ..announce()
+    };
     assert!(Wire::decode(&Wire::ProfileAnnounce(short_sig).encode()).is_none());
-    let no_cid = Announce { cid: String::new(), ..announce() };
+    let no_cid = Announce {
+        cid: String::new(),
+        ..announce()
+    };
     assert!(Wire::decode(&Wire::ProfileAnnounce(no_cid).encode()).is_none());
 }
 
 #[test]
 fn an_inline_profile_has_a_cap_and_a_bigger_file_is_not_a_blob() {
-    let blob = |n: usize| Wire::ProfileBlob { announce: announce(), file: vec![1; n] }.encode();
-    assert!(blob(MAX_INLINE_PROFILE).len() <= MAX_WIRE_BYTES && Wire::decode(&blob(MAX_INLINE_PROFILE)).is_some(), "at the cap");
-    assert!(Wire::decode(&blob(MAX_INLINE_PROFILE + 1)).is_none(), "over the cap: the sender uses ProfileAnnounce");
+    let blob = |n: usize| {
+        Wire::ProfileBlob {
+            announce: announce(),
+            file: vec![1; n],
+        }
+        .encode()
+    };
+    assert!(
+        blob(MAX_INLINE_PROFILE).len() <= MAX_WIRE_BYTES
+            && Wire::decode(&blob(MAX_INLINE_PROFILE)).is_some(),
+        "at the cap"
+    );
+    assert!(
+        Wire::decode(&blob(MAX_INLINE_PROFILE + 1)).is_none(),
+        "over the cap: the sender uses ProfileAnnounce"
+    );
     assert!(Wire::decode(&blob(0)).is_none(), "no file");
-    let bad = Announce { cid: String::new(), ..announce() };
-    assert!(Wire::decode(&Wire::ProfileBlob { announce: bad, file: vec![1; 9] }.encode()).is_none(), "the announce is checked too");
+    let bad = Announce {
+        cid: String::new(),
+        ..announce()
+    };
+    assert!(
+        Wire::decode(
+            &Wire::ProfileBlob {
+                announce: bad,
+                file: vec![1; 9]
+            }
+            .encode()
+        )
+        .is_none(),
+        "the announce is checked too"
+    );
 }
 
 /// An announce of `file` by a fresh author (version 1, CID "zCid").
@@ -286,7 +349,10 @@ fn a_blob_is_kept_only_when_hash_and_signature_hold() {
     assert!(!f.note_blob(a.clone(), other));
     assert!(f.cached("zCid", &a.sha256).is_none() && f.announce_of(&a.author).is_none());
     // A bad signature (the hash matches the file): rejected.
-    let forged = Announce { version: 2, ..a.clone() };
+    let forged = Announce {
+        version: 2,
+        ..a.clone()
+    };
     assert!(!f.note_blob(forged, file.clone()));
     assert!(f.announce_of(&a.author).is_none());
     // Over the cap: rejected, the reader must download by CID.
@@ -307,21 +373,67 @@ fn a_blob_is_kept_only_when_hash_and_signature_hold() {
 
 #[test]
 fn blob_messages_have_limits_and_fit_the_wire() {
-    let chunk = |cid: &str, index: u16, total: u16, n: usize| Wire::BlobChunk { cid: cid.into(), sha256: [4; 32], index, total, bytes: vec![1; n] }.encode();
+    let chunk = |cid: &str, index: u16, total: u16, n: usize| {
+        Wire::BlobChunk {
+            cid: cid.into(),
+            sha256: [4; 32],
+            index,
+            total,
+            bytes: vec![1; n],
+        }
+        .encode()
+    };
     let cid = "z".repeat(MAX_CID);
-    assert!(chunk(&cid, 0, 1, BLOB_CHUNK).len() <= MAX_WIRE_BYTES, "the largest chunk fits");
+    assert!(
+        chunk(&cid, 0, 1, BLOB_CHUNK).len() <= MAX_WIRE_BYTES,
+        "the largest chunk fits"
+    );
     assert!(Wire::decode(&chunk(&cid, 0, 1, BLOB_CHUNK)).is_some());
-    assert!(Wire::decode(&chunk("c", 0, 1, BLOB_CHUNK + 1)).is_none(), "over the chunk size");
+    assert!(
+        Wire::decode(&chunk("c", 0, 1, BLOB_CHUNK + 1)).is_none(),
+        "over the chunk size"
+    );
     assert!(Wire::decode(&chunk("c", 0, 1, 0)).is_none(), "no bytes");
-    assert!(Wire::decode(&chunk("c", 1, 1, 9)).is_none(), "index past the total");
+    assert!(
+        Wire::decode(&chunk("c", 1, 1, 9)).is_none(),
+        "index past the total"
+    );
     assert!(Wire::decode(&chunk("c", 0, MAX_CHUNKS as u16, 9)).is_some());
-    assert!(Wire::decode(&chunk("c", 0, MAX_CHUNKS as u16 + 1, 9)).is_none(), "more chunks than the largest file");
+    assert!(
+        Wire::decode(&chunk("c", 0, MAX_CHUNKS as u16 + 1, 9)).is_none(),
+        "more chunks than the largest file"
+    );
     assert!(Wire::decode(&chunk("", 0, 1, 9)).is_none(), "no cid");
-    assert!(Wire::decode(&chunk(&"z".repeat(MAX_CID + 1), 0, 1, 9)).is_none(), "long cid");
-    assert_eq!(Wire::BlobReq { cid: "c".into(), sha256: [4; 32] }.encode()[0], 6, "appended after ProfileBlob (5)");
+    assert!(
+        Wire::decode(&chunk(&"z".repeat(MAX_CID + 1), 0, 1, 9)).is_none(),
+        "long cid"
+    );
+    assert_eq!(
+        Wire::BlobReq {
+            cid: "c".into(),
+            sha256: [4; 32]
+        }
+        .encode()[0],
+        6,
+        "appended after ProfileBlob (5)"
+    );
     assert_eq!(chunk("c", 0, 1, 1)[0], 7);
-    assert!(Wire::decode(&Wire::BlobReq { cid: String::new(), sha256: [4; 32] }.encode()).is_none());
-    assert!(Wire::decode(&Wire::BlobReq { cid: "z".repeat(MAX_CID + 1), sha256: [4; 32] }.encode()).is_none());
+    assert!(Wire::decode(
+        &Wire::BlobReq {
+            cid: String::new(),
+            sha256: [4; 32]
+        }
+        .encode()
+    )
+    .is_none());
+    assert!(Wire::decode(
+        &Wire::BlobReq {
+            cid: "z".repeat(MAX_CID + 1),
+            sha256: [4; 32]
+        }
+        .encode()
+    )
+    .is_none());
 }
 
 #[test]
@@ -329,19 +441,30 @@ fn garbage_is_rejected() {
     assert!(Wire::decode(&[]).is_none());
     assert!(Wire::decode(&[0xff; 40]).is_none(), "bad variant");
     assert!(Wire::decode(&[9]).is_none(), "variant past the last one");
-    assert!(Wire::decode(&[5, 1, 2, 3]).is_none(), "a ProfileBlob that is cut off");
-    let mut trailing = Wire::ChainPending { tx: [3; 32], kind: WriteKind::Revoke }.encode();
+    assert!(
+        Wire::decode(&[5, 1, 2, 3]).is_none(),
+        "a ProfileBlob that is cut off"
+    );
+    let mut trailing = Wire::ChainPending {
+        tx: [3; 32],
+        kind: WriteKind::Revoke,
+    }
+    .encode();
     trailing.push(0);
     assert!(Wire::decode(&trailing).is_none(), "trailing byte");
     let cut = Wire::Heads(vec![([1; 32], 4)]).encode();
     assert!(Wire::decode(&cut[..cut.len() - 1]).is_none(), "truncated");
     // a format 1 Wire::Event of any kind still decodes as bytes, but the event decoder refuses it
     let old = Wire::Event(b"logos:pukaar:1\0 not an event".to_vec());
-    let Some(Wire::Event(b)) = Wire::decode(&old.encode()) else { panic!() };
+    let Some(Wire::Event(b)) = Wire::decode(&old.encode()) else {
+        panic!()
+    };
     assert!(pukaar_logic::event::decode(&b).is_err());
     // a tampered announce still decodes (sizes are fine) but fails its signature check
     let mut a = announce();
     a.version += 1;
-    let Some(Wire::ProfileAnnounce(a)) = Wire::decode(&Wire::ProfileAnnounce(a).encode()) else { panic!() };
+    let Some(Wire::ProfileAnnounce(a)) = Wire::decode(&Wire::ProfileAnnounce(a).encode()) else {
+        panic!()
+    };
     assert!(a.verify().is_err());
 }

@@ -63,7 +63,7 @@ pub struct Node {
     pub chain: Option<SharedChain>,
     /// Our own LEZ account. Each event we sign names it as `author_account`.
     pub account: Key,
-    pub config: Config,         // from details.json
+    pub config: Config,           // from details.json
     pub locations: Vec<Location>, // from places.json
     /// The hidden places of places.json (retired or removed): an admin can restore them.
     pub retired: Vec<Location>,
@@ -116,7 +116,8 @@ impl Node {
     /// Back `roles` with the cached chain reads. Our events name the newest block it has read.
     pub fn attach_chain(&mut self, c: SharedChain) {
         let for_roles = c.clone();
-        self.roles = Box::new(move |k, a, block| for_roles.lock().unwrap().role_of_author(k, a, block));
+        self.roles =
+            Box::new(move |k, a, block| for_roles.lock().unwrap().role_of_author(k, a, block));
         self.chain = Some(c);
     }
 
@@ -148,39 +149,62 @@ impl Node {
     /// member that nobody else knows gets a role once an admin approves. True when it was new.
     /// A request that is not ours, or not signed twice, is ignored.
     pub fn on_join_req(&self, req: &[u8]) -> bool {
-        let Ok((body, _)) = crate::joinreq::parse(req) else { return false };
+        let Ok((body, _)) = crate::joinreq::parse(req) else {
+            return false;
+        };
         let ours = body.site_id == self.store.site;
-        ours && self.chain.as_ref().is_some_and(|c| c.lock().unwrap().hint(body.user_account, Some(&body.pukaar_ed_pk)))
+        ours && self.chain.as_ref().is_some_and(|c| {
+            c.lock()
+                .unwrap()
+                .hint(body.user_account, Some(&body.pukaar_ed_pk))
+        })
     }
 
     /// A profile announce from Delivery: keep it for the fetchers when its signature holds. They
     /// read the file, show the name and learn the account of an author that the chain does not
     /// list. True when it was kept.
     pub fn on_announce(&self, a: Announce) -> bool {
-        a.site == self.store.site && self.fetched.as_ref().is_some_and(|f| f.lock().unwrap().note_announce(a))
+        a.site == self.store.site
+            && self
+                .fetched
+                .as_ref()
+                .is_some_and(|f| f.lock().unwrap().note_announce(a))
     }
 
     /// A profile announce with its file (`Wire::ProfileBlob`): keep both for the fetchers and for an
     /// approval. True when the file was new and genuine.
     pub fn on_profile_blob(&self, a: Announce, file: Vec<u8>) -> bool {
-        a.site == self.store.site && self.fetched.as_ref().is_some_and(|f| f.lock().unwrap().note_blob(a, file))
+        a.site == self.store.site
+            && self
+                .fetched
+                .as_ref()
+                .is_some_and(|f| f.lock().unwrap().note_blob(a, file))
     }
 
     /// A showcase announce from Delivery: kept for the fetchers when it is for this site, from an active member,
     /// and signed. True when it was kept.
     pub fn on_showcase_announce(&self, a: Announce) -> bool {
-        a.site == self.store.site && self.approved_keys().contains(&a.author) && self.fetched.as_ref().is_some_and(|f| f.lock().unwrap().note_showcase(a))
+        a.site == self.store.site
+            && self.approved_keys().contains(&a.author)
+            && self
+                .fetched
+                .as_ref()
+                .is_some_and(|f| f.lock().unwrap().note_showcase(a))
     }
 
     /// `announce_req` for the showcase announces.
     #[must_use]
     pub fn showcase_req(&self) -> Option<crate::sync::Wire> {
-        Some(crate::sync::Wire::ShowcaseReq(self.fetched.as_ref()?.lock().unwrap().showcase_list()))
+        Some(crate::sync::Wire::ShowcaseReq(
+            self.fetched.as_ref()?.lock().unwrap().showcase_list(),
+        ))
     }
 
     /// `on_announce_req` for a `ShowcaseReq`: one `ShowcaseAnnounce` for each that the sender lacks.
     pub fn on_showcase_req(&self, w: &crate::sync::Wire, minute: u64) -> Vec<crate::sync::Wire> {
-        let (Some(f), crate::sync::Wire::ShowcaseReq(theirs)) = (&self.fetched, w) else { return vec![] };
+        let (Some(f), crate::sync::Wire::ShowcaseReq(theirs)) = (&self.fetched, w) else {
+            return vec![];
+        };
         if !self.answers(w, minute) {
             return vec![];
         }
@@ -191,13 +215,17 @@ impl Node {
     /// `None` before the fetchers are attached.
     #[must_use]
     pub fn announce_req(&self) -> Option<crate::sync::Wire> {
-        Some(crate::sync::Wire::AnnounceReq(self.fetched.as_ref()?.lock().unwrap().announce_list()))
+        Some(crate::sync::Wire::AnnounceReq(
+            self.fetched.as_ref()?.lock().unwrap().announce_list(),
+        ))
     }
 
     /// An `AnnounceReq` from Delivery: the announces that the sender lacks, when we are an admin or one of the
     /// elected few (see `on_blob`) and the limits allow. Each answer is a `Wire::ProfileAnnounce`.
     pub fn on_announce_req(&self, w: &crate::sync::Wire, minute: u64) -> Vec<crate::sync::Wire> {
-        let (Some(f), crate::sync::Wire::AnnounceReq(theirs)) = (&self.fetched, w) else { return vec![] };
+        let (Some(f), crate::sync::Wire::AnnounceReq(theirs)) = (&self.fetched, w) else {
+            return vec![];
+        };
         if !self.answers(w, minute) {
             return vec![];
         }
@@ -207,7 +235,8 @@ impl Node {
     /// An admin always answers a request. Everyone else only when elected, so 30 members do not all send it.
     fn answers(&self, request: &crate::sync::Wire, minute: u64) -> bool {
         let me = self.me();
-        self.role_now(&me).is_some_and(|r| r >= Rank::Admin) || crate::sync::should_answer(&me, &self.approved_keys(), &request.encode(), minute)
+        self.role_now(&me).is_some_and(|r| r >= Rank::Admin)
+            || crate::sync::should_answer(&me, &self.approved_keys(), &request.encode(), minute)
     }
 
     /// A `BlobReq` or a `BlobChunk` from Delivery (any other message gives nothing). A request gives the
@@ -216,11 +245,23 @@ impl Node {
     /// fetchers when we asked for it. Nothing here is trusted: the file is checked against the chain.
     pub fn on_blob(&self, w: &crate::sync::Wire, minute: u64) -> Vec<crate::sync::Wire> {
         use crate::sync::Wire;
-        let Some(f) = &self.fetched else { return vec![] };
+        let Some(f) = &self.fetched else {
+            return vec![];
+        };
         match w {
-            Wire::BlobReq { cid, sha256 } if self.answers(w, minute) => f.lock().unwrap().answer(cid, sha256),
-            Wire::BlobChunk { cid, sha256, index, total, bytes } => {
-                f.lock().unwrap().note_chunk(cid, sha256, *index, *total, bytes);
+            Wire::BlobReq { cid, sha256 } if self.answers(w, minute) => {
+                f.lock().unwrap().answer(cid, sha256)
+            }
+            Wire::BlobChunk {
+                cid,
+                sha256,
+                index,
+                total,
+                bytes,
+            } => {
+                f.lock()
+                    .unwrap()
+                    .note_chunk(cid, sha256, *index, *total, bytes);
                 vec![]
             }
             _ => vec![],
@@ -230,7 +271,9 @@ impl Node {
     /// The sorted keys of the approved members. They elect who answers Heads.
     #[must_use]
     pub fn approved_keys(&self) -> Vec<Key> {
-        self.chain.as_ref().map_or_else(Vec::new, |c| c.lock().unwrap().approved_keys().into_iter().collect())
+        self.chain.as_ref().map_or_else(Vec::new, |c| {
+            c.lock().unwrap().approved_keys().into_iter().collect()
+        })
     }
 
     #[must_use]
@@ -276,7 +319,9 @@ impl Node {
         // The record there must hold the author key, or the reducer rejects the event.
         if e.u.site == self.store.site {
             if let Some(c) = &self.chain {
-                c.lock().unwrap().hint(e.u.author_account, Some(&e.u.author));
+                c.lock()
+                    .unwrap()
+                    .hint(e.u.author_account, Some(&e.u.author));
             }
         }
         let r = self.store.insert(e);
@@ -322,7 +367,12 @@ impl Node {
 
     #[must_use]
     pub fn state(&self) -> State {
-        reduce(self.store.ordered(), &*self.roles, &self.config, &self.locations)
+        reduce(
+            self.store.ordered(),
+            &*self.roles,
+            &self.config,
+            &self.locations,
+        )
     }
 
     /// The newest chain role of `k`.
@@ -344,7 +394,11 @@ impl Node {
 
     /// Fill `reason` of a removal row from the text in details.json. The row has the hash.
     fn with_reason(&self, mut row: Value) -> Value {
-        let text = row["reason_sha256"].as_str().and_then(|h| hex::decode(h).ok()).and_then(|h| Key::try_from(h).ok()).and_then(|h| self.reasons.get(&h));
+        let text = row["reason_sha256"]
+            .as_str()
+            .and_then(|h| hex::decode(h).ok())
+            .and_then(|h| Key::try_from(h).ok())
+            .and_then(|h| self.reasons.get(&h));
         if let Some(t) = text {
             row["reason"] = json!(t);
         }
@@ -357,10 +411,23 @@ impl Node {
     pub fn member_profile_json(&self, key_hex: &str) -> Result<String, String> {
         let key = parse_id(key_hex.trim()).ok_or("bad member key")?;
         let (m, rank) = {
-            let c = self.chain.as_ref().ok_or("the chain is not connected")?.lock().unwrap();
-            (c.member_by_key(&key).ok_or("not a member of this site")?, c.role_at(&key, 0))
+            let c = self
+                .chain
+                .as_ref()
+                .ok_or("the chain is not connected")?
+                .lock()
+                .unwrap();
+            (
+                c.member_by_key(&key).ok_or("not a member of this site")?,
+                c.role_at(&key, 0),
+            )
         };
-        let announced = self.fetched.as_ref().and_then(|f| f.lock().unwrap().announce_of(&key)).map(|a| a.version).filter(|v| *v > m.profile_version);
+        let announced = self
+            .fetched
+            .as_ref()
+            .and_then(|f| f.lock().unwrap().announce_of(&key))
+            .map(|a| a.version)
+            .filter(|v| *v > m.profile_version);
         // A private profile shows other members the name and the role only: its texts do not leave this call.
         let own = key == self.me();
         let about = self.about.get(&key);
@@ -437,16 +504,30 @@ impl Node {
                 json!({ "block": 0, "ok": false, "error": null }),
             ),
         };
-        let gone: Vec<Value> = people["revoked"].as_array().into_iter().flatten().map(|r| self.with_reason(r.clone())).collect();
+        let gone: Vec<Value> = people["revoked"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|r| self.with_reason(r.clone()))
+            .collect();
         people["revoked"] = json!(gone);
         // O5: a staff name that carries the signature of an admin gets a marker for the UI.
         for list in ["members", "super_admins"] {
             for row in people[list].as_array_mut().into_iter().flatten() {
-                let by_admin = row["key"].as_str().and_then(|k| hex::decode(k).ok()).and_then(|k| <Key>::try_from(k).ok()).is_some_and(|k| self.signed.contains(&k));
+                let by_admin = row["key"]
+                    .as_str()
+                    .and_then(|k| hex::decode(k).ok())
+                    .and_then(|k| <Key>::try_from(k).ok())
+                    .is_some_and(|k| self.signed.contains(&k));
                 row["name_signed_by_admin"] = by_admin.into();
             }
         }
-        let storage = self.fetched.as_ref().map_or(json!({ "pending": 0, "error": null }), |f| f.lock().unwrap().status_json());
+        let storage = self
+            .fetched
+            .as_ref()
+            .map_or(json!({ "pending": 0, "error": null }), |f| {
+                f.lock().unwrap().status_json()
+            });
         json!({
             "site": hex::encode(self.store.site),
             "storage": storage,
@@ -521,7 +602,12 @@ impl Node {
         let s = self.state();
         let mut v: Vec<&Issue> = s.issues.values().collect();
         v.sort_by_key(|i| (i.reported_ts, i.id));
-        Value::Array(v.into_iter().map(|i| issue_json(self, &s, i, now)).collect()).to_string()
+        Value::Array(
+            v.into_iter()
+                .map(|i| issue_json(self, &s, i, now))
+                .collect(),
+        )
+        .to_string()
     }
 
     #[must_use]

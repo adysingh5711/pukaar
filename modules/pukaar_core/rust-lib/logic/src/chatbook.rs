@@ -428,9 +428,18 @@ impl ChatBook {
 
     /// A `Wire::ChatAsk` from Delivery: our announce again. Only an ask from another active member with a good
     /// signature counts, and we answer at most once per `ANSWER_EVERY_MS`, whoever asks.
-    pub fn on_ask(&mut self, key: &SigningKey, site: &Key, m: &AskMsg, members: &[Key], now: u64) -> Option<Vec<u8>> {
+    pub fn on_ask(
+        &mut self,
+        key: &SigningKey,
+        site: &Key,
+        m: &AskMsg,
+        members: &[Key],
+        now: u64,
+    ) -> Option<Vec<u8>> {
         let from = m.body.from;
-        let ok = from != key.verifying_key().to_bytes() && members.contains(&from) && m.check(ASK_DOMAIN, site, &from);
+        let ok = from != key.verifying_key().to_bytes()
+            && members.contains(&from)
+            && m.check(ASK_DOMAIN, site, &from);
         if !ok || (self.answered > 0 && now.saturating_sub(self.answered) < ANSWER_EVERY_MS) {
             return None;
         }
@@ -721,7 +730,10 @@ impl ChatBook {
             .filter(|w| members.contains(w))
             .collect();
         for w in inn {
-            if self.latest(&w).is_some_and(|l| !roster.iter().any(|m| m.address == l)) {
+            if self
+                .latest(&w)
+                .is_some_and(|l| !roster.iter().any(|m| m.address == l))
+            {
                 self.want(convo, w);
             }
         }
@@ -768,33 +780,58 @@ impl ChatBook {
     ///   we first saw it, so that the re-add of `readd` can commit first.
     ///
     /// `None` when nothing is to do, the group already moved, or we do not know its roster (a file from before recovery).
-    pub fn moving(&mut self, convo: &str, roster: &[Member], members: &[Key], me: &Key, now: u64) -> Option<(Key, u64)> {
+    pub fn moving(
+        &mut self,
+        convo: &str,
+        roster: &[Member],
+        members: &[Key],
+        me: &Key,
+        now: u64,
+    ) -> Option<(Key, u64)> {
         let committed = |a: &str| roster.iter().any(|m| !m.pending && m.address == a);
         let mine = self.my_addr().map(str::to_owned);
         let moved: Vec<Key> = roster
             .iter()
             .filter_map(|m| Some((m, self.who_of(&m.address)?)))
             .filter(|(_, w)| w != me && members.contains(w))
-            .filter(|(m, w)| self.latest(w).is_some_and(|l| l != m.address && !committed(l)))
+            .filter(|(m, w)| {
+                self.latest(w)
+                    .is_some_and(|l| l != m.address && !committed(l))
+            })
             .map(|(_, w)| w)
             .collect();
         let quiet = moved.is_empty() && mine.as_deref().is_some_and(committed);
-        if !self.is_group(convo) || self.next_of(convo).is_some() || roster.is_empty() || mine.is_none() || quiet {
+        if !self.is_group(convo)
+            || self.next_of(convo).is_some()
+            || roster.is_empty()
+            || mine.is_none()
+            || quiet
+        {
             self.due.remove(convo);
             return None;
         }
         let since = *self.due.entry(convo.to_owned()).or_insert(now);
         let live = self.adder(roster, members, me);
         let seats = roster.iter().filter(|m| !m.pending).count();
-        let wait = if live.is_some() && seats > 2 { ROLL_AFTER_MS } else { 0 };
-        let by = live.or_else(|| moved.into_iter().chain([*me]).min()).unwrap_or(*me);
+        let wait = if live.is_some() && seats > 2 {
+            ROLL_AFTER_MS
+        } else {
+            0
+        };
+        let by = live
+            .or_else(|| moved.into_iter().chain([*me]).min())
+            .unwrap_or(*me);
         Some((by, since + wait))
     }
 
     /// We start the move of `old`: false when we started one less than `MOVE_RETRY_MS` ago (a second round, or a crash
     /// after the new group was made). The record is kept in the file and goes when the move is linked (`succeed`).
     pub fn begin_move(&mut self, old: &str, now: u64) -> bool {
-        if self.moves.iter().any(|(o, at)| o == old && now.saturating_sub(*at) < MOVE_RETRY_MS) {
+        if self
+            .moves
+            .iter()
+            .any(|(o, at)| o == old && now.saturating_sub(*at) < MOVE_RETRY_MS)
+        {
             return false;
         }
         self.moves.retain(|(o, _)| o != old);
@@ -807,7 +844,13 @@ impl ChatBook {
     /// roster, those still to be added, and the senders of its messages (the roster of a file from before recovery is
     /// not known).
     #[must_use]
-    pub fn old_members(&self, convo: &str, senders: &[String], members: &[Key], me: &Key) -> Vec<Key> {
+    pub fn old_members(
+        &self,
+        convo: &str,
+        senders: &[String],
+        members: &[Key],
+        me: &Key,
+    ) -> Vec<Key> {
         let roster = self.last_roster(convo);
         let by_addr = roster
             .iter()
@@ -823,7 +866,10 @@ impl ChatBook {
     /// The group that `old` was started again as, if any.
     #[must_use]
     pub fn next_of(&self, old: &str) -> Option<&str> {
-        self.next.iter().find(|(o, _)| o == old).map(|(_, n)| n.as_str())
+        self.next
+            .iter()
+            .find(|(o, _)| o == old)
+            .map(|(_, n)| n.as_str())
     }
 
     /// The groups that `convo` started again, oldest first.
@@ -832,7 +878,11 @@ impl ChatBook {
         let mut out: Vec<String> = vec![];
         let mut at = convo.to_owned();
         while out.len() < MAX_CHAIN {
-            match self.next.iter().find(|(o, n)| *n == at && !out.contains(o) && *o != convo) {
+            match self
+                .next
+                .iter()
+                .find(|(o, n)| *n == at && !out.contains(o) && *o != convo)
+            {
                 Some((o, _)) => {
                     at = o.clone();
                     out.insert(0, o.clone());
@@ -855,7 +905,11 @@ impl ChatBook {
         if !self.is_group(new) {
             self.groups.push(new.to_owned());
         }
-        for q in self.group_queue.iter_mut().filter(|q| q.convo == old || was.as_ref() == Some(&q.convo)) {
+        for q in self
+            .group_queue
+            .iter_mut()
+            .filter(|q| q.convo == old || was.as_ref() == Some(&q.convo))
+        {
             q.convo = new.to_owned();
         }
         self.invites.retain(|i| i.convo != old);
@@ -869,7 +923,10 @@ impl ChatBook {
     /// names a group that is not ours is ignored.
     pub fn follow(&mut self, convos: &[Convo]) {
         let live = |id: &str| convos.iter().any(|c| c.id == id && !c.history_only);
-        for c in convos.iter().filter(|c| c.kind == "group" && !c.history_only) {
+        for c in convos
+            .iter()
+            .filter(|c| c.kind == "group" && !c.history_only)
+        {
             if let Some(old) = c.description.as_deref().and_then(|d| d.strip_prefix(AFTER)) {
                 if self.is_group(old) && !self.next_of(old).is_some_and(live) {
                     self.succeed(old, &c.id);
@@ -1490,7 +1547,10 @@ mod tests {
 
     #[test]
     fn a_member_who_restarted_is_added_again_by_the_lowest_member_only() {
-        let lowest = [1u8, 2, 5].into_iter().min_by_key(|s| person(*s).1).unwrap();
+        let lowest = [1u8, 2, 5]
+            .into_iter()
+            .min_by_key(|s| person(*s).1)
+            .unwrap();
         let others: Vec<u8> = [1u8, 2, 5].into_iter().filter(|s| *s != lowest).collect();
         let ((sk, me), (_, a), (_, c)) = (person(lowest), person(others[0]), person(others[1]));
         let all = [a, c, me];
@@ -1506,13 +1566,25 @@ mod tests {
         let m = addr_msg(&mut book(), &kc, "addr-c2", NOW + 1).unwrap();
         mine.on_addr(&SITE, &m, &all);
         mine.readd("g1", &ours, &all, &me);
-        assert_eq!(mine.waiting("g1").collect::<Vec<_>>(), [&c], "c has a new address that the group does not have");
+        assert_eq!(
+            mine.waiting("g1").collect::<Vec<_>>(),
+            [&c],
+            "c has a new address that the group does not have"
+        );
         mine.readd("g1", &ours, &all, &a);
-        assert_eq!(mine.waiting("g1").count(), 1, "a member that is not the lowest adds nobody (and a is not the lowest)");
+        assert_eq!(
+            mine.waiting("g1").count(),
+            1,
+            "a member that is not the lowest adds nobody (and a is not the lowest)"
+        );
         let now_in = roster(&[("me", false), ("addr-a", false), ("addr-c2", true)]);
         mine.invited("g1", &c);
         mine.readd("g1", &now_in, &all, &me);
-        assert_eq!(mine.waiting("g1").count(), 0, "a pending add is not asked again");
+        assert_eq!(
+            mine.waiting("g1").count(),
+            0,
+            "a pending add is not asked again"
+        );
     }
 
     #[test]
@@ -1687,21 +1759,53 @@ mod tests {
         assert_eq!(asker.ask(&ka, &SITE, NOW + 1), None, "one ask per minute");
         assert!(asker.ask(&ka, &SITE, NOW + ASK_EVERY_MS).is_some());
         let m = ask_msg(&ask);
-        assert_eq!(other.on_ask(&kb, &SITE, &m, &[a, b], NOW), None, "no address to give yet");
+        assert_eq!(
+            other.on_ask(&kb, &SITE, &m, &[a, b], NOW),
+            None,
+            "no address to give yet"
+        );
         let mine = other.announce(&kb, &SITE, "addr-b", NOW).unwrap();
-        assert_eq!(other.on_ask(&kb, &SITE, &m, &[b, x], NOW), None, "the asker is not a member");
+        assert_eq!(
+            other.on_ask(&kb, &SITE, &m, &[b, x], NOW),
+            None,
+            "the asker is not a member"
+        );
         let mut forged = m.clone();
         forged.body.ts += 1;
-        assert_eq!(other.on_ask(&kb, &SITE, &forged, &[a, b], NOW), None, "the signature covers the body");
-        assert_eq!(other.on_ask(&kb, &[8; 32], &m, &[a, b], NOW), None, "the signature covers the site");
-        assert_eq!(other.on_ask(&ka, &SITE, &m, &[a, b], NOW), None, "our own ask is not answered");
-        assert_eq!(other.on_ask(&kb, &SITE, &m, &[a, b], NOW), Some(mine.clone()), "the answer is our announce");
-        assert_eq!(other.on_ask(&kb, &SITE, &m, &[a, b], NOW + 1), None, "one answer per 30 seconds");
-        assert_eq!(other.on_ask(&kb, &SITE, &m, &[a, b], NOW + ANSWER_EVERY_MS), Some(mine));
+        assert_eq!(
+            other.on_ask(&kb, &SITE, &forged, &[a, b], NOW),
+            None,
+            "the signature covers the body"
+        );
+        assert_eq!(
+            other.on_ask(&kb, &[8; 32], &m, &[a, b], NOW),
+            None,
+            "the signature covers the site"
+        );
+        assert_eq!(
+            other.on_ask(&ka, &SITE, &m, &[a, b], NOW),
+            None,
+            "our own ask is not answered"
+        );
+        assert_eq!(
+            other.on_ask(&kb, &SITE, &m, &[a, b], NOW),
+            Some(mine.clone()),
+            "the answer is our announce"
+        );
+        assert_eq!(
+            other.on_ask(&kb, &SITE, &m, &[a, b], NOW + 1),
+            None,
+            "one answer per 30 seconds"
+        );
+        assert_eq!(
+            other.on_ask(&kb, &SITE, &m, &[a, b], NOW + ANSWER_EVERY_MS),
+            Some(mine)
+        );
     }
 
     #[test]
-    fn a_restarted_member_with_the_lowest_key_does_not_stop_the_lowest_live_member_from_adding_them() {
+    fn a_restarted_member_with_the_lowest_key_does_not_stop_the_lowest_live_member_from_adding_them(
+    ) {
         let mut seeds = [1u8, 3, 5];
         seeds.sort_by_key(|s| person(*s).1);
         let [low, mid, high] = seeds;
@@ -1714,11 +1818,19 @@ mod tests {
         mine.start_group("g1", &[]);
         let ours = roster(&[("addr-l", false), ("addr-m", false), ("addr-h", false)]);
         mine.readd("g1", &ours, &all, &m);
-        assert_eq!(mine.waiting("g1").count(), 0, "l is live and has the lowest key, so l adds");
+        assert_eq!(
+            mine.waiting("g1").count(),
+            0,
+            "l is live and has the lowest key, so l adds"
+        );
         let again = addr_msg(&mut book(), &person(low).0, "addr-l2", NOW + 1).unwrap();
         mine.on_addr(&SITE, &again, &all);
         mine.readd("g1", &ours, &all, &m);
-        assert_eq!(mine.waiting("g1").collect::<Vec<_>>(), [&l], "l restarted, so m is the lowest live member");
+        assert_eq!(
+            mine.waiting("g1").collect::<Vec<_>>(),
+            [&l],
+            "l restarted, so m is the lowest live member"
+        );
         let mut theirs = book();
         theirs.announce(&person(high).0, &SITE, "addr-h", NOW);
         knows(&mut theirs, low, "addr-l2", &all);
@@ -1737,12 +1849,24 @@ mod tests {
         knows(&mut mine, 3, "addr-a", &all);
         mine.start_group("g1", &[]);
         let pending_old = roster(&[("addr-me", false), ("addr-a", true)]);
-        assert_eq!(mine.moving("g1", &pending_old, &all, &me, NOW), None, "nobody restarted");
+        assert_eq!(
+            mine.moving("g1", &pending_old, &all, &me, NOW),
+            None,
+            "nobody restarted"
+        );
         let m = addr_msg(&mut book(), &ka, "addr-a2", NOW + 1).unwrap();
         mine.on_addr(&SITE, &m, &all);
         mine.readd("g1", &pending_old, &all, &me);
-        assert_eq!(mine.waiting("g1").count(), 0, "a re-add into a group of two never commits, so it is not tried");
-        assert_eq!(mine.moving("g1", &pending_old, &all, &me, NOW + 2), Some((me, NOW + 2)), "FC-15: we move it at once");
+        assert_eq!(
+            mine.waiting("g1").count(),
+            0,
+            "a re-add into a group of two never commits, so it is not tried"
+        );
+        assert_eq!(
+            mine.moving("g1", &pending_old, &all, &me, NOW + 2),
+            Some((me, NOW + 2)),
+            "FC-15: we move it at once"
+        );
     }
 
     /// Three members `l < m < h` in `g1`, from the view of `who` (its seed), which knows the first addresses of all.
@@ -1768,41 +1892,112 @@ mod tests {
     fn the_lowest_live_member_moves_the_group_when_the_re_add_does_not_commit_in_time() {
         let (mut mine, [l, m, h], seeds, r) = three(1);
         let all = [l, m, h];
-        assert_eq!(mine.moving("g1", &r, &all, &m, NOW), None, "nobody restarted");
+        assert_eq!(
+            mine.moving("g1", &r, &all, &m, NOW),
+            None,
+            "nobody restarted"
+        );
         knows(&mut mine, seeds[0], "addr-l2", &all);
         mine.readd("g1", &r, &all, &m);
-        assert_eq!(mine.waiting("g1").collect::<Vec<_>>(), [&l], "the cheap try first");
-        assert_eq!(mine.moving("g1", &r, &all, &m, NOW + 5), Some((m, NOW + 5 + ROLL_AFTER_MS)), "m is the lowest live member");
-        let pending = roster(&[("addr-l", false), ("addr-m", false), ("addr-h", false), ("addr-l2", true)]);
-        assert_eq!(mine.moving("g1", &pending, &all, &m, NOW + 9), Some((m, NOW + 5 + ROLL_AFTER_MS)), "a pending re-add does not stop the clock");
-        let done = roster(&[("addr-l", false), ("addr-m", false), ("addr-h", false), ("addr-l2", false)]);
-        assert_eq!(mine.moving("g1", &done, &all, &m, NOW + 10), None, "the re-add committed");
+        assert_eq!(
+            mine.waiting("g1").collect::<Vec<_>>(),
+            [&l],
+            "the cheap try first"
+        );
+        assert_eq!(
+            mine.moving("g1", &r, &all, &m, NOW + 5),
+            Some((m, NOW + 5 + ROLL_AFTER_MS)),
+            "m is the lowest live member"
+        );
+        let pending = roster(&[
+            ("addr-l", false),
+            ("addr-m", false),
+            ("addr-h", false),
+            ("addr-l2", true),
+        ]);
+        assert_eq!(
+            mine.moving("g1", &pending, &all, &m, NOW + 9),
+            Some((m, NOW + 5 + ROLL_AFTER_MS)),
+            "a pending re-add does not stop the clock"
+        );
+        let done = roster(&[
+            ("addr-l", false),
+            ("addr-m", false),
+            ("addr-h", false),
+            ("addr-l2", false),
+        ]);
+        assert_eq!(
+            mine.moving("g1", &done, &all, &m, NOW + 10),
+            None,
+            "the re-add committed"
+        );
         let (mut theirs, ..) = three(2);
         knows(&mut theirs, seeds[0], "addr-l2", &all);
-        assert_eq!(theirs.moving("g1", &r, &all, &h, NOW).map(|w| w.0), Some(m), "h agrees that m moves it");
-        assert_eq!(theirs.moving("g1", &r, &[m, h], &h, NOW), None, "a member removed from the site does not count");
+        assert_eq!(
+            theirs.moving("g1", &r, &all, &h, NOW).map(|w| w.0),
+            Some(m),
+            "h agrees that m moves it"
+        );
+        assert_eq!(
+            theirs.moving("g1", &r, &[m, h], &h, NOW),
+            None,
+            "a member removed from the site does not count"
+        );
     }
 
     #[test]
-    fn after_our_restart_a_live_member_moves_the_group_and_when_all_restarted_the_lowest_with_a_new_address_does() {
+    fn after_our_restart_a_live_member_moves_the_group_and_when_all_restarted_the_lowest_with_a_new_address_does(
+    ) {
         let (mut mine, [l, m, h], seeds, r) = three(2);
         let all = [l, m, h];
         mine.readd("g1", &r, &all, &h); // keeps the roster
         mine.announce(&person(seeds[2]).0, &SITE, "addr-h2", NOW + 1); // our restart: the group is read-only for us
         let old = mine.last_roster("g1");
-        assert_eq!(mine.moving("g1", &old, &all, &h, NOW + 2), Some((l, NOW + 2 + ROLL_AFTER_MS)), "l can add us back first");
+        assert_eq!(
+            mine.moving("g1", &old, &all, &h, NOW + 2),
+            Some((l, NOW + 2 + ROLL_AFTER_MS)),
+            "l can add us back first"
+        );
         knows(&mut mine, seeds[0], "addr-l2", &all);
-        assert_eq!(mine.moving("g1", &old, &all, &h, NOW + 3).map(|w| w.0), Some(m), "l restarted too");
+        assert_eq!(
+            mine.moving("g1", &old, &all, &h, NOW + 3).map(|w| w.0),
+            Some(m),
+            "l restarted too"
+        );
         knows(&mut mine, seeds[1], "addr-m2", &all);
-        assert_eq!(mine.moving("g1", &old, &all, &h, NOW + 4), Some((l, NOW + 2)), "nobody is live: the lowest with a new address, at once");
-        assert_eq!(mine.moving("g1", &old, &[m, h], &h, NOW + 4).map(|w| w.0), Some(m), "l left the site");
-        assert_eq!(mine.moving("unknown", &[], &all, &h, NOW), None, "a roster that we never saw: only the button");
+        assert_eq!(
+            mine.moving("g1", &old, &all, &h, NOW + 4),
+            Some((l, NOW + 2)),
+            "nobody is live: the lowest with a new address, at once"
+        );
+        assert_eq!(
+            mine.moving("g1", &old, &[m, h], &h, NOW + 4).map(|w| w.0),
+            Some(m),
+            "l left the site"
+        );
+        assert_eq!(
+            mine.moving("unknown", &[], &all, &h, NOW),
+            None,
+            "a roster that we never saw: only the button"
+        );
         let senders = ["addr-m".to_owned(), "stranger".to_owned()];
         let mut back = mine.old_members("g1", &senders, &all, &h);
         back.sort_unstable();
-        assert_eq!(back, vec![l, m], "the roster and the senders, once each, not us");
-        assert_eq!(mine.old_members("g1", &[], &[m, h], &h), vec![m], "a member who left the site is not put back");
-        assert_eq!(mine.old_members("never-seen", &senders, &all, &h), vec![m], "a file from before recovery: the senders");
+        assert_eq!(
+            back,
+            vec![l, m],
+            "the roster and the senders, once each, not us"
+        );
+        assert_eq!(
+            mine.old_members("g1", &[], &[m, h], &h),
+            vec![m],
+            "a member who left the site is not put back"
+        );
+        assert_eq!(
+            mine.old_members("never-seen", &senders, &all, &h),
+            vec![m],
+            "a file from before recovery: the senders"
+        );
     }
 
     #[test]
@@ -1811,18 +2006,36 @@ mod tests {
         let all = [l, m, h];
         knows(&mut mine, seeds[0], "addr-l2", &all);
         assert!(mine.begin_move("g1", NOW));
-        assert!(!mine.begin_move("g1", NOW + 1), "a second round makes no second group");
-        assert!(mine.begin_move("g1", NOW + MOVE_RETRY_MS), "a move that did not finish is tried again");
+        assert!(
+            !mine.begin_move("g1", NOW + 1),
+            "a second round makes no second group"
+        );
+        assert!(
+            mine.begin_move("g1", NOW + MOVE_RETRY_MS),
+            "a move that did not finish is tried again"
+        );
         mine.start_group("g2", &[l, h]);
         mine.succeed("g1", "g2");
-        assert!(mine.begin_move("g1", NOW + MOVE_RETRY_MS + 1), "the record went with the link");
-        assert_eq!(mine.moving("g1", &r, &all, &m, NOW), None, "a group that moved is not moved again");
+        assert!(
+            mine.begin_move("g1", NOW + MOVE_RETRY_MS + 1),
+            "the record went with the link"
+        );
+        assert_eq!(
+            mine.moving("g1", &r, &all, &m, NOW),
+            None,
+            "a group that moved is not moved again"
+        );
         let fresh = roster(&[("addr-m", false), ("addr-l2", true), ("addr-h", true)]);
-        assert_eq!(mine.moving("g2", &fresh, &all, &m, NOW), None, "pending invites with the newest addresses are no restart");
+        assert_eq!(
+            mine.moving("g2", &fresh, &all, &m, NOW),
+            None,
+            "pending invites with the newest addresses are no restart"
+        );
     }
 
     #[test]
-    fn a_group_that_moved_takes_the_queue_hides_behind_the_new_one_and_other_members_follow_one_live_group() {
+    fn a_group_that_moved_takes_the_queue_hides_behind_the_new_one_and_other_members_follow_one_live_group(
+    ) {
         let dir = std::env::temp_dir().join(format!("pukaar-chat-again-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let ((_, a), (_, me)) = (person(1), person(2));
@@ -1832,9 +2045,18 @@ mod tests {
         mine.succeed("g1", "g2");
         assert_eq!(mine.next_of("g1"), Some("g2"));
         assert!(mine.is_group("g2"));
-        assert_eq!(mine.group_targets(), ["g2"], "the message waits for the new group");
-        mine.enqueue_group("g1", "written during the move", NOW + 1).unwrap();
-        assert_eq!(mine.queued_group("g2").count(), 2, "a message to the old group goes to the new one");
+        assert_eq!(
+            mine.group_targets(),
+            ["g2"],
+            "the message waits for the new group"
+        );
+        mine.enqueue_group("g1", "written during the move", NOW + 1)
+            .unwrap();
+        assert_eq!(
+            mine.queued_group("g2").count(),
+            2,
+            "a message to the old group goes to the new one"
+        );
         assert_eq!(mine.waiting("g1").count(), 0);
         mine.succeed("g2", "g4");
         assert_eq!(mine.before("g4"), ["g1", "g2"]);
@@ -1842,12 +2064,32 @@ mod tests {
         assert_eq!(mine.newest_group("g1"), "g4");
         assert_eq!(mine.group_targets(), ["g4"]);
         let again = ChatBook::load(&dir, SITE);
-        assert_eq!(again.next_of("g2"), Some("g4"), "the link is kept in the file");
+        assert_eq!(
+            again.next_of("g2"),
+            Some("g4"),
+            "the link is kept in the file"
+        );
         let mut new = group_convo("g4", "Club", NOW, false);
         new.description = None;
-        let rows = mine.threads_json(&[group_convo("g1", "Club", NOW, true), new], &BTreeMap::new(), &[a, me], &me);
-        let row = |id: &str| rows.as_array().unwrap().iter().find(|r| r["key"] == id).unwrap().clone();
-        assert_eq!(row("g1")["next"], "g2", "the screen moves from the old group to the new one");
+        let rows = mine.threads_json(
+            &[group_convo("g1", "Club", NOW, true), new],
+            &BTreeMap::new(),
+            &[a, me],
+            &me,
+        );
+        let row = |id: &str| {
+            rows.as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["key"] == id)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(
+            row("g1")["next"],
+            "g2",
+            "the screen moves from the old group to the new one"
+        );
         assert!(row("g4")["next"].is_null());
 
         let mut theirs = book();
@@ -1857,19 +2099,35 @@ mod tests {
             c.description = Some(format!("{AFTER}{old}"));
             c
         };
-        theirs.follow(&[after("dead", "old", true), after("evil", "someone-else", false)]);
-        assert_eq!(theirs.next_of("old"), None, "a new group that is not live, or that names a group not ours, is not followed");
+        theirs.follow(&[
+            after("dead", "old", true),
+            after("evil", "someone-else", false),
+        ]);
+        assert_eq!(
+            theirs.next_of("old"),
+            None,
+            "a new group that is not live, or that names a group not ours, is not followed"
+        );
         assert!(!theirs.is_group("evil"));
         theirs.follow(&[after("new", "old", false), after("twin", "old", false)]);
-        assert_eq!(theirs.next_of("old"), Some("new"), "the first live one wins");
+        assert_eq!(
+            theirs.next_of("old"),
+            Some("new"),
+            "the first live one wins"
+        );
         theirs.follow(&[after("new", "old", true), after("twin", "old", false)]);
-        assert_eq!(theirs.next_of("old"), Some("twin"), "a dead link gives way to a live group");
+        assert_eq!(
+            theirs.next_of("old"),
+            Some("twin"),
+            "a dead link gives way to a live group"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_file_from_before_recovery_still_loads() {
-        let b: ChatBook = serde_json::from_str(r#"{"addrs":[],"links":[],"queue":[],"groups":["g1"]}"#).unwrap();
+        let b: ChatBook =
+            serde_json::from_str(r#"{"addrs":[],"links":[],"queue":[],"groups":["g1"]}"#).unwrap();
         assert!(b.is_group("g1") && b.next_of("g1").is_none() && b.last_roster("g1").is_empty());
     }
 }

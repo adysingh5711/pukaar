@@ -64,8 +64,10 @@ impl Site {
             .collect();
         let mut nodes: Vec<Node> = keys.into_iter().map(|k| node(k, &roles)).collect();
         for n in &mut nodes {
-            n.names.insert(roles_key(&roles, Rank::SuperAdmin), "Site admin".into());
-            n.names.insert(roles_key(&roles, Rank::Steward), "Facilities".into());
+            n.names
+                .insert(roles_key(&roles, Rank::SuperAdmin), "Site admin".into());
+            n.names
+                .insert(roles_key(&roles, Rank::Steward), "Facilities".into());
         }
         let mut it = nodes.into_iter();
         let mut next = || it.next().unwrap();

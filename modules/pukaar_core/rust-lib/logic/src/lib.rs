@@ -5,6 +5,7 @@
 pub use pukaar_sites_rules as rules;
 
 pub mod chain;
+pub mod chatbook;
 pub mod checkpoint;
 pub mod event;
 pub mod fetch;
@@ -13,7 +14,6 @@ pub mod github;
 pub mod identity;
 pub mod joinreq;
 pub mod lezkey;
-pub mod chatbook;
 pub mod meet;
 pub mod node;
 pub mod ops;

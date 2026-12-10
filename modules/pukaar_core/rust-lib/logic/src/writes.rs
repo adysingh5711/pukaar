@@ -16,8 +16,9 @@ use crate::chain::{backup_pda, checkpoint_pda, member_pda, pda, site_pda, Accoun
 use crate::event::{sha256, Location, OTHER_LOCATION};
 use crate::fetch::{Details, Places, DETAILS_SCHEMA};
 use pukaar_sites_rules::{
-    seed, AnchorIx, ApproveBatchIx, SetBackupIx, ApproveEntry, ApproveItem, Auth, CheckpointRecord, CreateSite, CreateSiteIx, GateConfig, Instruction,
-    JoinBody, Pointer, ProfileItem, Rank, RevokeBatchIx, RevokeItem, Role, RoleItem, SetPointerIx, SetProfileBatchIx, SetRoleBatchIx,
+    seed, AnchorIx, ApproveBatchIx, ApproveEntry, ApproveItem, Auth, CheckpointRecord, CreateSite,
+    CreateSiteIx, GateConfig, Instruction, JoinBody, Pointer, ProfileItem, Rank, RevokeBatchIx,
+    RevokeItem, Role, RoleItem, SetBackupIx, SetPointerIx, SetProfileBatchIx, SetRoleBatchIx,
     SuperAdminIx, JOIN_BODY_LEN,
 };
 
@@ -35,7 +36,10 @@ pub fn clock_program() -> AccountId {
     const SYSTEM_UPGRADER: AccountId = [0xFD; 32];
     let mut name = [0u8; 32];
     name[..5].copy_from_slice(b"clock");
-    pda(&SYSTEM_UPGRADER, &sha256(&[&b"/LEE/SystemUpgrader/v1/Name\0\0\0\0\0"[..], &name].concat()))
+    pda(
+        &SYSTEM_UPGRADER,
+        &sha256(&[&b"/LEE/SystemUpgrader/v1/Name\0\0\0\0\0"[..], &name].concat()),
+    )
 }
 
 /// One actor of a transaction. `program` is the program whose actor state at `id` runs. `sign` is
@@ -49,7 +53,11 @@ pub struct Mention {
 
 impl Mention {
     fn public(id: AccountId, program: AccountId) -> Self {
-        Mention { id, sign: false, program }
+        Mention {
+            id,
+            sign: false,
+            program,
+        }
     }
 }
 
@@ -81,19 +89,34 @@ pub struct Ctx {
 
 impl Ctx {
     fn auth(&self) -> Auth {
-        Auth { site_id: self.site_id, now_ms: self.now_ms, claimed: self.claimed }
+        Auth {
+            site_id: self.site_id,
+            now_ms: self.now_ms,
+            claimed: self.claimed,
+        }
     }
 
     /// The Site, our Member, then the Member of every target: the accounts of a role instruction.
     fn site_accounts(&self, targets: &[AccountId]) -> Vec<AccountId> {
-        let mut v = vec![site_pda(&self.program, &self.site_id), member_pda(&self.program, &self.site_id, &self.signer)];
-        v.extend(targets.iter().map(|t| member_pda(&self.program, &self.site_id, t)));
+        let mut v = vec![
+            site_pda(&self.program, &self.site_id),
+            member_pda(&self.program, &self.site_id, &self.signer),
+        ];
+        v.extend(
+            targets
+                .iter()
+                .map(|t| member_pda(&self.program, &self.site_id, t)),
+        );
         v
     }
 
     fn tx(&self, ix: Instruction, pdas: Vec<AccountId>) -> Tx {
         let mut accounts = vec![
-            Mention { id: self.signer, sign: true, program: self.program },
+            Mention {
+                id: self.signer,
+                sign: true,
+                program: self.program,
+            },
             Mention::public(CLOCK_ACCOUNT, clock_program()),
         ];
         for id in pdas {
@@ -101,7 +124,12 @@ impl Ctx {
                 accounts.push(Mention::public(id, self.program));
             }
         }
-        Tx { ix: borsh::to_vec(&ix).expect("borsh"), accounts, root: 0, payer: self.signer }
+        Tx {
+            ix: borsh::to_vec(&ix).expect("borsh"),
+            accounts,
+            root: 0,
+            payer: self.signer,
+        }
     }
 }
 
@@ -109,7 +137,14 @@ impl Ctx {
 pub type Pointed = (String, [u8; 32]);
 
 /// `create_site`: the signer makes the site and becomes its first member (Admin and super admin).
-pub fn create_site(ctx: &Ctx, salt: [u8; 32], pukaar_key: [u8; 32], details: Pointed, places: Pointed, keyring: Pointed) -> Tx {
+pub fn create_site(
+    ctx: &Ctx,
+    salt: [u8; 32],
+    pukaar_key: [u8; 32],
+    details: Pointed,
+    places: Pointed,
+    keyring: Pointed,
+) -> Tx {
     let creator = ctx.signer;
     let site_id = seed::site_id(&creator, &salt);
     let args = CreateSite {
@@ -127,47 +162,105 @@ pub fn create_site(ctx: &Ctx, salt: [u8; 32], pukaar_key: [u8; 32], details: Poi
         access_duration_ms: 0,
         renew_window_ms: 0,
     };
-    let pdas = vec![site_pda(&ctx.program, &site_id), member_pda(&ctx.program, &site_id, &creator)];
-    ctx.tx(Instruction::CreateSite(CreateSiteIx { args, now_ms: ctx.now_ms }), pdas)
+    let pdas = vec![
+        site_pda(&ctx.program, &site_id),
+        member_pda(&ctx.program, &site_id, &creator),
+    ];
+    ctx.tx(
+        Instruction::CreateSite(CreateSiteIx {
+            args,
+            now_ms: ctx.now_ms,
+        }),
+        pdas,
+    )
 }
 
 /// The LEZ account that a join request names.
 pub fn requester(item: &ApproveItem) -> Result<AccountId, String> {
     let body: &[u8; JOIN_BODY_LEN] = item.request[..JOIN_BODY_LEN].try_into().expect("162 bytes");
-    Ok(JoinBody::parse(body).ok_or("bad join request")?.user_account)
+    Ok(JoinBody::parse(body)
+        .ok_or("bad join request")?
+        .user_account)
 }
 
 /// `approve_batch`: `items` are (item, is_new). `roster_len` is the one read from the Site, and the
 /// keyring is the new one that holds the Seat of every approved member.
-pub fn approve_batch(ctx: &Ctx, roster_len: u32, keyring: Pointed, items: Vec<(ApproveItem, bool)>) -> Result<Tx, String> {
-    let targets = items.iter().map(|(i, _)| requester(i)).collect::<Result<Vec<_>, _>>()?;
-    let items = items.into_iter().map(|(item, is_new)| ApproveEntry { item, is_new }).collect();
-    let ix = ApproveBatchIx { auth: ctx.auth(), roster_len, keyring_cid: keyring.0, keyring_sha256: keyring.1, items };
+pub fn approve_batch(
+    ctx: &Ctx,
+    roster_len: u32,
+    keyring: Pointed,
+    items: Vec<(ApproveItem, bool)>,
+) -> Result<Tx, String> {
+    let targets = items
+        .iter()
+        .map(|(i, _)| requester(i))
+        .collect::<Result<Vec<_>, _>>()?;
+    let items = items
+        .into_iter()
+        .map(|(item, is_new)| ApproveEntry { item, is_new })
+        .collect();
+    let ix = ApproveBatchIx {
+        auth: ctx.auth(),
+        roster_len,
+        keyring_cid: keyring.0,
+        keyring_sha256: keyring.1,
+        items,
+    };
     Ok(ctx.tx(Instruction::ApproveBatch(ix), ctx.site_accounts(&targets)))
 }
 
 pub fn set_role_batch(ctx: &Ctx, items: Vec<(AccountId, Role)>) -> Tx {
     let targets: Vec<AccountId> = items.iter().map(|(u, _)| *u).collect();
-    let items = items.into_iter().map(|(user, role)| RoleItem { user, role }).collect();
-    ctx.tx(Instruction::SetRoleBatch(SetRoleBatchIx { auth: ctx.auth(), items }), ctx.site_accounts(&targets))
+    let items = items
+        .into_iter()
+        .map(|(user, role)| RoleItem { user, role })
+        .collect();
+    ctx.tx(
+        Instruction::SetRoleBatch(SetRoleBatchIx {
+            auth: ctx.auth(),
+            items,
+        }),
+        ctx.site_accounts(&targets),
+    )
 }
 
 /// `revoke_batch`: `items` are (account, SHA-256 of the reason text). The text goes to `details.json`.
 pub fn revoke_batch(ctx: &Ctx, keyring: Pointed, items: Vec<(AccountId, [u8; 32])>) -> Tx {
     let targets: Vec<AccountId> = items.iter().map(|(u, _)| *u).collect();
-    let items = items.into_iter().map(|(user, reason_sha256)| RevokeItem { user, reason_sha256 }).collect();
-    let ix = RevokeBatchIx { auth: ctx.auth(), keyring_cid: keyring.0, keyring_sha256: keyring.1, items };
+    let items = items
+        .into_iter()
+        .map(|(user, reason_sha256)| RevokeItem {
+            user,
+            reason_sha256,
+        })
+        .collect();
+    let ix = RevokeBatchIx {
+        auth: ctx.auth(),
+        keyring_cid: keyring.0,
+        keyring_sha256: keyring.1,
+        items,
+    };
     ctx.tx(Instruction::RevokeBatch(ix), ctx.site_accounts(&targets))
 }
 
 pub fn set_profile_batch(ctx: &Ctx, items: Vec<ProfileItem>) -> Tx {
     let targets: Vec<AccountId> = items.iter().map(|i| i.user).collect();
-    ctx.tx(Instruction::SetProfileBatch(SetProfileBatchIx { auth: ctx.auth(), items }), ctx.site_accounts(&targets))
+    ctx.tx(
+        Instruction::SetProfileBatch(SetProfileBatchIx {
+            auth: ctx.auth(),
+            items,
+        }),
+        ctx.site_accounts(&targets),
+    )
 }
 
 /// `set_details`, `set_places` or `set_keyring`.
 pub fn set_pointer(ctx: &Ctx, kind: Pointer, to: Pointed) -> Tx {
-    let ix = SetPointerIx { auth: ctx.auth(), cid: to.0, sha256: to.1 };
+    let ix = SetPointerIx {
+        auth: ctx.auth(),
+        cid: to.0,
+        sha256: to.1,
+    };
     let ix = match kind {
         Pointer::Details => Instruction::SetDetails(ix),
         Pointer::Places => Instruction::SetPlaces(ix),
@@ -185,28 +278,59 @@ pub enum SuperOp {
 
 /// `super_admin_add`, `super_admin_remove` and `super_admin_transfer`. A remove names no Member.
 pub fn super_admin(ctx: &Ctx, op: SuperOp, target: AccountId) -> Tx {
-    let ix = SuperAdminIx { auth: ctx.auth(), target };
+    let ix = SuperAdminIx {
+        auth: ctx.auth(),
+        target,
+    };
     let ix = match op {
         SuperOp::Add => Instruction::SuperAdminAdd(ix),
         SuperOp::Remove => Instruction::SuperAdminRemove(ix),
         SuperOp::Transfer => Instruction::SuperAdminTransfer(ix),
     };
-    let targets: &[AccountId] = if op == SuperOp::Remove { &[] } else { &[target] };
+    let targets: &[AccountId] = if op == SuperOp::Remove {
+        &[]
+    } else {
+        &[target]
+    };
     ctx.tx(ix, ctx.site_accounts(targets))
 }
 
 /// `anchor`: `signer_pk` is the Pukaar key of our Member. The signature fields stay zero: clients
 /// check the checkpoint off-chain (as the runner does). Used by 2.5 with the anchor rule of O10.
 pub fn anchor(ctx: &Ctx, heads_root: [u8; 32], n_events: u64, signer_pk: [u8; 32]) -> Tx {
-    let record = CheckpointRecord { site_id: ctx.site_id, heads_root, n_events, signer_pk, sig_r: [0; 32], sig_s: [0; 32] };
-    let pdas = vec![member_pda(&ctx.program, &ctx.site_id, &ctx.signer), checkpoint_pda(&ctx.program, &ctx.site_id, &heads_root)];
-    ctx.tx(Instruction::Anchor(AnchorIx { record, now_ms: ctx.now_ms }), pdas)
+    let record = CheckpointRecord {
+        site_id: ctx.site_id,
+        heads_root,
+        n_events,
+        signer_pk,
+        sig_r: [0; 32],
+        sig_s: [0; 32],
+    };
+    let pdas = vec![
+        member_pda(&ctx.program, &ctx.site_id, &ctx.signer),
+        checkpoint_pda(&ctx.program, &ctx.site_id, &heads_root),
+    ];
+    ctx.tx(
+        Instruction::Anchor(AnchorIx {
+            record,
+            now_ms: ctx.now_ms,
+        }),
+        pdas,
+    )
 }
 
 /// `set_backup`: our own backup pointer, made by the first backup and overwritten by the next. Any active member may.
 pub fn set_backup(ctx: &Ctx, cid: &str, sha256: [u8; 32]) -> Tx {
-    let ix = SetBackupIx { site_id: ctx.site_id, now_ms: ctx.now_ms, cid: cid.into(), sha256 };
-    let pdas = vec![member_pda(&ctx.program, &ctx.site_id, &ctx.signer), backup_pda(&ctx.program, &ctx.site_id, &ctx.signer)];
+    let ix = SetBackupIx {
+        site_id: ctx.site_id,
+        now_ms: ctx.now_ms,
+        cid: cid.into(),
+        sha256,
+    };
+    let pdas = vec![
+        member_pda(&ctx.program, &ctx.site_id, &ctx.signer),
+        backup_pda(&ctx.program, &ctx.site_id, &ctx.signer),
+    ];
     ctx.tx(Instruction::SetBackup(ix), pdas)
 }
 
@@ -236,7 +360,9 @@ pub fn parse_role(s: &str) -> Result<Role, String> {
         "resident" => Ok(Role::Resident),
         "steward" => Ok(Role::Steward),
         "admin" => Ok(Role::Admin),
-        other => Err(format!("unknown role {other}: use resident, steward or admin")),
+        other => Err(format!(
+            "unknown role {other}: use resident, steward or admin"
+        )),
     }
 }
 
@@ -255,8 +381,18 @@ pub struct Genesis {
 pub fn genesis(json: &str) -> Result<Genesis, String> {
     let v: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
     let g = v.get("Genesis").ok_or("not a genesis body")?;
-    let text = |k: &str| g.get(k).and_then(|x| x.as_str()).map(|s| s.trim().to_string()).ok_or_else(|| format!("missing {k}"));
-    let num = |k: &str| g.get(k).and_then(|x| x.as_u64()).and_then(|n| u32::try_from(n).ok()).ok_or_else(|| format!("missing or bad {k}"));
+    let text = |k: &str| {
+        g.get(k)
+            .and_then(|x| x.as_str())
+            .map(|s| s.trim().to_string())
+            .ok_or_else(|| format!("missing {k}"))
+    };
+    let num = |k: &str| {
+        g.get(k)
+            .and_then(|x| x.as_u64())
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(|| format!("missing or bad {k}"))
+    };
     let (name, admin_name) = (text("name")?, text("admin_name")?);
     if admin_name.is_empty() {
         return Err("the admin must be named".into());
@@ -264,7 +400,9 @@ pub fn genesis(json: &str) -> Result<Genesis, String> {
     if name.is_empty() {
         return Err("the site needs a name".into());
     }
-    let categories: Vec<String> = serde_json::from_value(g.get("categories").cloned().unwrap_or_default()).map_err(|_| "bad categories")?;
+    let categories: Vec<String> =
+        serde_json::from_value(g.get("categories").cloned().unwrap_or_default())
+            .map_err(|_| "bad categories")?;
     let categories: Vec<String> = categories.iter().map(|c| c.trim().to_string()).collect();
     if categories.is_empty() {
         return Err("add at least one category".into());
@@ -272,13 +410,20 @@ pub fn genesis(json: &str) -> Result<Genesis, String> {
     if categories.iter().any(|c| c.is_empty()) {
         return Err("a category can't be empty".into());
     }
-    if let Some(c) = categories.iter().enumerate().find(|(i, c)| categories[..*i].contains(c)) {
+    if let Some(c) = categories
+        .iter()
+        .enumerate()
+        .find(|(i, c)| categories[..*i].contains(c))
+    {
         return Err(format!("category {} is listed twice", c.1));
     }
-    let locations: Vec<Location> = serde_json::from_value(g.get("locations").cloned().unwrap_or_default()).map_err(|_| "bad locations")?;
+    let locations: Vec<Location> =
+        serde_json::from_value(g.get("locations").cloned().unwrap_or_default())
+            .map_err(|_| "bad locations")?;
     let mut places = Places::new(vec![]);
     for l in &locations {
-        apply_place_op(&mut places, &PlaceOp::Add(l.clone())).map_err(|e| e.replace("is used already", "is used twice"))?;
+        apply_place_op(&mut places, &PlaceOp::Add(l.clone()))
+            .map_err(|e| e.replace("is used already", "is used twice"))?;
     }
     let details = Details {
         schema: DETAILS_SCHEMA.into(),
@@ -289,7 +434,11 @@ pub fn genesis(json: &str) -> Result<Genesis, String> {
         max_open_per_author: num("max_open_per_author")?,
         revoke_reasons: Default::default(),
     };
-    Ok(Genesis { details, places, admin_name })
+    Ok(Genesis {
+        details,
+        places,
+        admin_name,
+    })
 }
 
 // ---- places.json edits ----
@@ -307,7 +456,11 @@ pub enum PlaceOp {
 }
 
 fn trimmed(l: &Location) -> Location {
-    Location { code: l.code.trim().into(), label: l.label.trim().into(), group: l.group.trim().into() }
+    Location {
+        code: l.code.trim().into(),
+        label: l.label.trim().into(),
+        group: l.group.trim().into(),
+    }
 }
 
 /// A place needs a code, a name and a group. "other" is the code of a place that is not on the list.
@@ -317,7 +470,9 @@ pub fn check_place(l: &Location) -> Result<(), String> {
         return Err("every location needs a code".into());
     }
     if l.code == OTHER_LOCATION {
-        return Err(format!("the code {OTHER_LOCATION} is reserved for places not on the list"));
+        return Err(format!(
+            "the code {OTHER_LOCATION} is reserved for places not on the list"
+        ));
     }
     if l.label.is_empty() || l.group.is_empty() {
         return Err(format!("location {} needs a name and a group", l.code));
@@ -332,7 +487,10 @@ pub fn apply_place_op(p: &mut Places, op: &PlaceOp) -> Result<(), String> {
         PlaceOp::Add(l) => {
             check_place(l)?;
             let l = trimmed(l);
-            if find(&p.places, &l.code).or_else(|| find(&p.retired, &l.code)).is_some() {
+            if find(&p.places, &l.code)
+                .or_else(|| find(&p.retired, &l.code))
+                .is_some()
+            {
                 return Err(format!("location code {} is used already", l.code));
             }
             p.places.push(l);
@@ -340,7 +498,11 @@ pub fn apply_place_op(p: &mut Places, op: &PlaceOp) -> Result<(), String> {
         PlaceOp::Edit(l) => {
             check_place(l)?;
             let l = trimmed(l);
-            let list = if find(&p.places, &l.code).is_some() { &mut p.places } else { &mut p.retired };
+            let list = if find(&p.places, &l.code).is_some() {
+                &mut p.places
+            } else {
+                &mut p.retired
+            };
             let i = find(list, &l.code).ok_or_else(|| format!("no location {}", l.code))?;
             list[i] = l;
         }
@@ -369,7 +531,13 @@ mod tests {
     const SITE: [u8; 32] = [9; 32];
 
     fn ctx() -> Ctx {
-        Ctx { program: PROGRAM, site_id: SITE, signer: SIGNER, claimed: Rank::SuperAdmin, now_ms: 1_700_000_000_000 }
+        Ctx {
+            program: PROGRAM,
+            site_id: SITE,
+            signer: SIGNER,
+            claimed: Rank::SuperAdmin,
+            now_ms: 1_700_000_000_000,
+        }
     }
 
     fn ptr(n: u8) -> Pointed {
@@ -385,7 +553,11 @@ mod tests {
     }
 
     fn auth() -> Auth {
-        Auth { site_id: SITE, now_ms: 1_700_000_000_000, claimed: Rank::SuperAdmin }
+        Auth {
+            site_id: SITE,
+            now_ms: 1_700_000_000_000,
+            claimed: Rank::SuperAdmin,
+        }
     }
 
     #[test]
@@ -408,71 +580,164 @@ mod tests {
             access_duration_ms: 0,
             renew_window_ms: 0,
         };
-        assert_eq!(t.ix, by_hand(Instruction::CreateSite(CreateSiteIx { args, now_ms: c.now_ms })));
+        assert_eq!(
+            t.ix,
+            by_hand(Instruction::CreateSite(CreateSiteIx {
+                args,
+                now_ms: c.now_ms
+            }))
+        );
         // variant index 2 (Anchor 0, Reserved 1, CreateSite 2), then the creator
         assert_eq!(&t.ix[..5], &[2, 1, 1, 1, 1]);
 
-        let item = RoleItem { user: [4; 32], role: Role::Steward };
+        let item = RoleItem {
+            user: [4; 32],
+            role: Role::Steward,
+        };
         let t = set_role_batch(&c, vec![([4; 32], Role::Steward)]);
-        assert_eq!(t.ix, by_hand(Instruction::SetRoleBatch(SetRoleBatchIx { auth: auth(), items: vec![item] })));
+        assert_eq!(
+            t.ix,
+            by_hand(Instruction::SetRoleBatch(SetRoleBatchIx {
+                auth: auth(),
+                items: vec![item]
+            }))
+        );
         assert_eq!(t.ix[0], 7);
 
         let t = revoke_batch(&c, ptr(4), vec![([4; 32], [8; 32])]);
-        let ix = RevokeBatchIx { auth: auth(), keyring_cid: "cid4".into(), keyring_sha256: [4; 32], items: vec![RevokeItem { user: [4; 32], reason_sha256: [8; 32] }] };
+        let ix = RevokeBatchIx {
+            auth: auth(),
+            keyring_cid: "cid4".into(),
+            keyring_sha256: [4; 32],
+            items: vec![RevokeItem {
+                user: [4; 32],
+                reason_sha256: [8; 32],
+            }],
+        };
         assert_eq!(t.ix, by_hand(Instruction::RevokeBatch(ix)));
         assert_eq!(t.ix[0], 8);
 
-        let pi = ProfileItem { user: [4; 32], cid: "p".into(), sha256: [6; 32], version: 3 };
+        let pi = ProfileItem {
+            user: [4; 32],
+            cid: "p".into(),
+            sha256: [6; 32],
+            version: 3,
+        };
         let t = set_profile_batch(&c, vec![pi.clone()]);
-        assert_eq!(t.ix, by_hand(Instruction::SetProfileBatch(SetProfileBatchIx { auth: auth(), items: vec![pi] })));
+        assert_eq!(
+            t.ix,
+            by_hand(Instruction::SetProfileBatch(SetProfileBatchIx {
+                auth: auth(),
+                items: vec![pi]
+            }))
+        );
         assert_eq!(t.ix[0], 9);
 
         for (kind, ix_of, idx) in [
-            (Pointer::Details, Instruction::SetDetails as fn(SetPointerIx) -> Instruction, 3u8),
+            (
+                Pointer::Details,
+                Instruction::SetDetails as fn(SetPointerIx) -> Instruction,
+                3u8,
+            ),
             (Pointer::Places, Instruction::SetPlaces, 4),
             (Pointer::Keyring, Instruction::SetKeyring, 5),
         ] {
             let t = set_pointer(&c, kind, ptr(5));
-            assert_eq!(t.ix, by_hand(ix_of(SetPointerIx { auth: auth(), cid: "cid5".into(), sha256: [5; 32] })));
+            assert_eq!(
+                t.ix,
+                by_hand(ix_of(SetPointerIx {
+                    auth: auth(),
+                    cid: "cid5".into(),
+                    sha256: [5; 32]
+                }))
+            );
             assert_eq!(t.ix[0], idx);
         }
 
         for (op, ix_of, idx) in [
-            (SuperOp::Add, Instruction::SuperAdminAdd as fn(SuperAdminIx) -> Instruction, 10u8),
+            (
+                SuperOp::Add,
+                Instruction::SuperAdminAdd as fn(SuperAdminIx) -> Instruction,
+                10u8,
+            ),
             (SuperOp::Remove, Instruction::SuperAdminRemove, 11),
             (SuperOp::Transfer, Instruction::SuperAdminTransfer, 12),
         ] {
             let t = super_admin(&c, op, [4; 32]);
-            assert_eq!(t.ix, by_hand(ix_of(SuperAdminIx { auth: auth(), target: [4; 32] })));
+            assert_eq!(
+                t.ix,
+                by_hand(ix_of(SuperAdminIx {
+                    auth: auth(),
+                    target: [4; 32]
+                }))
+            );
             assert_eq!(t.ix[0], idx);
         }
 
         let t = anchor(&c, [3; 32], 12, [0xCC; 32]);
-        let record = CheckpointRecord { site_id: SITE, heads_root: [3; 32], n_events: 12, signer_pk: [0xCC; 32], sig_r: [0; 32], sig_s: [0; 32] };
-        assert_eq!(t.ix, by_hand(Instruction::Anchor(AnchorIx { record, now_ms: c.now_ms })));
+        let record = CheckpointRecord {
+            site_id: SITE,
+            heads_root: [3; 32],
+            n_events: 12,
+            signer_pk: [0xCC; 32],
+            sig_r: [0; 32],
+            sig_s: [0; 32],
+        };
+        assert_eq!(
+            t.ix,
+            by_hand(Instruction::Anchor(AnchorIx {
+                record,
+                now_ms: c.now_ms
+            }))
+        );
         assert_eq!(t.ix[0], 0);
     }
 
     #[test]
     fn approve_batch_names_the_requester_and_the_claims() {
         let c = ctx();
-        let (ed, lez) = (ed25519_dalek::SigningKey::from_bytes(&[3; 32]), crate::lezkey::derive_lez_secret(&[3; 32]));
+        let (ed, lez) = (
+            ed25519_dalek::SigningKey::from_bytes(&[3; 32]),
+            crate::lezkey::derive_lez_secret(&[3; 32]),
+        );
         let request = crate::joinreq::build(&ed, &lez, SITE, 1, 2).to_vec();
-        let item = ApproveItem { request: request.clone().try_into().unwrap(), role: Role::Resident, profile_cid: "pc".into(), profile_sha256: [2; 32], profile_version: 1 };
+        let item = ApproveItem {
+            request: request.clone().try_into().unwrap(),
+            role: Role::Resident,
+            profile_cid: "pc".into(),
+            profile_sha256: [2; 32],
+            profile_version: 1,
+        };
         assert_eq!(request.len(), JOIN_REQ_LEN);
         let t = approve_batch(&c, 4, ptr(6), vec![(item.clone(), true)]).unwrap();
-        let ix = ApproveBatchIx { auth: auth(), roster_len: 4, keyring_cid: "cid6".into(), keyring_sha256: [6; 32], items: vec![ApproveEntry { item, is_new: true }] };
+        let ix = ApproveBatchIx {
+            auth: auth(),
+            roster_len: 4,
+            keyring_cid: "cid6".into(),
+            keyring_sha256: [6; 32],
+            items: vec![ApproveEntry { item, is_new: true }],
+        };
         assert_eq!(t.ix, by_hand(Instruction::ApproveBatch(ix)));
         assert_eq!(t.ix[0], 6);
         // The target Member is the PDA of the account that the request names.
         let user = crate::lezkey::lez_account_id(&lez);
-        assert!(t.accounts.iter().any(|m| m.id == member_pda(&PROGRAM, &SITE, &user)));
+        assert!(t
+            .accounts
+            .iter()
+            .any(|m| m.id == member_pda(&PROGRAM, &SITE, &user)));
     }
 
     #[test]
     fn actors_follow_the_guest_interface() {
         let c = ctx();
-        let t = set_role_batch(&c, vec![([4; 32], Role::Admin), ([4; 32], Role::Steward), (SIGNER, Role::Admin)]);
+        let t = set_role_batch(
+            &c,
+            vec![
+                ([4; 32], Role::Admin),
+                ([4; 32], Role::Steward),
+                (SIGNER, Role::Admin),
+            ],
+        );
         let ids: Vec<AccountId> = t.accounts.iter().map(|m| m.id).collect();
         assert_eq!(t.root, 0);
         assert_eq!(ids[0], SIGNER, "the root actor is the signer's");
@@ -483,8 +748,13 @@ mod tests {
         assert_eq!(ids.len(), 5, "doubles are removed");
         // Only the root signs. Every actor is declared with the program whose state it runs.
         assert_eq!((t.accounts[0].sign, t.accounts[0].program), (true, PROGRAM));
-        assert_eq!((t.accounts[1].sign, t.accounts[1].program), (false, clock_program()));
-        assert!(t.accounts[2..].iter().all(|m| !m.sign && m.program == PROGRAM));
+        assert_eq!(
+            (t.accounts[1].sign, t.accounts[1].program),
+            (false, clock_program())
+        );
+        assert!(t.accounts[2..]
+            .iter()
+            .all(|m| !m.sign && m.program == PROGRAM));
         assert_eq!(t.payer, SIGNER);
         // remove names no target Member
         assert_eq!(super_admin(&c, SuperOp::Remove, [4; 32]).accounts.len(), 4);
@@ -501,22 +771,46 @@ mod tests {
         // actor state of the clock's system program, `from_system_program_name("clock")`. The base58 is what the
         // live testnet (zone 52a0e231...) holds the clock under.
         assert_eq!(&CLOCK_ACCOUNT[..], b"/LEZ/ClockProgramAccount/0000000");
-        assert_eq!(b58(&CLOCK_ACCOUNT), "4BdcjoXkq786TMWcBGGHqcxeLYMZmn17rL4eM9ZyRWNT");
-        assert_eq!(b58(&clock_program()), "7timEoFDdtDAjQdKWNB5GFAHBAtZy6j1hfu6UKvjoki2");
+        assert_eq!(
+            b58(&CLOCK_ACCOUNT),
+            "4BdcjoXkq786TMWcBGGHqcxeLYMZmn17rL4eM9ZyRWNT"
+        );
+        assert_eq!(
+            b58(&clock_program()),
+            "7timEoFDdtDAjQdKWNB5GFAHBAtZy6j1hfu6UKvjoki2"
+        );
     }
 
     #[test]
     fn place_edits() {
-        let l = |c: &str| Location { code: c.into(), label: "Tap".into(), group: "Water".into() };
+        let l = |c: &str| Location {
+            code: c.into(),
+            label: "Tap".into(),
+            group: "Water".into(),
+        };
         let mut p = Places::new(vec![l("W-01")]);
         apply_place_op(&mut p, &PlaceOp::Add(l(" W-02 "))).unwrap();
         assert_eq!(p.places[1].code, "W-02");
-        assert!(apply_place_op(&mut p, &PlaceOp::Add(l("W-01"))).is_err(), "a code is used once");
+        assert!(
+            apply_place_op(&mut p, &PlaceOp::Add(l("W-01"))).is_err(),
+            "a code is used once"
+        );
         assert!(apply_place_op(&mut p, &PlaceOp::Add(l("other"))).is_err());
-        assert!(apply_place_op(&mut p, &PlaceOp::Add(Location { code: "X".into(), label: " ".into(), group: "g".into() })).is_err());
+        assert!(apply_place_op(
+            &mut p,
+            &PlaceOp::Add(Location {
+                code: "X".into(),
+                label: " ".into(),
+                group: "g".into()
+            })
+        )
+        .is_err());
         apply_place_op(&mut p, &PlaceOp::Retire("W-01".into())).unwrap();
         assert_eq!((p.places.len(), p.retired.len()), (1, 1));
-        assert!(apply_place_op(&mut p, &PlaceOp::Add(l("W-01"))).is_err(), "a retired code stays taken");
+        assert!(
+            apply_place_op(&mut p, &PlaceOp::Add(l("W-01"))).is_err(),
+            "a retired code stays taken"
+        );
         let mut e = l("W-01");
         e.label = "New".into();
         apply_place_op(&mut p, &PlaceOp::Edit(e)).unwrap();
@@ -531,7 +825,14 @@ mod tests {
     fn genesis_is_checked() {
         let ok = r#"{"Genesis":{"name":" Dhun ","admin_name":"Asha","categories":["water","bins"],"locations":[{"code":"W-01","label":"Tap","group":"Water"}],"sla_ack_h":24,"sla_fix_h":72,"max_open_per_author":5}}"#;
         let g = genesis(ok).unwrap();
-        assert_eq!((g.details.name.as_str(), g.admin_name.as_str(), g.places.places.len()), ("Dhun", "Asha", 1));
+        assert_eq!(
+            (
+                g.details.name.as_str(),
+                g.admin_name.as_str(),
+                g.places.places.len()
+            ),
+            ("Dhun", "Asha", 1)
+        );
         assert_eq!(g.details.max_open_per_author, 5);
         let bad = |from: &str, to: &str| genesis(&ok.replace(from, to)).unwrap_err();
         assert!(bad("\"Asha\"", "\" \"").contains("named"));
@@ -540,7 +841,10 @@ mod tests {
         assert!(bad("[\"water\",\"bins\"]", "[\"water\",\"water\"]").contains("twice"));
         assert!(bad("\"W-01\"", "\"other\"").contains("reserved"));
         assert!(bad("\"sla_fix_h\":72", "\"sla_fix_h\":-1").contains("sla_fix_h"));
-        let twice = ok.replace("}],", "},{\"code\":\"W-01\",\"label\":\"x\",\"group\":\"y\"}],");
+        let twice = ok.replace(
+            "}],",
+            "},{\"code\":\"W-01\",\"label\":\"x\",\"group\":\"y\"}],",
+        );
         assert!(genesis(&twice).unwrap_err().contains("used twice"));
         assert!(genesis("{}").is_err() && genesis("nope").is_err());
     }
@@ -548,11 +852,22 @@ mod tests {
     #[test]
     fn set_backup_is_the_runner_instruction_on_our_member_and_our_pointer() {
         let t = set_backup(&ctx(), "cidone", [3; 32]);
-        let ix = SetBackupIx { site_id: SITE, now_ms: 1_700_000_000_000, cid: "cidone".into(), sha256: [3; 32] };
+        let ix = SetBackupIx {
+            site_id: SITE,
+            now_ms: 1_700_000_000_000,
+            cid: "cidone".into(),
+            sha256: [3; 32],
+        };
         assert_eq!(t.ix, by_hand(Instruction::SetBackup(ix)));
         assert_eq!(t.ix[0], 13, "the index of the instruction never moves");
         // root, clock, then our Member and our pointer (the order of the runner)
-        assert_eq!((t.accounts[2].id, t.accounts[3].id), (member_pda(&PROGRAM, &SITE, &SIGNER), backup_pda(&PROGRAM, &SITE, &SIGNER)));
+        assert_eq!(
+            (t.accounts[2].id, t.accounts[3].id),
+            (
+                member_pda(&PROGRAM, &SITE, &SIGNER),
+                backup_pda(&PROGRAM, &SITE, &SIGNER)
+            )
+        );
         assert_eq!(t.accounts.len(), 4);
     }
 
