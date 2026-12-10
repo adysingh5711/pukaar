@@ -6,9 +6,11 @@
 //! disk and Delivery.
 
 mod chat;
+mod endpoint;
 mod wallet;
 mod storage;
 
+use endpoint::{pinned, program_id, rpc_url, Gate};
 use pukaar_logic::chatbook::ChatBook;
 use pukaar_logic::event::{sha256, Body, Event, Key, SigningKey};
 use pukaar_logic::fetch::{sync_once, Fetched, Store as _};
@@ -536,26 +538,11 @@ fn open_channel(site_hex: &str, me_hex: &str) -> Result<(), String> {
     )
 }
 
-/// The `pukaar_sites` program on the LEZ testnet (base58 account id) and its JSON-RPC node.
-/// `PUKAAR_PROGRAM_ID` and `PUKAAR_LEZ_RPC` override them.
-const PROGRAM_ID: &str = "Gs1EWbwJKSBGRBiR7xasYtkrfCyUGJ52Vx4ASsDLooVK";
-const LEZ_RPC: &str = "https://testnet.lez.logos.co";
-
-fn env_or(name: &str, default: &str) -> String {
-    std::env::var(name).unwrap_or_else(|_| default.to_string())
-}
-
-fn program_id() -> Option<[u8; 32]> {
-    bs58::decode(env_or("PUKAAR_PROGRAM_ID", PROGRAM_ID)).into_vec().ok().and_then(|v| v.try_into().ok())
-}
-
-/// Back the roles of `node` with chain reads. The reads run on a thread (see `chain_tick`).
+/// Back the roles of `node` with chain reads. The reads run on a thread (see `chain_tick`) through a `Gate`:
+/// without a usable program id (not deployed yet, or a bad `PUKAAR_PROGRAM_ID`) the chain is attached with the
+/// zero id, and the gate refuses every call with the reason, which then shows as `site_info.chain.error`.
 fn wire_chain(node: &mut Node, dir: &Path) {
-    let program = program_id();
-    let Some(program) = program else {
-        eprintln!("pukaar: PUKAAR_PROGRAM_ID is not a base58 account id: no chain reads");
-        return;
-    };
+    let program = program_id().unwrap_or([0; 32]);
     let me = lez_account_id(&derive_lez_secret(&node.key.to_bytes()));
     let chain = Chain::shared(program, node.store.site, me);
     chain.lock().unwrap().persist_in(dir); // the accounts that earlier runs read, a removed member too
@@ -574,7 +561,7 @@ fn store(dir: PathBuf) -> &'static storage::LogosStore {
 }
 
 /// The wallet of this module: the LEZ wallet crate, with the key in memory only.
-static WRITER: OnceLock<wallet::WalletWriter> = OnceLock::new();
+static WRITER: OnceLock<wallet::WalletWriter<HttpRpc>> = OnceLock::new();
 
 /// Start a chain read and a Storage fetch when one is due (at most one per 10 s). It never runs
 /// inside the call that the UI waits on: the thread fills the caches and the calls read the cached
@@ -591,7 +578,7 @@ fn chain_tick() {
         return;
     }
     std::thread::spawn(move || {
-        sync_once(&HttpRpc::new(&env_or("PUKAAR_LEZ_RPC", LEZ_RPC)), store(dir), &chain, &fetched, &key);
+        sync_once(&Gate::from_env(), store(dir), &chain, &fetched, &key);
         // Storage failed for some file: ask the peers for it over Delivery (the outbox goes out in `flush`).
         let asks = std::mem::take(&mut fetched.lock().unwrap().out);
         if let Some(sh) = SHARED.lock().unwrap().as_mut() {
@@ -611,7 +598,9 @@ fn write_tick() {
         let node = sh.and_then(|sh| sh.node.as_ref());
         node.and_then(|n| Some((n.chain.clone()?, n.fetched.clone()?, n.key.clone(), sh?.dir.clone(), sh?.queue.clone())))
     };
-    let (Some((chain, fetched, key, dir, queue)), Some(program)) = (parts, program_id()) else { return };
+    let Some((chain, fetched, key, dir, queue)) = parts else { return };
+    // No usable program id: the gate refuses every call of the queue with the reason, so each write shows it.
+    let program = program_id().unwrap_or([0; 32]);
     {
         let mut q = queue.lock().unwrap();
         if !q.wants_tick() || !q.start() {
@@ -624,9 +613,9 @@ fn write_tick() {
                 sh.outbox.push(m.encode());
             }
         };
-        let rpc = HttpRpc::new(&env_or("PUKAAR_LEZ_RPC", LEZ_RPC));
+        let rpc = Gate::from_env();
         let env = queue::Env {
-            writer: WRITER.get_or_init(|| wallet::WalletWriter::new(dir.join("wallet"), env_or("PUKAAR_LEZ_RPC", LEZ_RPC))),
+            writer: WRITER.get_or_init(|| wallet::WalletWriter::new(dir.join("wallet"), rpc_url(), HttpRpc::new(&rpc_url()), pinned())),
             rpc: &rpc,
             store: store(dir.clone()),
             chain: &chain,
@@ -1365,11 +1354,14 @@ impl PukaarCoreModule for Pukaar {
     }
 
     fn anchor_now(&mut self) -> String {
-        let Some(program) = program_id() else { return err("PUKAAR_PROGRAM_ID is not a base58 account id") };
+        let program = match program_id() {
+            Ok(p) => p,
+            Err(e) => return err(e),
+        };
         // The chain read runs between the two locks: a slow node must not block the other calls.
-        let planned = read_with_queue(|n, q| ops::anchor_plan(n, q)).and_then(|p| p);
+        let planned = read_with_queue(ops::anchor_plan).and_then(|p| p);
         let r = planned.and_then(|plan| {
-            ops::anchor_read(&HttpRpc::new(&env_or("PUKAAR_LEZ_RPC", LEZ_RPC)), &program, &plan)?;
+            ops::anchor_read(&Gate::from_env(), &program, &plan)?;
             queued(|_, q, _| ops::anchor_push(q, plan, now_ms()))
         });
         flush();
@@ -1520,11 +1512,11 @@ impl PukaarCoreModule for Pukaar {
         meet_job(
             "restoring",
             |node, _| {
-                let program = program_id().ok_or("PUKAAR_PROGRAM_ID is not a base58 account id")?;
+                let program = program_id()?;
                 let (site, me) = (node.store.site, node.account);
                 // The chain gives the CID; the typed one is read only when the chain has none. The chain read is slow: it runs on the thread.
                 Ok(move |s: &'static storage::LogosStore| {
-                    let src = ops::restore_source(&HttpRpc::new(&env_or("PUKAAR_LEZ_RPC", LEZ_RPC)), &program, &site, &me, &cid)?;
+                    let src = ops::restore_source(&Gate::from_env(), &program, &site, &me, &cid)?;
                     s.download(&src.cid).and_then(|b| src.verify(b))
                 })
             },
@@ -1574,7 +1566,7 @@ pub extern "Rust" fn logos_module_install() {
 
 #[cfg(test)]
 mod tests {
-    use super::ms_arg;
+    use super::{mins_arg, ms_arg};
 
     #[test]
     fn mins_arg_takes_a_whole_float_and_refuses_the_rest() {

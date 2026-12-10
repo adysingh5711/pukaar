@@ -11,9 +11,11 @@ license = "MIT OR Apache-2.0"
 [workspace]
 exclude = ["logic"]
 
-# Copied from the LEZ v0.3.1 workspace: patches of a git dependency are not inherited.
+# Copied from the LEZ v0.4.1 workspace: patches of a git dependency are not inherited.
 [patch.crates-io]
 keccak = { git = "https://github.com/logos-blockchain/sponges", rev = "3a56e99771beedf04946eab21a4a62adc2951377" }
+curve25519-dalek = { git = "https://github.com/risc0/curve25519-dalek", rev = "385adda1fa3b66d9aaa8b8fcc99ddc324d33ba32" }
+crypto-bigint = { git = "https://github.com/risc0/RustCrypto-crypto-bigint", rev = "3ab63a6f1048833f7047d5a50532e4a4cc789384" }
 
 [lib]
 crate-type = ["staticlib"]
@@ -24,8 +26,10 @@ hex = "0.4"
 pukaar_logic = { path = "logic", features = ["http"] }
 serde_json = "1"
 # The LEZ wallet crate signs and sends the writes (same tag as the runner of programs/pukaar_sites).
-wallet = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.3.1" }
-lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.3.1" }
+wallet = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1" }
+lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1" }
+# `WalletCore<C>` is generic over its client: the writer names `SequencerClient` (the wallet does not re-export it).
+sequencer_service_rpc = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1" }
 tokio = { version = "1", features = ["rt", "time"] }
 # Staged by the builder from the same revision as its code generator (Step 7).
 logos-rust-sdk = { path = "../logos-rust-sdk-src" }
