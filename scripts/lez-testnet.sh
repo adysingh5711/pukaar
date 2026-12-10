@@ -6,10 +6,14 @@
 export LEE_WALLET_HOME_DIR=${LEE_WALLET_HOME_DIR:-/Users/aditya/Dev/Hackathons/logos-works/wallet-homes/testnet}
 ZONE=${PUKAAR_ZONE_ID:-52a0e23142834d7fd34215a14622015982d3c0b2e5c0252a74addf9bb6671bcb}
 ok=0
-for a in "$@"; do case "$a" in -h|--help|-V|--version) ok=1;; esac; done
+# help/version only as the first argument or the sole argument after a subcommand (`wallet account --help`)
+case "${1:-}${2:+ }${2:-}" in
+  "-h"|"--help"|"-V"|"--version") ok=1;;
+  *) [ "$#" -le 2 ] && case "${2:-}" in -h|--help) ok=1;; esac;;
+esac
 case "${1:-}" in
   ""|help|check-health|chain-info) ok=1;;
-  account) case "${2:-}" in get|id|list|ls|show-keys) ok=1;; esac;;
+  account) case "${2:-}" in get|id|list|ls) ok=1;; esac;;
   config) case "${2:-}" in get|description) ok=1;; esac;;
   group) case "${2:-}" in list|ls) ok=1;; esac;;
   keycard) case "${2:-}" in available) ok=1;; esac;;
