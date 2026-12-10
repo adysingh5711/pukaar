@@ -234,17 +234,20 @@ In plain terms: the chain stores who is a member and what role they hold. It als
 | Replay and DoS | Anchoring the same root again fails. Each root has its own account, so a junk anchor cannot block an honest one |
 | Time | Each call claims a time. The program checks it against the chain clock: not ahead, and at most 15 minutes behind |
 | Chained calls | The program refuses a call from another program |
-| Client | The app builds and signs each transaction with the LEZ wallet crate (v0.3.1). The `runner` tool does the same for tests |
-| Cost | An anchor costs about 523,304 lepta, which is about 0.0005 LEZ. A failed call still costs about 4 million lepta |
+| Client | The app builds and signs each transaction with the LEZ wallet crate (v0.4.1). The `runner` tool does the same for tests |
+| Zone gate | Every signature is bound to a zone, the id of one chain. The app pins the zone of the LEZ v0.4.1 testnet (`PUKAAR_ZONE_ID` overrides it). It asks the node for its zone once. If the zone differs, the app refuses every read and every write |
+| Program gate | The program ID in the app is empty until the v0.4.1 deploy happens. While it is empty, the app reads and writes nothing on the chain. It shows: "the Pukaar program is not deployed on this chain yet". `PUKAAR_PROGRAM_ID` overrides it |
+| Cost | Fees are in lepta, and 1 LEZ is 10^9 lepta. A typical write costs about 0.0006 to 0.0012 LEZ. An anchor costs about 0.00068 LEZ. A batch of 3 members costs about 0.0017 LEZ. A write that the program refuses still pays the full gas that it declared, about 0.0045 LEZ at the 500,000 gas limit. A batch of about 10 members is estimated, not measured, to exceed that gas limit. The app needs a balance of at least 0.0046 LEZ before it sends a write. It warns under 0.0106 LEZ. The team measured these numbers on a local v0.4.1 sequencer in Dec 2026. The base fee of the public testnet can differ |
 
-The older program has its own docs. [`programs/pukaar_registry/README.md`](../programs/pukaar_registry/README.md) is the `logos-scaffold` template guide. [`programs/pukaar_registry/ANCHOR.md`](../programs/pukaar_registry/ANCHOR.md) is the record of its localnet deployment and first anchor. The app uses `pukaar_sites`, not `pukaar_registry`.
+The older program `pukaar_registry` is legacy. It runs on a localnet only, it is pinned to LEZ v0.1.2, and the team did not migrate it to v0.4. The app never calls it. [`programs/pukaar_registry/README.md`](../programs/pukaar_registry/README.md) is the `logos-scaffold` template guide. [`programs/pukaar_registry/ANCHOR.md`](../programs/pukaar_registry/ANCHOR.md) is the record of its localnet deployment and first anchor.
 
 ## Deployments
 
 | Network | Program | Program ID | Status |
 |---|---|---|---|
-| LEZ testnet | `pukaar_sites` | `Gs1EWbwJKSBGRBiR7xasYtkrfCyUGJ52Vx4ASsDLooVK` | Deployed. The app uses this ID and `https://testnet.lez.logos.co` by default. `PUKAAR_PROGRAM_ID` and `PUKAAR_LEZ_RPC` override them. A run of `programs/pukaar_sites/tests/testnet.sh` on 26 Oct 2026 passed all 12 steps, including an anchor |
-| LEZ localnet (`logos-scaffold`, `RISC0_DEV_MODE=1`) | `pukaar_registry` | `23365d872303f303c7ca56cdfbca1356e38911facd08b37bdefe5e9eb9490890` | Deployed once. First anchor tx `9cca68dd…d5b6`, record PDA `Fy4ehfAjFJvrZgWnPu5fGC2bLRgbbpp3at4CjL9e35Yu` ([full record and `spel inspect` output](../programs/pukaar_registry/ANCHOR.md)). The app does not call it |
+| LEZ testnet (v0.4.1) | `pukaar_sites` | None yet | **Not deployed on LEZ v0.4.1 yet.** The app targets `https://testnet.lez.logos.co` by default and has no program ID set. `PUKAAR_PROGRAM_ID` and `PUKAAR_LEZ_RPC` override them. The program passes its 36 checks on a local v0.4.1 sequencer (`programs/pukaar_sites/tests/local.sh --fast`). See [Migrating to LEZ v0.4.1](developing.md#migrating-to-lez-v041) |
+| LEZ testnet (v0.3.1, gone) | `pukaar_sites` | `Gs1EWbwJKSBGRBiR7xasYtkrfCyUGJ52Vx4ASsDLooVK` | History only. The testnet was upgraded and reset, and this program no longer exists on chain. The old site, members and balances are gone. A run of `programs/pukaar_sites/tests/testnet.sh` on 26 Oct 2026 passed all 12 steps on v0.3.1, including an anchor |
+| LEZ localnet (`logos-scaffold`, `RISC0_DEV_MODE=1`, LEZ v0.1.2) | `pukaar_registry` (legacy) | `23365d872303f303c7ca56cdfbca1356e38911facd08b37bdefe5e9eb9490890` | Deployed once. First anchor tx `9cca68dd…d5b6`, record PDA `Fy4ehfAjFJvrZgWnPu5fGC2bLRgbbpp3at4CjL9e35Yu` ([full record and `spel inspect` output](../programs/pukaar_registry/ANCHOR.md)). The app does not call it |
 | Mainnet | `pukaar_sites` | To be added in later version | To be added in later version |
 
-> Localnet is not permanent. Its chain state is discarded when the local sequencer stops. The hosted LEZ testnet was also reset around 8 Sept 2026, so a testnet anchor is only as permanent as the testnet.
+> Localnet is not permanent. Its chain state is discarded when the local sequencer stops. The hosted LEZ testnet was reset around 8 Sept 2026 and again in its upgrade to v0.4. So a testnet anchor is only as permanent as the testnet.

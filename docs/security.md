@@ -147,8 +147,9 @@ In plain terms: read the record from the chain and compare it with what your own
 ```bash
 cd programs/pukaar_sites/runner
 cargo build --release
-export LEE_WALLET_HOME_DIR=<a LEZ wallet home that points at the network>
-export PUKAAR_PROGRAM_ID=Gs1EWbwJKSBGRBiR7xasYtkrfCyUGJ52Vx4ASsDLooVK
+export LEE_WALLET_HOME_DIR=<a LEZ v0.4.1 wallet home that points at the network>
+export PUKAAR_PROGRAM_ID=<the program ID of the v0.4.1 deploy>
+export LEE_WALLET_PASSWORD=<the password of that wallet>
 export PUKAAR_PAYER=<any funded public account>
 target/release/runner get-checkpoint <SITE_ID_HEX> <HEADS_ROOT_HEX>
 ```
@@ -161,4 +162,4 @@ You can also skip the tool. The record sits in a PDA. Its address is the base58 
 
 The Integrity page reports the newest anchor that this device saw land, or that the site's log records. The app reads LEZ for roles, and to confirm its own anchor. It does not list anchors from other members, and it does not compare the on-chain root with your replica. So the page never says an anchor is verified. Only a read like the one above confirms what is on chain.
 
-The older program `pukaar_registry` used `spel inspect`. The app does not use that program.
+The `pukaar_sites` program is not deployed on LEZ v0.4.1 yet, so there is no anchor to read on the public testnet today. The old program ID from the v0.3.1 testnet no longer exists on chain. The legacy program `pukaar_registry` used `spel inspect`. The app does not use that program.

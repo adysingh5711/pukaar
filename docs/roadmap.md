@@ -24,7 +24,7 @@ Each item says what it is, why it matters and its status. The statuses are shipp
 
 ## Shipped
 
-The earlier releases above are shipped. The report, claim and confirm loop, signed packages, roles, History, People, Places, private chat, meetings and the identity backup all work in v0.4.2. The **Anchor now** button on the Integrity page writes a checkpoint to LEZ. The app uses the `pukaar_sites` program on the LEZ testnet by default. A scripted run of the testnet test passed on 26 Oct 2026, including an anchor. A testnet can be reset, so an anchor lasts only as long as the testnet. There is no mainnet program yet. See [Deployments](how-it-works.md#deployments).
+The earlier releases above are shipped. The report, claim and confirm loop, signed packages, roles, History, People, Places, private chat, meetings and the identity backup all work in v0.4.2. The **Anchor now** button on the Integrity page writes a checkpoint to LEZ. The app now targets LEZ v0.4.1 (Testnet v0.4). A scripted run of the testnet test passed on 26 Oct 2026, including an anchor, but that run was on LEZ v0.3.1. The v0.4.1 port is done, and the program passes its checks on a local v0.4.1 chain. The deploy to the v0.4.1 testnet is still pending, so the chain features show "not deployed" until then. A testnet can be reset, so an anchor lasts only as long as the testnet. There is no mainnet program yet. See [Deployments](how-it-works.md#deployments).
 
 ## Next: L1+, stronger proof of history
 
@@ -67,7 +67,7 @@ Each Known limit in the [README](../README.md#known-limits) has its matching ite
 |---|---|
 | Pukaar cannot know whether the fault was fixed in the real world | No plan yet. Evidence photos (L2) help a reader judge a fix |
 | Pukaar does not hide who you are or your network address | Anonymous reporting lane (L3). It does not mention the network address |
-| The app anchors on the LEZ testnet by default, and a testnet can be reset. There is no mainnet program yet | No plan yet |
+| The app targets the LEZ v0.4.1 testnet, where the program is not deployed yet, and a testnet can be reset. There is no mainnet program yet | No plan yet |
 | The Integrity page does not compare the on-chain root with your device | No plan yet. Use `runner get-checkpoint`, see [Security](security.md#verifying-an-anchor-yourself). Export and verify bundles (L2) would let an outsider check a history |
 | Events are signed, not encrypted | No plan yet |
 | Roles live on LEZ, so a device needs chain reads, and a revoke changes how old events count | No plan yet |

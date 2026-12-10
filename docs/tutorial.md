@@ -182,7 +182,7 @@ Goal: be able to return as the same person, and trust the record.
    Expected: the page names the time of the last anchor and the events it covers.
 6. Click **Compute checkpoint**.
    Expected: the page lists the event count and the start of the root.
-7. Click **Anchor now** and confirm. This writes one record to the chain and costs about 0.0005 LEZ from your network account.
+7. Click **Anchor now** and confirm. This writes one record to the chain and costs about 0.0007 LEZ from your network account. This step works only when the `pukaar_sites` program is deployed on the chain that your app uses.
    Expected: the page says the anchor is on its way, which takes a minute or two.
 
 If something goes wrong: if your network account balance is too low, the page says so before you anchor. If this record is already anchored, nothing is sent.

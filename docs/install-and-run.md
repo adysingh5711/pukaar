@@ -74,10 +74,13 @@ A site pays no one to run Pukaar. It needs these items:
 
 Messages go over `logos.dev`, a Logos Delivery network for development. It needs no account, no domain and no database, and it charges no fee.
 
-Writes to LEZ cost a fee. The app uses the `pukaar_sites` program on the LEZ testnet by default. A member's LEZ account pays the fee, in the LEZ token, the coin of that chain.
+Writes to LEZ cost a fee. The app targets LEZ v0.4.1 (Testnet v0.4). The `pukaar_sites` program is not deployed there yet. Until it is, the chain features show: "the Pukaar program is not deployed on this chain yet". A member's LEZ account pays the fee, in the LEZ token, the coin of that chain. One LEZ is 10^9 lepta.
 
-- An anchor costs about 0.0005 LEZ (523,304 lepta).
-- A failed call still costs about 4 million lepta.
+- A typical write costs about 0.0006 to 0.0012 LEZ. An anchor costs about 0.00068 LEZ.
+- A write that the program refuses still pays the full gas that it declared, about 0.0045 LEZ.
+- The app sends a write only when the balance is at least 0.0046 LEZ. It warns under 0.0106 LEZ.
+- The team measured these fees on a local v0.4.1 chain. The public testnet can charge a different base fee.
+- The public testnet has no faucet. You fund an account by a transfer from another account, or by an L1 bridge.
 - Connection status on the Profile page shows the balance of your network account.
 - A testnet can be reset, so an anchor lasts only as long as the testnet.
 

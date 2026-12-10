@@ -19,14 +19,16 @@ This page is for people who want to change Pukaar or ship a release. You will le
 | Rust (`rustup`) | Stable. The logic crate has no pinned version, and CI uses the stable toolchain | Rules engine tests, `cargo fmt`, `cargo clippy` | `.github/workflows/ci.yml` |
 | Rust nightly and `cargo-fuzz` | Nightly | The `decode` fuzz target | `.github/workflows/ci.yml` |
 | Nix with flakes | Any recent version | `scripts/demo.sh`, `scripts/window.sh`, `scripts/build-lgx.sh`, the screenshot scripts | `modules/*/flake.nix` |
+| LEZ | v0.4.1 (Testnet v0.4) | The wallet crate, the sequencer and the program loader. The app pins the testnet zone and refuses any other chain | `modules/pukaar_core/flake.nix`, `modules/pukaar_core/rust-lib/src/endpoint.rs` |
+| `r0vm` | 3.1 | The local sequencer (`scripts/lez-local.sh`) | A LEZ v0.4.1 checkout |
 | `logos-module-builder` | 0.3.1 | Module packaging | `modules/pukaar_core/flake.nix` |
 | `delivery_module` | v0.3.0-rc.2 | Transport | `modules/pukaar_core/flake.nix` |
 | Logos Basecamp | 0.3.1 | Running the packages | `modules/pukaar_ui/flake.nix` |
 | Rust 1.98.1 | Pinned | The Nix build of `pukaar_core` | `modules/pukaar_core/metadata.json` |
 | Rust 1.98.1 | Pinned | `programs/pukaar_sites` host build | `programs/pukaar_sites/rust-toolchain.toml` |
-| Rust 1.92.0 | Pinned | `programs/pukaar_registry`, the older program | `programs/pukaar_registry/rust-toolchain.toml` |
-| `cargo-risczero` 3.0.5 and Docker | 3.0.5 | `programs/pukaar_sites/build.sh`, which builds the guest | `programs/pukaar_sites/build.sh` |
-| `logos-scaffold` (`lgs`), RISC Zero toolchain | See [Install and run](install-and-run.md#build-from-source) | The older `pukaar_registry` program | `programs/pukaar_registry/README.md` |
+| Rust 1.92.0 | Pinned | `programs/pukaar_registry`, the legacy program (localnet only, LEZ v0.1.2) | `programs/pukaar_registry/rust-toolchain.toml` |
+| `cargo-risczero` 3.1.0 and Docker | 3.1.0 | `programs/pukaar_sites/build.sh`, which builds the guest | `programs/pukaar_sites/build.sh` |
+| `logos-scaffold` (`lgs`), RISC Zero toolchain | See [Install and run](install-and-run.md#build-from-source) | The legacy `pukaar_registry` program | `programs/pukaar_registry/README.md` |
 | `gh`, `jq`, `python3` and the `lgx` tool | Any recent version | `scripts/release.sh` and the CI `version` job | `scripts/release.sh`, `.github/workflows/ci.yml` |
 
 ## Run the tests
@@ -57,14 +59,27 @@ The app calls the `pukaar_sites` program. Build the guest first, because a host 
 cd programs/pukaar_sites
 ./build.sh                       # Docker build of the guest into pukaar_sites.bin
 ./build.sh --fast                # native dev build, no Docker. Dev chain only, never the testnet
-tests/local.sh                   # every instruction, on the local sequencer
+tests/local.sh --fast            # every instruction, on the local sequencer (36 checks passed on LEZ v0.4.1)
 tests/local-anchor.sh            # deploy, create a site and anchor twice, on the local sequencer
 I_APPROVE_TESTNET_WRITE=1 tests/testnet.sh   # the same happy path on the public testnet. It sends paid transactions
 ```
 
-The local scripts need a local LEZ sequencer. Start it with `scripts/lez-local.sh start`. The testnet script refuses to run unless `I_APPROVE_TESTNET_WRITE=1` is set. The default program ID and RPC address are in [Deployments](how-it-works.md#deployments).
+The local scripts need a local LEZ v0.4.1 sequencer. Start it with `R0VM_DIR=<a directory with r0vm 3.1> LEZ=<a LEZ v0.4.1 checkout> scripts/lez-local.sh start`. The testnet script refuses to run unless `I_APPROVE_TESTNET_WRITE=1` is set. It also needs a funded payer and `LEE_WALLET_PASSWORD`, because the v0.4.1 wallet storage is encrypted. Old v0.3 wallet homes do not open. The program ID is empty in the app until the v0.4.1 deploy happens. See [Deployments](how-it-works.md#deployments).
 
-The older `programs/pukaar_registry` program has one anchor instruction. The app does not call it. Its deploy record is in [`ANCHOR.md`](../programs/pukaar_registry/ANCHOR.md).
+The legacy `programs/pukaar_registry` program has one anchor instruction. It runs on a localnet only, it is pinned to LEZ v0.1.2, and the team did not migrate it. The app does not call it. Its deploy record is in [`ANCHOR.md`](../programs/pukaar_registry/ANCHOR.md).
+
+## Migrating to LEZ v0.4.1
+
+The app and the program are ported to LEZ v0.4.1. The deploy to the public testnet is not done. The old v0.3.1 program is gone from the chain. To finish the deploy, follow these steps.
+
+1. Make sure that Docker runs and that `cargo-risczero` 3.1.0 is installed.
+2. Build the guest in `programs/pukaar_sites` with `./build.sh`. Do not use `--fast`. The fast build gives a different image ID and must never go to the testnet.
+3. Get a v0.4.1 wallet home for the testnet, and a funded public account in it. The public testnet has no faucet, so fund the account by a transfer from another account or by an L1 bridge. The deploy costs about 9.6 million lepta (0.0096 LEZ) in 6 transactions.
+4. Deploy with the wallet program loader, as `tests/deploy.sh` does: `wallet program-loader deploy --elf pukaar_sites.bin --header Public/<header> --segments <segment accounts> --payer Public/<payer>`. Use `scripts/lez-testnet.sh` as the wallet, with `I_APPROVE_TESTNET_WRITE=1` and `LEE_WALLET_PASSWORD` set. The command prints the program ID. It is the header account ID, not the image ID.
+5. Paste that program ID into `PROGRAM_ID` in `modules/pukaar_core/rust-lib/src/endpoint.rs`. It is empty today.
+6. Run `I_APPROVE_TESTNET_WRITE=1 PUKAAR_PROGRAM_ID=<id> PAYER=<payer> LEE_WALLET_PASSWORD=<password> tests/testnet.sh` in `programs/pukaar_sites`. The script stops at the first failed step.
+7. Rebuild the packages, and check that the Profile page shows the chain as online and not as "not deployed".
+8. Update the docs: the Deployments table in [How it works](how-it-works.md#deployments), the roadmap, the install guide, `website/lib/status.ts`, and the badge and notes in the README.
 
 ## Try it from source
 
@@ -143,7 +158,7 @@ THIRD_PARTY_LICENSES       Lucide icon licence
 | Module packaging | Nix flakes, `logos-module-builder` 0.3.1, portable `.lgx` |
 | Transport | `delivery_module` v0.3.0-rc.2 (Reliable Channels) |
 | UI | Qt 6 QML (Controls Basic) inside Logos Basecamp 0.3.1, [Lucide](https://lucide.dev) icons |
-| Chain | LEZ (wallet crate v0.3.1), RISC Zero zkVM, `logos-scaffold`. The older `pukaar_registry` also uses SPEL (`lez-framework`) |
+| Chain | LEZ v0.4.1 (wallet crate v0.4.1), RISC Zero zkVM 3.1. The legacy `pukaar_registry` uses `logos-scaffold` and SPEL (`lez-framework`) |
 | CI | GitHub Actions: `cargo test`, `clippy -D warnings`, `cargo-fuzz` smoke run, `version` job. If the two `metadata.json` versions differ or a `v*` tag does not match them, the `version` job fails |
 
 ## Project status
@@ -151,8 +166,8 @@ THIRD_PARTY_LICENSES       Lucide icon licence
 | Component | Path | Status |
 |---|---|---|
 | Rules engine (`pukaar_logic`): events, chains, reducer, sync, checkpoints, persistence, identity backup | `modules/pukaar_core/rust-lib/logic/` | **Done.** 290 tests, clippy `-D warnings` clean, fuzzed in CI |
-| Sites program (`pukaar_sites`) on LEZ: members, roles, file pointers and checkpoints | `programs/pukaar_sites/` | **Done.** Deployed on the LEZ testnet. The app uses it by default. See [Deployments](how-it-works.md#deployments) |
-| Older checkpoint registry (`pukaar_registry`) | `programs/pukaar_registry/` | Deployed and anchored once on localnet ([record](../programs/pukaar_registry/ANCHOR.md)). The app does not call it |
+| Sites program (`pukaar_sites`) on LEZ: members, roles, file pointers and checkpoints | `programs/pukaar_sites/` | **Done and ported to LEZ v0.4.1.** Not deployed on the v0.4.1 testnet yet. See [Deployments](how-it-works.md#deployments) and [Migrating to LEZ v0.4.1](#migrating-to-lez-v041) |
+| Older checkpoint registry (`pukaar_registry`) | `programs/pukaar_registry/` | Legacy. Deployed and anchored once on localnet ([record](../programs/pukaar_registry/ANCHOR.md)). Not migrated to v0.4. The app does not call it |
 | Logos core module (`pukaar_core`), a Rust cdylib plus Delivery glue | `modules/pukaar_core/` | **Done.** Runs in the standalone Logos host and inside Basecamp 0.3.1 |
 | QML UI module (`pukaar_ui`) | `modules/pukaar_ui/` | **Done.** Home, Issue Tracker, Report, History, People, Messages, Meetings, Showcase, Places, Profile and Integrity pages. History and Places are tables, with super admin and admin controls on People and Places. Offscreen screenshot harness (`scripts/ui-shots.sh`) |
 | Demo scripts and signed `.lgx` packages for Basecamp 0.3.1 | `scripts/`, [releases](https://github.com/adysingh5711/pukaar/releases) | **Done.** Packages signed with `lgx` (see [Security](security.md)) |
