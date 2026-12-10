@@ -24,7 +24,7 @@
 use crate::endpoint::{confirm_zone, Pinned};
 use lee::signature::PublicAccountSecret;
 use lee::AccountId;
-use pukaar_logic::queue::{ChainWriter, Poll};
+use pukaar_logic::queue::{ChainWriter, Poll, SendError};
 use pukaar_logic::rpc::{Rpc, GAS_LIMIT};
 use pukaar_logic::writes::Tx;
 use sequencer_service_rpc::SequencerClient;
@@ -33,7 +33,9 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 use wallet::config::{SequencerConnectionData, WalletConfigOverrides};
-use wallet::{max_fee_for, AccountIdentity, AccountMention, FeeParams, WalletCore};
+use wallet::{
+    max_fee_for, AccountIdentity, AccountMention, ExecutionFailureKind, FeeParams, WalletCore,
+};
 
 type Wallet = WalletCore<SequencerClient>;
 
@@ -78,23 +80,29 @@ impl<R: Rpc> WalletWriter<R> {
         self.last_error.lock().unwrap().clone()
     }
 
-    fn fail(&self, e: String) -> String {
-        *self.last_error.lock().unwrap() = e.clone();
-        e
+    fn fail(&self, e: String) {
+        *self.last_error.lock().unwrap() = e;
     }
 
+    /// Runs `f` within `limit`. `Err(None)` is the timeout, `Err(Some(e))` the error of `f`.
     fn run<T, E: std::fmt::Display>(
         &self,
         limit: Duration,
         f: impl Future<Output = Result<T, E>>,
-    ) -> Result<T, String> {
+    ) -> Result<T, Option<E>> {
         match self
             .rt
             .block_on(async { tokio::time::timeout(limit, f).await })
         {
             Ok(Ok(v)) => Ok(v),
-            Ok(Err(e)) => Err(self.fail(format!("{e:#}"))),
-            Err(_) => Err(self.fail("timed out".into())),
+            Ok(Err(e)) => {
+                self.fail(format!("{e:#}"));
+                Err(Some(e))
+            }
+            Err(_) => {
+                self.fail("timed out".into());
+                Err(None)
+            }
         }
     }
 
@@ -153,6 +161,18 @@ fn mention(m: &pukaar_logic::writes::Mention) -> AccountMention {
     who.select_program_actor_state(AccountId::new(m.program))
 }
 
+/// Could the transaction have reached the node although the wallet failed? In v0.4.1 `SequencerError` is a
+/// transport failure (of a read before the submit or of the submit itself) and the multi-client error says the
+/// same of every client. A refusal of the node (`SequencerClientError`), a build or sign error and the like
+/// happen before anything is accepted.
+fn reached_node_maybe(e: &ExecutionFailureKind) -> bool {
+    matches!(
+        e,
+        ExecutionFailureKind::SequencerError(_)
+            | ExecutionFailureKind::MultiSequencerTransactionSendError
+    )
+}
+
 impl<R: Rpc> ChainWriter for WalletWriter<R> {
     fn import_key(&self, secret_hex: &str) -> Result<(), String> {
         let secret: PublicAccountSecret = secret_hex
@@ -171,9 +191,11 @@ impl<R: Rpc> ChainWriter for WalletWriter<R> {
         Ok(())
     }
 
-    fn send(&self, tx: &Tx) -> Result<String, String> {
+    fn send(&self, tx: &Tx) -> Result<String, SendError> {
         let g = self.wallet.lock().unwrap();
-        let w = g.as_ref().ok_or("the wallet has no key yet")?;
+        let w = g
+            .as_ref()
+            .ok_or_else(|| SendError::Rejected("the wallet has no key yet".into()))?;
         let send = w.send_pub_tx_paid_by(
             tx.accounts.iter().map(mention).collect(),
             tx.root,
@@ -182,7 +204,13 @@ impl<R: Rpc> ChainWriter for WalletWriter<R> {
         );
         self.run(SEND, send)
             .map(|h| h.to_string())
-            .map_err(|e| format!("send failed: {e}"))
+            .map_err(|e| match e {
+                None => SendError::Unclear("send failed: timed out".into()),
+                Some(e) if reached_node_maybe(&e) => {
+                    SendError::Unclear(format!("send failed: {e:#}"))
+                }
+                Some(e) => SendError::Rejected(format!("send failed: {e:#}")),
+            })
     }
 
     fn poll(&self, tx_hash: &str) -> Poll {
@@ -242,7 +270,7 @@ mod tests {
     // Fixed TEST seed 00 01 .. 1f, never a real key.
     fn seed_key() -> ([u8; 32], String) {
         let seed: [u8; 32] = std::array::from_fn(|i| i as u8);
-        let sk = derive_lez_secret(&seed);
+        let sk = *derive_lez_secret(&seed);
         (sk, hex::encode(sk))
     }
 
@@ -335,11 +363,18 @@ mod tests {
         let w = writer(&dir, Ok(ZONE_ID.into()));
         let (sk, hex_sk) = seed_key();
         assert!(w.import_key("zz").is_err());
-        assert!(w.send(&tx([2; 32])).is_err(), "no key yet");
+        assert!(
+            matches!(w.send(&tx([2; 32])), Err(SendError::Rejected(_))),
+            "no key yet"
+        );
         w.import_key(&hex_sk).unwrap();
         let t = Instant::now();
+        // A transport failure may have come after the node took the transaction: unclear, not rejected.
         let err = w.send(&tx(lez_account_id(&sk))).unwrap_err();
-        assert!(err.starts_with("send failed: ") && err.len() > 14, "{err}");
+        assert!(
+            matches!(&err, SendError::Unclear(e) if e.starts_with("send failed: ") && e.len() > 14),
+            "{err:?}"
+        );
         assert!(matches!(w.poll(&"ab".repeat(32)), Poll::Pending));
         assert!(!w.last_error().is_empty());
         assert!(t.elapsed() < SEND + POLL, "took {:?}", t.elapsed());

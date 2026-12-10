@@ -128,6 +128,8 @@ pub(crate) struct FakeWriter {
     sent: Mutex<Vec<Tx>>,
     polls: Mutex<VecDeque<Poll>>,
     on_send: Mutex<Option<SendHook>>,
+    /// What every send answers with instead of a hash. The tx is recorded in `sent` either way.
+    send_err: Mutex<Option<SendError>>,
 }
 
 impl ChainWriter for FakeWriter {
@@ -136,13 +138,16 @@ impl ChainWriter for FakeWriter {
         self.imports.fetch_add(1, Ordering::Relaxed);
         self.import.lock().unwrap().clone()
     }
-    fn send(&self, tx: &Tx) -> Result<String, String> {
+    fn send(&self, tx: &Tx) -> Result<String, SendError> {
         if let Some(f) = &*self.on_send.lock().unwrap() {
             f(tx);
         }
         let mut s = self.sent.lock().unwrap();
         s.push(tx.clone());
-        Ok(hex::encode([s.len() as u8; 32]))
+        match &*self.send_err.lock().unwrap() {
+            Some(e) => Err(e.clone()),
+            None => Ok(hex::encode([s.len() as u8; 32])),
+        }
     }
     fn poll(&self, _: &str) -> Poll {
         self.polls
@@ -238,6 +243,7 @@ impl World {
                 sent: Mutex::new(vec![]),
                 polls: Mutex::new(VecDeque::new()),
                 on_send: Mutex::new(None),
+                send_err: Mutex::new(None),
             }),
             chain: Chain::shared(PROGRAM, site_id, acct(1)),
             fetched: Fetched::shared(),
@@ -329,6 +335,10 @@ impl World {
 
     pub(crate) fn on_send(&self, f: impl Fn(&Tx) + Send + 'static) {
         *self.writer.on_send.lock().unwrap() = Some(Box::new(f));
+    }
+
+    pub(crate) fn fail_sends(&self, e: SendError) {
+        *self.writer.send_err.lock().unwrap() = Some(e);
     }
 
     pub(crate) fn poll_next(&self, p: Poll) {
@@ -512,6 +522,62 @@ fn a_restart_never_sends_twice() {
     w.tick(T0);
     w.tick(T0 + SEND_WINDOW_MS + 1);
     assert_eq!(w.entry(id2).reason.as_deref(), Some("timeout"));
+    assert_eq!(w.sent().len(), 1);
+}
+
+#[test]
+fn a_definite_send_failure_is_rejected() {
+    use pukaar_sites_rules::Role;
+    let w = World::new();
+    w.put_member(&w.member(2, Role::Resident));
+    w.fail_sends(SendError::Rejected("send failed: wrong zone".into()));
+    let id = w.push(role_item(2, Role::Steward), St::Queued, vec![]);
+    w.tick(T0);
+    let e = w.entry(id);
+    assert_eq!(
+        (e.state, e.reason.as_deref()),
+        (St::Rejected, Some("send failed: wrong zone"))
+    );
+}
+
+#[test]
+fn an_unclear_send_failure_is_watched_not_rejected_and_never_resent() {
+    use pukaar_sites_rules::Role;
+    let w = World::new();
+    w.put_member(&w.member(2, Role::Resident));
+    w.fail_sends(SendError::Unclear("send failed: timed out".into()));
+    let id = w.push(role_item(2, Role::Steward), St::Queued, vec![]);
+    w.tick(T0);
+    let e = w.entry(id);
+    assert_eq!((e.state, e.tx.clone(), e.reason), (St::Sent, None, None));
+    w.tick(T0 + 5_000);
+    assert_eq!(
+        (w.entry(id).state, w.sent().len()),
+        (St::Sent, 1),
+        "watched, not sent again"
+    );
+    // The transaction did reach the node: the effect shows up and the entry is done.
+    let mut m = w.read_member(2);
+    m.role = Role::Steward;
+    w.put_member(&m);
+    w.tick(T0 + 10_000);
+    assert_eq!((w.entry(id).state, w.sent().len()), (St::Done, 1));
+}
+
+#[test]
+fn an_unclear_send_failure_whose_effect_never_shows_times_out() {
+    use pukaar_sites_rules::Role;
+    let w = World::new();
+    w.put_member(&w.member(2, Role::Resident));
+    w.fail_sends(SendError::Unclear("send failed: timed out".into()));
+    let id = w.push(role_item(2, Role::Steward), St::Queued, vec![]);
+    w.tick(T0);
+    w.tick(T0 + SEND_WINDOW_MS + 1);
+    let e = w.entry(id);
+    assert_eq!(
+        (e.state, e.reason.as_deref()),
+        (St::Rejected, Some("timeout"))
+    );
     assert_eq!(w.sent().len(), 1);
 }
 

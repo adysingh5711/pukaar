@@ -41,6 +41,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+use zeroize::Zeroizing;
 
 /// From the send to the end of the wait. The testnet makes a block every 30 s to 2 minutes.
 pub const SEND_WINDOW_MS: u64 = 10 * 60 * 1000;
@@ -76,12 +77,21 @@ pub enum Poll {
     Rejected(String),
 }
 
+/// Why a send failed. The two kinds are told apart by the writer, never by matching text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SendError {
+    /// The transaction certainly did not go out (zone gate, no key, a build error, an answer of the node).
+    Rejected(String),
+    /// The transaction may have reached the node (a timeout, a transport failure): the chain decides.
+    Unclear(String),
+}
+
 /// The wallet side. `WalletWriter` (the module) uses the LEZ wallet crate, the tests use a fake.
 pub trait ChainWriter: Send + Sync {
     /// Put our derived LEZ key (64 hex chars) in the wallet. An already imported key is success.
     fn import_key(&self, secret_hex: &str) -> Result<(), String>;
     /// Sign and send. Gives the transaction hash. May block: only the worker calls it.
-    fn send(&self, tx: &Tx) -> Result<String, String>;
+    fn send(&self, tx: &Tx) -> Result<String, SendError>;
     /// May block for seconds: only the worker calls it.
     fn poll(&self, tx_hash: &str) -> Poll;
 }
@@ -863,10 +873,10 @@ impl Env<'_> {
     }
 
     fn import(&self) -> KeyState {
-        match self
-            .writer
-            .import_key(&hex::encode(derive_lez_secret(&self.key.to_bytes())))
-        {
+        let secret = Zeroizing::new(hex::encode(
+            derive_lez_secret(&self.key.to_bytes()).as_slice(),
+        ));
+        match self.writer.import_key(&secret) {
             Ok(()) => KeyState::Ready,
             Err(e) => KeyState::Failed(e),
         }
@@ -1631,7 +1641,9 @@ fn send(
             e.tx = Some(hash);
             e.to(St::Sent, now);
         }
-        Err(why) => e.reject(why, now),
+        Err(SendError::Rejected(why)) => e.reject(why, now),
+        // Like a restart in `Sending`: no hash, never sent again, and `watch` sees the effect or times out.
+        Err(SendError::Unclear(_)) => e.to(St::Sent, now),
     }
     Ok(())
 }

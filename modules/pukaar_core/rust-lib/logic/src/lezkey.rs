@@ -16,15 +16,17 @@ use hkdf::Hkdf;
 use k256::schnorr;
 use pukaar_sites_rules::{lez_key_seed, lez_keygen_candidate};
 use sha2::Sha256;
+use zeroize::Zeroizing;
 
 const INFO: &[u8] = b"pukaar/lez-key/v1";
 
-/// The LEZ account secret of a Pukaar seed (the 32-byte ed25519 secret key).
+/// The LEZ account secret of a Pukaar seed (the 32-byte ed25519 secret key). Wiped when dropped; it derefs to
+/// `&[u8; 32]`.
 #[must_use]
-pub fn derive_lez_secret(seed: &[u8; 32]) -> [u8; 32] {
-    let mut out = [0u8; 32];
+pub fn derive_lez_secret(seed: &[u8; 32]) -> Zeroizing<[u8; 32]> {
+    let mut out = Zeroizing::new([0u8; 32]);
     Hkdf::<Sha256>::new(None, seed)
-        .expand(INFO, &mut out)
+        .expand(INFO, &mut *out)
         .expect("32 bytes fit HKDF-SHA256");
     out
 }
@@ -32,9 +34,12 @@ pub fn derive_lez_secret(seed: &[u8; 32]) -> [u8; 32] {
 /// The Schnorr signing key of the account `secret` at `nonce`: the first valid candidate of its key seed.
 #[must_use]
 pub fn lez_signing_key(secret: &[u8; 32], nonce: u128) -> schnorr::SigningKey {
-    let seed = lez_key_seed(secret, nonce);
+    let seed = Zeroizing::new(lez_key_seed(secret, nonce));
     (0..=u8::MAX)
-        .find_map(|ctr| schnorr::SigningKey::from_bytes(&lez_keygen_candidate(&seed, ctr)).ok())
+        .find_map(|ctr| {
+            let candidate = Zeroizing::new(lez_keygen_candidate(&seed, ctr));
+            schnorr::SigningKey::from_bytes(&*candidate).ok()
+        })
         .expect("one of 256 candidates is a valid scalar")
 }
 
@@ -125,7 +130,7 @@ mod tests {
         assert_eq!(hex::encode(derive_lez_secret(&h(SEED))), LEZ_SECRET);
         // Any 32 bytes are an account secret. The Schnorr key is derived from it per nonce, so it differs.
         let secret = derive_lez_secret(&h(SEED));
-        assert_ne!(lez_signing_key(&secret, 0).to_bytes().as_slice(), secret);
+        assert_ne!(lez_signing_key(&secret, 0).to_bytes().as_slice(), *secret);
     }
 
     #[test]

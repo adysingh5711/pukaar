@@ -101,7 +101,7 @@ mod tests {
     fn keys() -> (SigningKey, [u8; 32]) {
         (
             SigningKey::from_bytes(&[3; 32]),
-            derive_lez_secret(&[3; 32]),
+            *derive_lez_secret(&[3; 32]),
         )
     }
 

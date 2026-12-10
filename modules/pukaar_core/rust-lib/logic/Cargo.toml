@@ -29,6 +29,8 @@ postcard = { version = "1.1", features = ["alloc"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+# Wipes the account secret and the key seeds when they drop (already in the tree: the crypto crates use it).
+zeroize = "1"
 # Blocking JSON-RPC reads (rustls, no default features). The module turns it on with `http`.
 ureq = { version = "3.5", default-features = false, features = ["rustls"], optional = true }
 
