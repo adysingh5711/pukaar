@@ -48,14 +48,7 @@ fn create_args() -> CreateSite {
 }
 
 fn body(n: u8, site_id: [u8; 32], nonce: u64) -> JoinBody {
-    JoinBody {
-        site_id,
-        user_account: acct(n),
-        user_schnorr_pk: [n; 32],
-        pukaar_ed_pk: [n + 100; 32],
-        nonce,
-        valid_until_ms: NOW + 1000,
-    }
+    JoinBody { site_id, user_account: acct(n), user_schnorr_pk: [n; 32], pukaar_ed_pk: [n + 100; 32], nonce, valid_until_ms: NOW + 1000 }
 }
 
 /// Body ‖ two unchecked signatures (O11 off).
@@ -280,12 +273,15 @@ fn can_table() {
 #[test]
 fn role_change_and_revoke_cannot_touch_the_genesis_super_admin() {
     let mut w = W::deputy_site();
-    run(&mut w, &[
-        ("deputy demotes the super admin", |w| w.set_role(w.me(D), A, Role::Resident), Err(RuleError::SuperAdminTarget)),
-        ("deputy revokes the super admin", |w| w.revoke(w.me(D), A), Err(RuleError::SuperAdminTarget)),
-        ("the super admin changes own role", |w| w.set_role(w.me(A), A, Role::Steward), Err(RuleError::SuperAdminTarget)),
-        ("the super admin revokes self", |w| w.revoke(w.me(A), A), Err(RuleError::SuperAdminTarget)),
-    ]);
+    run(
+        &mut w,
+        &[
+            ("deputy demotes the super admin", |w| w.set_role(w.me(D), A, Role::Resident), Err(RuleError::SuperAdminTarget)),
+            ("deputy revokes the super admin", |w| w.revoke(w.me(D), A), Err(RuleError::SuperAdminTarget)),
+            ("the super admin changes own role", |w| w.set_role(w.me(A), A, Role::Steward), Err(RuleError::SuperAdminTarget)),
+            ("the super admin revokes self", |w| w.revoke(w.me(A), A), Err(RuleError::SuperAdminTarget)),
+        ],
+    );
     assert_eq!(w.rank(A), Rank::SuperAdmin);
     assert_eq!(effective_status(&w.m[&acct(A)], NOW), Effective::Active(Role::Admin));
 }
@@ -293,16 +289,19 @@ fn role_change_and_revoke_cannot_touch_the_genesis_super_admin() {
 #[test]
 fn only_a_super_admin_grants_or_changes_the_admin_role() {
     let mut w = W::deputy_site();
-    run(&mut w, &[
-        ("admin makes a resident admin", |w| w.set_role(w.me(D), ASHA, Role::Admin), Err(RuleError::Forbidden)),
-        ("admin approves a new admin", |w| w.approve(w.me(D), &[(OUT, Role::Admin)]), Err(RuleError::Forbidden)),
-        ("an admin keeps every other power", |w| w.set_role(w.me(D), ASHA, Role::Steward), Ok(())),
-        ("super admin makes Ravi admin", |w| w.set_role(w.me(A), RAVI, Role::Admin), Ok(())),
-        ("a second admin demotes the other admin", |w| w.set_role(w.me(D), RAVI, Role::Steward), Err(RuleError::Forbidden)),
-        ("a second admin revokes the other admin", |w| w.revoke(w.me(D), RAVI), Err(RuleError::Forbidden)),
-        ("the super admin demotes the deputy", |w| w.set_role(w.me(A), D, Role::Steward), Ok(())),
-        ("the super admin approves a new admin", |w| w.approve(w.me(A), &[(OUT, Role::Admin)]), Ok(())),
-    ]);
+    run(
+        &mut w,
+        &[
+            ("admin makes a resident admin", |w| w.set_role(w.me(D), ASHA, Role::Admin), Err(RuleError::Forbidden)),
+            ("admin approves a new admin", |w| w.approve(w.me(D), &[(OUT, Role::Admin)]), Err(RuleError::Forbidden)),
+            ("an admin keeps every other power", |w| w.set_role(w.me(D), ASHA, Role::Steward), Ok(())),
+            ("super admin makes Ravi admin", |w| w.set_role(w.me(A), RAVI, Role::Admin), Ok(())),
+            ("a second admin demotes the other admin", |w| w.set_role(w.me(D), RAVI, Role::Steward), Err(RuleError::Forbidden)),
+            ("a second admin revokes the other admin", |w| w.revoke(w.me(D), RAVI), Err(RuleError::Forbidden)),
+            ("the super admin demotes the deputy", |w| w.set_role(w.me(A), D, Role::Steward), Ok(())),
+            ("the super admin approves a new admin", |w| w.approve(w.me(A), &[(OUT, Role::Admin)]), Ok(())),
+        ],
+    );
     assert_eq!(w.m[&acct(D)].role, Role::Steward);
     assert_eq!(w.m[&acct(ASHA)].role, Role::Steward);
     assert_eq!(w.m[&acct(RAVI)].role, Role::Admin);
@@ -312,14 +311,17 @@ fn only_a_super_admin_grants_or_changes_the_admin_role() {
 #[test]
 fn a_super_admin_adds_one_more_member_and_no_third() {
     let mut w = W::deputy_site();
-    run(&mut w, &[
-        ("a plain admin adds", |w| w.sup_add(w.me(D), D), Err(RuleError::Forbidden)),
-        ("a plain admin claims super admin", |w| w.sup_add(claim(D, Rank::SuperAdmin), D), Err(RuleError::ClaimMismatch)),
-        ("a non-member", |w| w.sup_add(w.me(A), OUT), Err(RuleError::NotActive)),
-        ("the super admin adds Ravi", |w| w.sup_add(w.me(A), RAVI), Ok(())),
-        ("Ravi again", |w| w.sup_add(w.me(A), RAVI), Err(RuleError::AlreadySuperAdmin)),
-        ("a third", |w| w.sup_add(w.me(A), S), Err(RuleError::SuperAdminsFull)),
-    ]);
+    run(
+        &mut w,
+        &[
+            ("a plain admin adds", |w| w.sup_add(w.me(D), D), Err(RuleError::Forbidden)),
+            ("a plain admin claims super admin", |w| w.sup_add(claim(D, Rank::SuperAdmin), D), Err(RuleError::ClaimMismatch)),
+            ("a non-member", |w| w.sup_add(w.me(A), OUT), Err(RuleError::NotActive)),
+            ("the super admin adds Ravi", |w| w.sup_add(w.me(A), RAVI), Ok(())),
+            ("Ravi again", |w| w.sup_add(w.me(A), RAVI), Err(RuleError::AlreadySuperAdmin)),
+            ("a third", |w| w.sup_add(w.me(A), S), Err(RuleError::SuperAdminsFull)),
+        ],
+    );
     assert_eq!(w.supers(), [acct(A), acct(RAVI)]);
     assert_eq!(w.m[&acct(RAVI)].role, Role::Admin);
 }
@@ -328,13 +330,16 @@ fn a_super_admin_adds_one_more_member_and_no_third() {
 #[test]
 fn mutual_removal_keeps_the_first() {
     let mut w = W::deputy_site();
-    run(&mut w, &[
-        ("A adds the deputy", |w| w.sup_add(w.me(A), D), Ok(())),
-        ("A removes the deputy", |w| w.sup_remove(w.me(A), D), Ok(())),
-        ("the deputy, with its stale claim, removes A", |w| w.sup_remove(claim(D, Rank::SuperAdmin), A), Err(RuleError::ClaimMismatch)),
-        ("the deputy, as a plain admin, removes A", |w| w.sup_remove(w.me(D), A), Err(RuleError::Forbidden)),
-        ("A removes a plain admin", |w| w.sup_remove(w.me(A), D), Err(RuleError::NotSuperAdmin)),
-    ]);
+    run(
+        &mut w,
+        &[
+            ("A adds the deputy", |w| w.sup_add(w.me(A), D), Ok(())),
+            ("A removes the deputy", |w| w.sup_remove(w.me(A), D), Ok(())),
+            ("the deputy, with its stale claim, removes A", |w| w.sup_remove(claim(D, Rank::SuperAdmin), A), Err(RuleError::ClaimMismatch)),
+            ("the deputy, as a plain admin, removes A", |w| w.sup_remove(w.me(D), A), Err(RuleError::Forbidden)),
+            ("A removes a plain admin", |w| w.sup_remove(w.me(A), D), Err(RuleError::NotSuperAdmin)),
+        ],
+    );
     assert_eq!(w.supers(), [acct(A)]);
     // both stay admins
     assert_eq!((w.m[&acct(A)].role, w.m[&acct(D)].role), (Role::Admin, Role::Admin));
@@ -344,29 +349,35 @@ fn mutual_removal_keeps_the_first() {
 #[test]
 fn adds_over_the_limit_keep_the_first() {
     let mut w = W::deputy_site();
-    run(&mut w, &[
-        ("A adds the deputy", |w| w.sup_add(w.me(A), D), Ok(())),
-        ("A removes the deputy", |w| w.sup_remove(w.me(A), D), Ok(())),
-        ("A adds Ravi", |w| w.sup_add(w.me(A), RAVI), Ok(())),
-        ("the deputy's stale add of Meera", |w| w.sup_add(claim(D, Rank::SuperAdmin), MEERA), Err(RuleError::ClaimMismatch)),
-        ("a third by A", |w| w.sup_add(w.me(A), MEERA), Err(RuleError::SuperAdminsFull)),
-    ]);
+    run(
+        &mut w,
+        &[
+            ("A adds the deputy", |w| w.sup_add(w.me(A), D), Ok(())),
+            ("A removes the deputy", |w| w.sup_remove(w.me(A), D), Ok(())),
+            ("A adds Ravi", |w| w.sup_add(w.me(A), RAVI), Ok(())),
+            ("the deputy's stale add of Meera", |w| w.sup_add(claim(D, Rank::SuperAdmin), MEERA), Err(RuleError::ClaimMismatch)),
+            ("a third by A", |w| w.sup_add(w.me(A), MEERA), Err(RuleError::SuperAdminsFull)),
+        ],
+    );
     assert_eq!(w.supers(), [acct(A), acct(RAVI)]);
 }
 
 #[test]
 fn transfer_hands_over_and_works_with_two() {
     let mut w = W::deputy_site();
-    run(&mut w, &[
-        ("a plain admin transfers", |w| w.sup_transfer(w.me(D), RAVI), Err(RuleError::Forbidden)),
-        ("A transfers to the deputy", |w| w.sup_transfer(w.me(A), D), Ok(())),
-        ("A is a plain admin: no admin grants", |w| w.set_role(w.me(A), ASHA, Role::Admin), Err(RuleError::Forbidden)),
-        ("A still claims super admin", |w| w.set_role(claim(A, Rank::SuperAdmin), ASHA, Role::Admin), Err(RuleError::ClaimMismatch)),
-        ("A keeps the other admin powers", |w| w.set_role(w.me(A), ASHA, Role::Steward), Ok(())),
-        ("the deputy adds A back", |w| w.sup_add(w.me(D), A), Ok(())),
-        ("A transfers to a super admin", |w| w.sup_transfer(w.me(A), D), Err(RuleError::AlreadySuperAdmin)),
-        ("A transfers to Ravi", |w| w.sup_transfer(w.me(A), RAVI), Ok(())),
-    ]);
+    run(
+        &mut w,
+        &[
+            ("a plain admin transfers", |w| w.sup_transfer(w.me(D), RAVI), Err(RuleError::Forbidden)),
+            ("A transfers to the deputy", |w| w.sup_transfer(w.me(A), D), Ok(())),
+            ("A is a plain admin: no admin grants", |w| w.set_role(w.me(A), ASHA, Role::Admin), Err(RuleError::Forbidden)),
+            ("A still claims super admin", |w| w.set_role(claim(A, Rank::SuperAdmin), ASHA, Role::Admin), Err(RuleError::ClaimMismatch)),
+            ("A keeps the other admin powers", |w| w.set_role(w.me(A), ASHA, Role::Steward), Ok(())),
+            ("the deputy adds A back", |w| w.sup_add(w.me(D), A), Ok(())),
+            ("A transfers to a super admin", |w| w.sup_transfer(w.me(A), D), Err(RuleError::AlreadySuperAdmin)),
+            ("A transfers to Ravi", |w| w.sup_transfer(w.me(A), RAVI), Ok(())),
+        ],
+    );
     assert_eq!(w.supers(), [acct(D), acct(RAVI)], "each takes the slot it was given");
     assert_eq!(w.rank(A), Rank::Admin);
     assert_eq!(w.m[&acct(RAVI)].role, Role::Admin);
@@ -375,10 +386,13 @@ fn transfer_hands_over_and_works_with_two() {
 #[test]
 fn there_is_always_a_super_admin() {
     let mut w = W::deputy_site();
-    run(&mut w, &[
-        ("remove self", |w| w.sup_remove(w.me(A), A), Err(RuleError::SelfTarget)),
-        ("transfer to self", |w| w.sup_transfer(w.me(A), A), Err(RuleError::SelfTarget)),
-    ]);
+    run(
+        &mut w,
+        &[
+            ("remove self", |w| w.sup_remove(w.me(A), A), Err(RuleError::SelfTarget)),
+            ("transfer to self", |w| w.sup_transfer(w.me(A), A), Err(RuleError::SelfTarget)),
+        ],
+    );
     assert_eq!(w.supers(), [acct(A)]);
 }
 
@@ -387,16 +401,19 @@ fn there_is_always_a_super_admin() {
 #[test]
 fn revoke_needs_an_admin_and_a_reason_and_keeps_who_when_why() {
     let mut w = W::deputy_site();
-    run(&mut w, &[
-        ("no reason", |w| w.revoke_why(w.me(A), S, [0; 32]), Err(RuleError::EmptyReason)),
-        ("a resident revokes", |w| w.revoke(w.me(ASHA), D), Err(RuleError::Forbidden)),
-        ("a steward revokes", |w| w.revoke(w.me(S), ASHA), Err(RuleError::Forbidden)),
-        ("a resident claims admin", |w| w.revoke(claim(ASHA, Rank::Admin), RAVI), Err(RuleError::ClaimMismatch)),
-        ("the admin revokes the steward", |w| w.revoke(w.me(D), S), Ok(())),
-        ("revoked twice", |w| w.revoke(w.me(D), S), Err(RuleError::NotActive)),
-        ("a non-member", |w| w.revoke(w.me(D), OUT), Err(RuleError::NotActive)),
-        ("the genesis admin cannot be revoked", |w| w.revoke(w.me(A), A), Err(RuleError::SuperAdminTarget)),
-    ]);
+    run(
+        &mut w,
+        &[
+            ("no reason", |w| w.revoke_why(w.me(A), S, [0; 32]), Err(RuleError::EmptyReason)),
+            ("a resident revokes", |w| w.revoke(w.me(ASHA), D), Err(RuleError::Forbidden)),
+            ("a steward revokes", |w| w.revoke(w.me(S), ASHA), Err(RuleError::Forbidden)),
+            ("a resident claims admin", |w| w.revoke(claim(ASHA, Rank::Admin), RAVI), Err(RuleError::ClaimMismatch)),
+            ("the admin revokes the steward", |w| w.revoke(w.me(D), S), Ok(())),
+            ("revoked twice", |w| w.revoke(w.me(D), S), Err(RuleError::NotActive)),
+            ("a non-member", |w| w.revoke(w.me(D), OUT), Err(RuleError::NotActive)),
+            ("the genesis admin cannot be revoked", |w| w.revoke(w.me(A), A), Err(RuleError::SuperAdminTarget)),
+        ],
+    );
     let s = &w.m[&acct(S)];
     assert_eq!(effective_status(s, NOW), Effective::Removed);
     assert_eq!(s.revoked, Some(Revocation { by: acct(D), at_ms: NOW, reason_sha256: h(5) }));
@@ -409,15 +426,18 @@ fn a_removed_member_cannot_act_until_approved_again() {
     let mut w = W::deputy_site();
     w.revoke(w.me(A), D).unwrap();
     let len = w.site.roster_len;
-    run(&mut w, &[
-        ("removed admin approves", |w| w.approve(claim(D, Rank::Admin), &[(OUT, Role::Resident)]), Err(RuleError::NotActive)),
-        ("removed admin anchors", |w| w.anchor(D), Err(RuleError::NotActive)),
-        ("a non-member anchors", |w| w.anchor(OUT), Err(RuleError::NotActive)),
-        ("a resident anchors", |w| w.anchor(ASHA), Ok(())),
-        ("approved again with a new request", |w| w.approve(w.me(A), &[(D, Role::Resident)]), Ok(())),
-        ("approved twice", |w| w.approve(w.me(A), &[(D, Role::Resident)]), Err(RuleError::AlreadyMember)),
-        ("back as a resident", |w| w.anchor(D), Ok(())),
-    ]);
+    run(
+        &mut w,
+        &[
+            ("removed admin approves", |w| w.approve(claim(D, Rank::Admin), &[(OUT, Role::Resident)]), Err(RuleError::NotActive)),
+            ("removed admin anchors", |w| w.anchor(D), Err(RuleError::NotActive)),
+            ("a non-member anchors", |w| w.anchor(OUT), Err(RuleError::NotActive)),
+            ("a resident anchors", |w| w.anchor(ASHA), Ok(())),
+            ("approved again with a new request", |w| w.approve(w.me(A), &[(D, Role::Resident)]), Ok(())),
+            ("approved twice", |w| w.approve(w.me(A), &[(D, Role::Resident)]), Err(RuleError::AlreadyMember)),
+            ("back as a resident", |w| w.anchor(D), Ok(())),
+        ],
+    );
     let d = &w.m[&acct(D)];
     assert_eq!((d.revoked.clone(), d.status, d.role), (None, MemberStatus::Active, Role::Resident));
     assert_eq!(w.site.roster_len, len, "the same record: the roster does not grow");
@@ -426,13 +446,16 @@ fn a_removed_member_cannot_act_until_approved_again() {
 #[test]
 fn non_admins_cannot_approve() {
     let mut w = W::deputy_site();
-    run(&mut w, &[
-        ("a resident", |w| w.approve(w.me(ASHA), &[(OUT, Role::Resident)]), Err(RuleError::Forbidden)),
-        ("a steward", |w| w.approve(w.me(S), &[(OUT, Role::Resident)]), Err(RuleError::Forbidden)),
-        ("a non-member", |w| w.approve(claim(OUT, Rank::Admin), &[(OUT, Role::Resident)]), Err(RuleError::NotActive)),
-        ("a steward claims admin", |w| w.approve(claim(S, Rank::Admin), &[(OUT, Role::Resident)]), Err(RuleError::ClaimMismatch)),
-        ("the admin", |w| w.approve(w.me(D), &[(OUT, Role::Steward)]), Ok(())),
-    ]);
+    run(
+        &mut w,
+        &[
+            ("a resident", |w| w.approve(w.me(ASHA), &[(OUT, Role::Resident)]), Err(RuleError::Forbidden)),
+            ("a steward", |w| w.approve(w.me(S), &[(OUT, Role::Resident)]), Err(RuleError::Forbidden)),
+            ("a non-member", |w| w.approve(claim(OUT, Rank::Admin), &[(OUT, Role::Resident)]), Err(RuleError::NotActive)),
+            ("a steward claims admin", |w| w.approve(claim(S, Rank::Admin), &[(OUT, Role::Resident)]), Err(RuleError::ClaimMismatch)),
+            ("the admin", |w| w.approve(w.me(D), &[(OUT, Role::Steward)]), Ok(())),
+        ],
+    );
 }
 
 // ---------- approve_batch ----------
@@ -553,10 +576,14 @@ fn check_join_request_table() {
 }
 
 #[test]
-fn account_id_matches_lez_v0_3_1() {
-    // lezkey.rs fixed test key 6f4cd00b…394f23: the wallet printed Public/AVi7Fm67WkAqJwLVD7PeA7KisBNuA2o6ew1CxmdtGrGP
-    let pk: [u8; 32] = unhex("71a8c978d972b086f1a5b028df17b817bc4e5dccb170ede29fa18b14d3e22eda");
-    assert_eq!(hex(&lez_account_id(&pk)), "8d13ecff3bf91d2ad05a8f68aa6be75d63dd1fc0008db38f20f7965ff2c383e8");
+fn account_id_matches_lez_v0_4_1() {
+    // LEZ v0.4.1 known answers for the secret [7; 32] (`signing_keys.rs`, `schnorr.rs`): the nonce-0 key
+    // seed, the first keygen candidate of seed [0; 32], and the nonce-0 public key.
+    assert_eq!(hex(&lez_key_seed(&[7; 32], 0)), "68256777fe99e612069c47cf884d5d3ca225b6caa113df93d847859c99cf5ab1");
+    assert_eq!(hex(&lez_keygen_candidate(&[0; 32], 0)), "554da361d5c4a3f0b746dac9126015694d84a058fb4e12ab4e4eea32810f96fa");
+    let pk0: [u8; 32] = unhex("c633dbb2522dd340094b469d8a4b2acb067731140e2e4880978269116aa05d8c");
+    // The guest tests check this function against lee_core `AccountId::for_initial_key`.
+    assert_eq!(hex(&lez_account_id(&pk0)), "a3b531a5663f74825b2aade813c53fe1c042a1a7c1512e1966f4bdb43e31aa7b");
 }
 
 // ---------- set_role, set_profile, site pointers ----------
@@ -564,20 +591,31 @@ fn account_id_matches_lez_v0_3_1() {
 #[test]
 fn set_role_table() {
     let mut w = W::deputy_site();
-    run(&mut w, &[
-        ("resident to steward by admin", |w| w.set_role(w.me(D), ASHA, Role::Steward), Ok(())),
-        ("steward to resident by admin", |w| w.set_role(w.me(D), S, Role::Resident), Ok(())),
-        ("by a steward", |w| w.set_role(w.me(ASHA), RAVI, Role::Steward), Err(RuleError::Forbidden)),
-        ("admin on self", |w| w.set_role(w.me(D), D, Role::Steward), Err(RuleError::Forbidden)),
-        ("removed target", |w| {
-            w.revoke(w.me(A), MEERA)?;
-            w.set_role(w.me(A), MEERA, Role::Steward)
-        }, Err(RuleError::NotActive)),
-        ("a super admin's role, by the other super admin", |w| {
-            w.sup_add(w.me(A), D)?;
-            w.set_role(w.me(D), A, Role::Steward)
-        }, Err(RuleError::SuperAdminTarget)),
-    ]);
+    run(
+        &mut w,
+        &[
+            ("resident to steward by admin", |w| w.set_role(w.me(D), ASHA, Role::Steward), Ok(())),
+            ("steward to resident by admin", |w| w.set_role(w.me(D), S, Role::Resident), Ok(())),
+            ("by a steward", |w| w.set_role(w.me(ASHA), RAVI, Role::Steward), Err(RuleError::Forbidden)),
+            ("admin on self", |w| w.set_role(w.me(D), D, Role::Steward), Err(RuleError::Forbidden)),
+            (
+                "removed target",
+                |w| {
+                    w.revoke(w.me(A), MEERA)?;
+                    w.set_role(w.me(A), MEERA, Role::Steward)
+                },
+                Err(RuleError::NotActive),
+            ),
+            (
+                "a super admin's role, by the other super admin",
+                |w| {
+                    w.sup_add(w.me(A), D)?;
+                    w.set_role(w.me(D), A, Role::Steward)
+                },
+                Err(RuleError::SuperAdminTarget),
+            ),
+        ],
+    );
     assert_eq!((w.m[&acct(ASHA)].role, w.m[&acct(S)].role), (Role::Steward, Role::Resident));
     assert_eq!(w.m[&acct(ASHA)].granted_by, acct(D));
 }
@@ -587,16 +625,19 @@ fn profile_version_must_grow() {
     let mut w = W::deputy_site();
     let v = w.m[&acct(ASHA)].profile_version;
     assert_eq!(v, 1);
-    run(&mut w, &[
-        ("same version", |w| w.set_profile(w.me(A), ASHA, 1), Err(RuleError::StaleProfile)),
-        ("older version", |w| w.set_profile(w.me(A), ASHA, 0), Err(RuleError::StaleProfile)),
-        ("a resident refreshes own", |w| w.set_profile(w.me(ASHA), ASHA, 2), Err(RuleError::Forbidden)),
-        ("a steward refreshes", |w| w.set_profile(w.me(S), ASHA, 2), Err(RuleError::Forbidden)),
-        ("an admin refreshes", |w| w.set_profile(w.me(D), ASHA, 2), Ok(())),
-        ("an admin refreshes a super admin", |w| w.set_profile(w.me(D), A, 3), Ok(())),
-        ("the same version again", |w| w.set_profile(w.me(D), ASHA, 2), Err(RuleError::StaleProfile)),
-        ("a version jump", |w| w.set_profile(w.me(D), ASHA, 10), Ok(())),
-    ]);
+    run(
+        &mut w,
+        &[
+            ("same version", |w| w.set_profile(w.me(A), ASHA, 1), Err(RuleError::StaleProfile)),
+            ("older version", |w| w.set_profile(w.me(A), ASHA, 0), Err(RuleError::StaleProfile)),
+            ("a resident refreshes own", |w| w.set_profile(w.me(ASHA), ASHA, 2), Err(RuleError::Forbidden)),
+            ("a steward refreshes", |w| w.set_profile(w.me(S), ASHA, 2), Err(RuleError::Forbidden)),
+            ("an admin refreshes", |w| w.set_profile(w.me(D), ASHA, 2), Ok(())),
+            ("an admin refreshes a super admin", |w| w.set_profile(w.me(D), A, 3), Ok(())),
+            ("the same version again", |w| w.set_profile(w.me(D), ASHA, 2), Err(RuleError::StaleProfile)),
+            ("a version jump", |w| w.set_profile(w.me(D), ASHA, 10), Ok(())),
+        ],
+    );
     let m = &w.m[&acct(ASHA)];
     assert_eq!((m.profile_cid.as_str(), m.profile_sha256, m.profile_version), ("profile2", h(21), 10));
 }
@@ -680,7 +721,6 @@ fn effective_status_table() {
 
 #[test]
 fn clock_claim_table() {
-    let clock = |ts: u64| [7u64.to_le_bytes(), ts.to_le_bytes()].concat();
     let ts = 10_000_000;
     let rows = [
         ("claim equals the clock", ts, Ok(())),
@@ -689,7 +729,7 @@ fn clock_claim_table() {
         ("too new: 1 ms ahead", ts + 1, Err(RuleError::ClockBehind)),
     ];
     for (what, now, want) in rows {
-        assert_eq!(check_clock(&clock(ts), now), want, "{what}");
+        assert_eq!(check_clock(ts, now), want, "{what}");
     }
     assert_eq!(CLOCK_TOLERANCE_MS, 900_000);
 }

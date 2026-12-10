@@ -1,100 +1,108 @@
 //! Thin adapter: the rules live in `pukaar_sites_rules`. Build with ../build.sh, never `cargo build`.
 //!
-//! Every call lists each account once, in any order: the signer (the one authorized account), the
-//! clock shard, then PDAs. The plan finds each PDA by the id it derives itself with `for_public_pda`
-//! and refuses a call with a missing, wrong or extra account.
-//!   anchor        signer, signer Member, checkpoint, clock                       (4)
-//!   create_site   signer, Site, creator Member, clock                            (4)
+//! LEZ v0.4 actor model. A transaction sends one borsh `Instruction` as its root message to the
+//! signer's own actor of this program, `Actor(signer, program)`, which it declares `Signer`. The root
+//! checks the call, stashes the claimed `now_ms` in its own actor state, asks the clock for the time,
+//! then sends one borsh `Effect` to each record actor `Actor(pda, program)`, with that PDA's seed.
+//! The clock's reply checks the claim and clears the stash; each record actor runs `apply_effect` on
+//! its own state. A panic anywhere fails the whole transaction.
+//!
+//! Every actor a call reaches must be declared public (`Authority::None` unless noted):
+//!   every call    Actor(signer, program) Signer, `clock_core::clock_actor()`
+//!   anchor        + signer Member, checkpoint
+//!   create_site   + Site, creator Member
 //!   set_details, set_places, set_keyring, super_admin_remove
-//!                 signer, Site, signer Member, clock                             (4)
-//!   set_backup    signer, signer Member, backup pointer, clock                   (4)
+//!                 + Site, signer Member
+//!   set_backup    + signer Member, backup pointer
 //!   approve_batch, set_role_batch, revoke_batch, set_profile_batch
-//!                 the four above + one Member per target (the signer's own once) (4 + N)
-//!   super_admin_add, super_admin_transfer: the four above + the target Member    (5)
-//! Probe (feature `probe` only, never in a release build) takes, in this order: the CLOCK_01 clock shard if flagged, one native balance shard
-//! if flagged, then `n_members` member PDAs. The fee payer co-signs outside the account list.
+//!                 + Site, signer Member, one Member per target
+//!   super_admin_add, super_admin_transfer: + Site, signer Member, target Member
+//! Probe (feature `probe` only, never in a release build): the root, the clock if flagged, then
+//! `n_members` member PDAs. The fee payer co-signs outside these actors.
 
-use clock_core::{CLOCK_01_PROGRAM_ACCOUNT_ID, clock_account_id};
+use clock_core::{Message as Clock, Reply, clock_actor};
 use lee_core::{
-    account::AccountId,
-    program::{AccountMeta, PdaSeed, Plan, PlanInput, run_program},
+    account::{AccountId, Actor as LezActor},
+    program::{PdaSeed, ReceiveInput, Response, SyncMessage},
 };
-#[cfg(feature = "probe")]
-use lee_core::native_token::NATIVE_TOKEN_PROGRAM_ID;
 use pukaar_sites_rules::*;
 
 #[cfg(test)]
 mod tests;
 
-fn main() {
-    run_program(plan, apply)
+lee_core::actor_entrypoint!(raw handle);
+
+fn handle(input: &ReceiveInput) -> Response {
+    match input.from {
+        None => root(input, borsh::from_slice(&input.message).expect("instruction must decode")),
+        Some(from) if from == clock_actor() => clock_reply(input),
+        Some(_) if input.from_own_program() => record(input),
+        // A chained call from another program could act with the signer's grant: refused.
+        Some(_) => panic!("plan: a call from another program is refused"),
+    }
 }
 
-fn pda(input: &PlanInput, seed: [u8; 32]) -> AccountId {
-    AccountId::for_public_pda(&input.self_account_id, &PdaSeed::new(seed))
+/// A record actor: the effect that the root of this program sent it, on its own state.
+fn record(input: &ReceiveInput) -> Response {
+    assert!(input.is_authorized(), "record: no PDA grant");
+    let effect: Effect = borsh::from_slice(&input.message).expect("effect must decode");
+    match apply_effect(&effect, &input.pre_state).unwrap_or_else(|e| panic!("apply: {e}")) {
+        Some(post) => Response::set_state(post),
+        None => Response::keep_state(),
+    }
 }
 
-/// The accounts of one call: each plan step takes its account by id and the call ends only if
-/// the plan used all of them.
+/// The clock's answer to the root's read: check the stashed claim, then clear the stash.
+fn clock_reply(input: &ReceiveInput) -> Response {
+    let Reply::Timestamp(ts) = Reply::from_message(&input.message) else { panic!("clock: not a timestamp") };
+    let stash: [u8; 8] = input.pre_state.as_ref().try_into().expect("clock: no claim stashed");
+    check_clock(ts, u64::from_le_bytes(stash)).unwrap_or_else(|e| panic!("clock: {e}"));
+    Response::set_state(Vec::new())
+}
+
+/// The messages of one root call.
 struct Ctx<'a> {
-    input: &'a PlanInput,
-    plan: Plan,
-    used: Vec<AccountId>,
+    input: &'a ReceiveInput,
+    sends: Vec<SyncMessage>,
 }
 
 impl<'a> Ctx<'a> {
-    fn new(input: &'a PlanInput) -> Self {
-        Self { input, plan: Plan::new(input), used: vec![] }
+    /// The signer: the receiver of the root message, which the transaction must sign for.
+    fn signer(&self) -> AccountId {
+        assert!(self.input.is_authorized(), "plan: the transaction does not sign for the receiver");
+        self.input.receiver.account_id
     }
 
-    fn acct(&mut self, id: AccountId, what: &str) -> AccountMeta {
-        let m = self.input.accounts.iter().find(|m| m.account_id == id).unwrap_or_else(|| panic!("missing account: {what}"));
-        if !self.used.contains(&id) {
-            self.used.push(id);
-        }
-        m.clone()
+    /// Send `effect` to the PDA of `seed`, granted by the seed.
+    fn send(&mut self, seed: [u8; 32], effect: &Effect) {
+        let (program, seed) = (self.input.receiver.program_account_id, PdaSeed::new(seed));
+        let to = LezActor::new(AccountId::for_public_pda(&program, &seed), program);
+        self.sends.push(SyncMessage::new(to, effect).with_pda_seeds([seed]));
     }
 
-    fn pda_acct(&mut self, seed: [u8; 32], what: &str) -> AccountMeta {
-        let id = pda(self.input, seed);
-        self.acct(id, what)
+    fn site(&mut self, site_id: &[u8; 32], effect: &Effect) {
+        self.send(seed::site(site_id), effect);
     }
 
-    fn site(&mut self, site_id: &[u8; 32]) -> AccountMeta {
-        self.pda_acct(seed::site(site_id), "Site PDA")
+    fn member(&mut self, site_id: &[u8; 32], user: &[u8; 32], effect: &Effect) {
+        self.send(seed::member(site_id, user), effect);
     }
 
-    fn member(&mut self, site_id: &[u8; 32], user: &[u8; 32]) -> AccountMeta {
-        self.pda_acct(seed::member(site_id, user), "Member PDA")
+    /// The start of every role instruction: the guard on the signer's `Member`.
+    fn open(&mut self, auth: &Auth) -> Actor {
+        let actor = Actor { account: self.signer().into_value(), claimed: auth.claimed };
+        self.member(&auth.site_id, &actor.account, &Effect::Signer { site_id: auth.site_id, actor, now_ms: auth.now_ms });
+        actor
     }
 
-    /// The one authorized account.
-    fn signer(&mut self) -> AccountId {
-        let mut signed = self.input.accounts.iter().filter(|m| m.is_authorized);
-        let id = signed.next().expect("no signer").account_id;
-        assert!(signed.next().is_none(), "more than one signer");
-        self.acct(id, "signer").account_id
+    /// Stash `now_ms`, read the clock (its reply runs before the effects), then send the effects.
+    fn finish(self, now_ms: u64) -> Response {
+        let read = SyncMessage::new(clock_actor(), &Clock::ReadTimestamp { granularity: 1 });
+        self.send_all(Response::set_state(now_ms.to_le_bytes().to_vec()).send(read))
     }
 
-    fn clock(&mut self, now_ms: u64) {
-        let clock = self.acct(CLOCK_01_PROGRAM_ACCOUNT_ID, "CLOCK_01");
-        self.plan.inspect(&clock, clock_account_id(), &Effect::ClockIs(now_ms));
-    }
-
-    /// The start of every role instruction: clock claim, the signer's `Member` and the `Site` account.
-    fn open(&mut self, auth: &Auth) -> (Actor, AccountMeta) {
-        let signer = self.signer().into_value();
-        let actor = Actor { account: signer, claimed: auth.claimed };
-        self.clock(auth.now_ms);
-        let m = self.member(&auth.site_id, &signer);
-        self.plan.effect(&m, &Effect::Signer { site_id: auth.site_id, actor, now_ms: auth.now_ms });
-        let site = self.site(&auth.site_id);
-        (actor, site)
-    }
-
-    fn finish(self) -> Plan {
-        assert_eq!(self.used.len(), self.input.accounts.len(), "too many accounts");
-        self.plan
+    fn send_all(self, r: Response) -> Response {
+        self.sends.into_iter().fold(r, Response::send)
     }
 }
 
@@ -102,168 +110,139 @@ fn nonempty<T>(items: &[T]) {
     assert!(!items.is_empty(), "plan: {}", RuleError::EmptyBatch);
 }
 
-fn plan(input: &PlanInput, instruction: Instruction) -> Plan {
-    // A chained call from another program acts with the signer's authority, so a role instruction refuses it.
-    // `caller_account_id` is `None` for a direct call of a user (LEZ v0.3.1).
-    assert!(input.caller_account_id.is_none(), "plan: a call from another program is refused");
-    #[cfg(feature = "probe")]
-    if let Instruction::Probe(p) = instruction {
-        return probe(input, p);
-    }
-    let mut c = Ctx::new(input);
-    match instruction {
+fn root(input: &ReceiveInput, instruction: Instruction) -> Response {
+    #[cfg(not(feature = "probe"))]
+    assert!(!matches!(instruction, Instruction::Reserved(_)), "plan: instruction 1 is reserved: the probe is not in this build");
+    let mut c = Ctx { input, sends: vec![] };
+    let now_ms = match instruction {
         #[cfg(feature = "probe")]
-        Instruction::Probe(_) => unreachable!("handled above"),
+        Instruction::Probe(p) => return probe(c, p),
         #[cfg(not(feature = "probe"))]
-        Instruction::Reserved(_) => panic!("plan: instruction 1 is reserved: the probe is not in this build"),
+        Instruction::Reserved(_) => unreachable!("refused above"),
         Instruction::Anchor(AnchorIx { record, now_ms }) => {
             check_anchor(&record).unwrap_or_else(|e| panic!("anchor: {e}"));
             let signer = c.signer().into_value();
-            c.clock(now_ms);
-            let m = c.member(&record.site_id, &signer);
-            c.plan.effect(&m, &Effect::AnchorSigner { record: record.clone(), signer, now_ms });
-            let cp = c.pda_acct(checkpoint_seed(&record.site_id, &record.heads_root), "checkpoint PDA");
-            c.plan.effect(&cp, &Effect::Anchor(record));
+            c.member(&record.site_id, &signer, &Effect::AnchorSigner { record: record.clone(), signer, now_ms });
+            c.send(checkpoint_seed(&record.site_id, &record.heads_root), &Effect::Anchor(record));
+            now_ms
         }
         Instruction::CreateSite(CreateSiteIx { args, now_ms }) => {
             assert_eq!(c.signer().into_value(), args.creator, "create_site: the creator must sign");
-            c.clock(now_ms);
-            let site = c.site(&args.site_id);
-            let member = c.member(&args.site_id, &args.creator);
-            c.plan.effect(&site, &Effect::CreateSite { args: args.clone(), now_ms });
-            c.plan.effect(&member, &Effect::CreateMember { args, now_ms });
+            let (site_id, creator) = (args.site_id, args.creator);
+            c.site(&site_id, &Effect::CreateSite { args: args.clone(), now_ms });
+            c.member(&site_id, &creator, &Effect::CreateMember { args, now_ms });
+            now_ms
         }
         Instruction::SetDetails(ix) => set_pointer(&mut c, Pointer::Details, ix),
         Instruction::SetPlaces(ix) => set_pointer(&mut c, Pointer::Places, ix),
         Instruction::SetKeyring(ix) => set_pointer(&mut c, Pointer::Keyring, ix),
         Instruction::ApproveBatch(ix) => {
             nonempty(&ix.items);
-            let (actor, site) = c.open(&ix.auth);
+            let Auth { site_id, now_ms, .. } = ix.auth;
+            let actor = c.open(&ix.auth);
             let new_members = ix.items.iter().filter(|e| e.is_new).count();
-            c.plan.effect(
-                &site,
+            c.site(
+                &site_id,
                 &Effect::ApproveSite {
-                    site_id: ix.auth.site_id,
+                    site_id,
                     actor,
                     roster_len: ix.roster_len,
                     new_members: u32::try_from(new_members).expect("batch fits u32"),
                     keyring_cid: ix.keyring_cid,
                     keyring_sha256: ix.keyring_sha256,
-                    now_ms: ix.auth.now_ms,
+                    now_ms,
                 },
             );
             for e in ix.items {
                 let body = JoinBody::parse(e.item.request[..JOIN_BODY_LEN].try_into().expect("162 bytes"))
                     .unwrap_or_else(|| panic!("approve: {}", RuleError::BadJoinRequest));
-                let m = c.member(&ix.auth.site_id, &body.user_account);
-                c.plan.effect(&m, &Effect::Approve { site_id: ix.auth.site_id, actor, item: e.item, is_new: e.is_new, now_ms: ix.auth.now_ms });
+                c.member(&site_id, &body.user_account, &Effect::Approve { site_id, actor, item: e.item, is_new: e.is_new, now_ms });
             }
+            now_ms
         }
         Instruction::SetRoleBatch(ix) => {
             nonempty(&ix.items);
-            let (actor, site) = c.open(&ix.auth);
+            let Auth { site_id, now_ms, .. } = ix.auth;
+            let actor = c.open(&ix.auth);
             let not_super = ix.items.iter().map(|i| i.user).collect();
-            c.plan.effect(&site, &Effect::SiteGuard { site_id: ix.auth.site_id, actor, not_super });
+            c.site(&site_id, &Effect::SiteGuard { site_id, actor, not_super });
             for i in ix.items {
-                let m = c.member(&ix.auth.site_id, &i.user);
-                c.plan.effect(&m, &Effect::SetRole { actor, role: i.role, now_ms: ix.auth.now_ms });
+                c.member(&site_id, &i.user, &Effect::SetRole { actor, role: i.role, now_ms });
             }
+            now_ms
         }
         Instruction::RevokeBatch(ix) => {
             nonempty(&ix.items);
-            let (actor, site) = c.open(&ix.auth);
+            let Auth { site_id, now_ms, .. } = ix.auth;
+            let actor = c.open(&ix.auth);
             let targets = ix.items.iter().map(|i| i.user).collect();
-            c.plan.effect(
-                &site,
-                &Effect::RevokeSite {
-                    site_id: ix.auth.site_id,
-                    actor,
-                    targets,
-                    keyring_cid: ix.keyring_cid,
-                    keyring_sha256: ix.keyring_sha256,
-                    now_ms: ix.auth.now_ms,
-                },
+            c.site(
+                &site_id,
+                &Effect::RevokeSite { site_id, actor, targets, keyring_cid: ix.keyring_cid, keyring_sha256: ix.keyring_sha256, now_ms },
             );
             for i in ix.items {
-                let m = c.member(&ix.auth.site_id, &i.user);
-                c.plan.effect(&m, &Effect::Revoke { actor, reason_sha256: i.reason_sha256, now_ms: ix.auth.now_ms });
+                c.member(&site_id, &i.user, &Effect::Revoke { actor, reason_sha256: i.reason_sha256, now_ms });
             }
+            now_ms
         }
         Instruction::SetProfileBatch(ix) => {
             nonempty(&ix.items);
-            let (actor, site) = c.open(&ix.auth);
-            c.plan.effect(&site, &Effect::SiteGuard { site_id: ix.auth.site_id, actor, not_super: vec![] });
+            let Auth { site_id, now_ms, .. } = ix.auth;
+            let actor = c.open(&ix.auth);
+            c.site(&site_id, &Effect::SiteGuard { site_id, actor, not_super: vec![] });
             for i in ix.items {
-                let m = c.member(&ix.auth.site_id, &i.user);
-                c.plan.effect(&m, &Effect::SetProfile { actor, cid: i.cid, sha256: i.sha256, version: i.version, now_ms: ix.auth.now_ms });
+                c.member(&site_id, &i.user, &Effect::SetProfile { actor, cid: i.cid, sha256: i.sha256, version: i.version, now_ms });
             }
+            now_ms
         }
         Instruction::SetBackup(SetBackupIx { site_id, now_ms, cid, sha256 }) => {
             let signer = c.signer().into_value();
-            c.clock(now_ms);
-            let m = c.member(&site_id, &signer);
-            c.plan.effect(&m, &Effect::BackupSigner { site_id, signer, now_ms });
-            let p = c.pda_acct(seed::backup(&site_id, &signer), "backup PDA");
-            c.plan.effect(&p, &Effect::SetBackup { site_id, user: signer, cid, sha256, now_ms });
+            c.member(&site_id, &signer, &Effect::BackupSigner { site_id, signer, now_ms });
+            c.send(seed::backup(&site_id, &signer), &Effect::SetBackup { site_id, user: signer, cid, sha256, now_ms });
+            now_ms
         }
         Instruction::SuperAdminAdd(ix) => {
-            let (actor, site, target) = super_admin(&mut c, &ix, true);
-            c.plan.effect(&site, &Effect::SuperAdd { site_id: ix.auth.site_id, actor, target: ix.target, now_ms: ix.auth.now_ms });
-            c.plan.effect(&target.expect("target member"), &Effect::Promote { actor, now_ms: ix.auth.now_ms });
+            super_admin(&mut c, &ix, |site_id, actor, target, now_ms| Effect::SuperAdd { site_id, actor, target, now_ms }, true)
         }
         Instruction::SuperAdminRemove(ix) => {
-            let (actor, site, _) = super_admin(&mut c, &ix, false);
-            c.plan.effect(&site, &Effect::SuperRemove { site_id: ix.auth.site_id, actor, target: ix.target, now_ms: ix.auth.now_ms });
+            super_admin(&mut c, &ix, |site_id, actor, target, now_ms| Effect::SuperRemove { site_id, actor, target, now_ms }, false)
         }
         Instruction::SuperAdminTransfer(ix) => {
-            let (actor, site, target) = super_admin(&mut c, &ix, true);
-            c.plan.effect(&site, &Effect::SuperTransfer { site_id: ix.auth.site_id, actor, target: ix.target, now_ms: ix.auth.now_ms });
-            c.plan.effect(&target.expect("target member"), &Effect::Promote { actor, now_ms: ix.auth.now_ms });
+            super_admin(&mut c, &ix, |site_id, actor, target, now_ms| Effect::SuperTransfer { site_id, actor, target, now_ms }, true)
         }
+    };
+    c.finish(now_ms)
+}
+
+fn set_pointer(c: &mut Ctx, kind: Pointer, ix: SetPointerIx) -> u64 {
+    let Auth { site_id, now_ms, .. } = ix.auth;
+    let actor = c.open(&ix.auth);
+    c.site(&site_id, &Effect::SetPointer { kind, site_id, actor, cid: ix.cid, sha256: ix.sha256, now_ms });
+    now_ms
+}
+
+/// The three super admin instructions: the `Site` op, then, for add and transfer, the target's `Promote`.
+fn super_admin(c: &mut Ctx, ix: &SuperAdminIx, op: fn([u8; 32], Actor, [u8; 32], u64) -> Effect, promote: bool) -> u64 {
+    let Auth { site_id, now_ms, .. } = ix.auth;
+    let actor = c.open(&ix.auth);
+    c.site(&site_id, &op(site_id, actor, ix.target, now_ms));
+    if promote {
+        c.member(&site_id, &ix.target, &Effect::Promote { actor, now_ms });
     }
-    c.finish()
+    now_ms
 }
 
-fn set_pointer(c: &mut Ctx, kind: Pointer, ix: SetPointerIx) {
-    let (actor, site) = c.open(&ix.auth);
-    c.plan.effect(
-        &site,
-        &Effect::SetPointer { kind, site_id: ix.auth.site_id, actor, cid: ix.cid, sha256: ix.sha256, now_ms: ix.auth.now_ms },
-    );
-}
-
-/// The common start of the three super admin instructions. `with_target` takes the target's `Member`.
-fn super_admin(c: &mut Ctx, ix: &SuperAdminIx, with_target: bool) -> (Actor, AccountMeta, Option<AccountMeta>) {
-    let (actor, site) = c.open(&ix.auth);
-    let target = with_target.then(|| c.member(&ix.auth.site_id, &ix.target));
-    (actor, site, target)
-}
-
+/// The P0 probe. The balance step needs a read of another program's state, which LEZ v0.4 only
+/// offers by message: it is not ported.
 #[cfg(feature = "probe")]
-fn probe(input: &PlanInput, p: Probe) -> Plan {
-    let mut plan = Plan::new(input);
+fn probe(mut c: Ctx, p: Probe) -> Response {
+    c.signer();
     check_probe(&p).unwrap_or_else(|e| panic!("probe: {e}"));
-    let mut rest = input.accounts.iter();
-    let mut next = |what: &str| -> &AccountMeta { rest.next().unwrap_or_else(|| panic!("probe: missing {what}")) };
-    if p.flags & PROBE_CLOCK != 0 {
-        let clock = next("clock");
-        assert_eq!(clock.account_id, CLOCK_01_PROGRAM_ACCOUNT_ID, "probe: not CLOCK_01");
-        plan.inspect(clock, clock_account_id(), &Effect::ClockIs(p.now_ms));
-    }
-    if p.flags & PROBE_BALANCE != 0 {
-        plan.inspect(next("balance"), NATIVE_TOKEN_PROGRAM_ID, &Effect::BalanceAtLeast(p.min_balance));
-    }
+    assert_eq!(p.flags & PROBE_BALANCE, 0, "probe: the balance step is not ported to LEZ v0.4");
     if p.flags & PROBE_MEMBERS != 0 {
         for i in 0..p.n_members {
-            let m = next("member");
-            assert_eq!(m.account_id, pda(input, member_seed(&p.salt, i)), "probe: not member PDA {i}");
-            plan.effect(m, &Effect::Member(member_record(&p.salt, i)));
+            c.send(member_seed(&p.salt, i), &Effect::Member(member_record(&p.salt, i)));
         }
     }
-    assert!(rest.next().is_none(), "probe: too many accounts");
-    plan
-}
-
-fn apply(effect: Effect, pre: &[u8]) -> Option<Vec<u8>> {
-    apply_effect(&effect, pre).unwrap_or_else(|e| panic!("apply: {e}"))
+    if p.flags & PROBE_CLOCK != 0 { c.finish(p.now_ms) } else { c.send_all(Response::keep_state()) }
 }

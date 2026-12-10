@@ -127,6 +127,9 @@ fn site(pre: &[u8], site_id: &[u8; 32]) -> Result<Site, RuleError> {
     if s.site_id == *site_id { Ok(s) } else { Err(RuleError::WrongSiteId) }
 }
 
+/// `apply_set_details`, `apply_set_places` or `apply_set_keyring`.
+type PointerRule = fn(&Site, &Actor, &str, [u8; 32], u64) -> Result<Site, RuleError>;
+
 /// The new shard bytes of one Site or Member effect, or `None` to keep the shard.
 /// Every other effect is in `apply_effect`.
 pub fn apply_site_effect(effect: &Effect, pre: &[u8]) -> Result<Option<Vec<u8>>, RuleError> {
@@ -148,7 +151,7 @@ pub fn apply_site_effect(effect: &Effect, pre: &[u8]) -> Result<Option<Vec<u8>>,
             Ok(Some(if matches!(effect, Effect::CreateSite { .. }) { s.encode() } else { m.encode() }))
         }
         Effect::SetPointer { kind, site_id, actor, cid, sha256, now_ms } => {
-            let f: fn(&Site, &Actor, &str, [u8; 32], u64) -> Result<Site, RuleError> = match kind {
+            let f: PointerRule = match kind {
                 Pointer::Details => apply_set_details,
                 Pointer::Places => apply_set_places,
                 Pointer::Keyring => apply_set_keyring,
@@ -162,9 +165,9 @@ pub fn apply_site_effect(effect: &Effect, pre: &[u8]) -> Result<Option<Vec<u8>>,
             }
             write_member(apply_approve(old.as_ref(), item, site_id, actor, *now_ms))
         }
-        Effect::ApproveSite { site_id, actor, roster_len, new_members, keyring_cid, keyring_sha256, now_ms } => write_site(
-            apply_approve_site(&site(pre, site_id)?, actor, *roster_len, *new_members, keyring_cid, *keyring_sha256, *now_ms),
-        ),
+        Effect::ApproveSite { site_id, actor, roster_len, new_members, keyring_cid, keyring_sha256, now_ms } => {
+            write_site(apply_approve_site(&site(pre, site_id)?, actor, *roster_len, *new_members, keyring_cid, *keyring_sha256, *now_ms))
+        }
         Effect::SetRole { actor, role, now_ms } => write_member(apply_set_role(&member(pre)?, *role, actor, *now_ms)),
         Effect::Revoke { actor, reason_sha256, now_ms } => write_member(apply_revoke(&member(pre)?, *reason_sha256, actor, *now_ms)),
         Effect::RevokeSite { site_id, actor, targets, keyring_cid, keyring_sha256, now_ms } => {
@@ -178,7 +181,9 @@ pub fn apply_site_effect(effect: &Effect, pre: &[u8]) -> Result<Option<Vec<u8>>,
             let old = if pre.is_empty() { None } else { Some(BackupPointer::decode(pre).ok_or(RuleError::NoRecord)?) };
             apply_set_backup(old, site_id, user, cid, *sha256, *now_ms).map(|p| Some(p.encode()))
         }
-        Effect::SuperAdd { site_id, actor, target, now_ms } => write_site(apply_super_admin_add(&site(pre, site_id)?, actor, target, *now_ms)),
+        Effect::SuperAdd { site_id, actor, target, now_ms } => {
+            write_site(apply_super_admin_add(&site(pre, site_id)?, actor, target, *now_ms))
+        }
         Effect::SuperRemove { site_id, actor, target, now_ms } => {
             write_site(apply_super_admin_remove(&site(pre, site_id)?, actor, target, *now_ms))
         }

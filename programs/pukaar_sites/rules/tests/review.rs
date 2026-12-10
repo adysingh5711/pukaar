@@ -31,7 +31,14 @@ fn site() -> Site {
 }
 
 fn item(n: u8, site_id: &[u8; 32], nonce: u64, version: u64, role: Role) -> ApproveItem {
-    let b = JoinBody { site_id: *site_id, user_account: acct(n), user_schnorr_pk: [n; 32], pukaar_ed_pk: [n + 100; 32], nonce, valid_until_ms: NOW + 1000 };
+    let b = JoinBody {
+        site_id: *site_id,
+        user_account: acct(n),
+        user_schnorr_pk: [n; 32],
+        pukaar_ed_pk: [n + 100; 32],
+        nonce,
+        valid_until_ms: NOW + 1000,
+    };
     let request = [&b.encode()[..], &[0xEE; 128]].concat().try_into().unwrap();
     ApproveItem { request, role, profile_cid: "profile1".into(), profile_sha256: h(n), profile_version: version }
 }
@@ -53,7 +60,10 @@ fn an_admin_cannot_lock_a_member_out_with_a_huge_profile_version() {
     let ok = apply_set_profile(&resident, "profile2", h(1), 1 + MAX_VERSION_STEP, &d, NOW).unwrap();
     let removed = apply_revoke(&ok, h(7), &d, NOW).unwrap();
     // a forged nonce is refused, so the member is never locked
-    assert_eq!(apply_approve(Some(&removed), &item(5, &sid, u64::MAX, 2 + MAX_VERSION_STEP, Role::Resident), &sid, &sup, NOW), Err(RuleError::NonceTooHigh));
+    assert_eq!(
+        apply_approve(Some(&removed), &item(5, &sid, u64::MAX, 2 + MAX_VERSION_STEP, Role::Resident), &sid, &sup, NOW),
+        Err(RuleError::NonceTooHigh)
+    );
     let back = apply_approve(Some(&removed), &item(5, &sid, 2, 2 + MAX_VERSION_STEP, Role::Resident), &sid, &sup, NOW);
     assert!(back.is_ok(), "re-approval is blocked: {back:?}");
 }

@@ -1,0 +1,3 @@
+# The style this code was written in: long lines, no small-heuristics wrapping.
+max_width = 140
+use_small_heuristics = "Max"

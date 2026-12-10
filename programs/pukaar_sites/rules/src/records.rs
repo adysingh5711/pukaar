@@ -17,7 +17,7 @@ pub const RECORD_VERSION: u8 = 1;
 /// CIDv1 base32 of a SHA-256 is 59 bytes, so 128 leaves room for longer multihashes.
 pub const CID_MAX: usize = 128;
 
-/// LEZ v0.3.1 `DATA_MAX_LENGTH` (`lee/state_machine/core/src/account/data.rs`): 100 KiB per shard.
+/// LEZ v0.3.1 `DATA_MAX_LENGTH`: 100 KiB per shard. LEZ v0.4 has no actor state cap; Pukaar keeps this budget.
 pub const SHARD_MAX: usize = 100 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, BorshSerialize, BorshDeserialize)]
@@ -263,13 +263,22 @@ pub const JOIN_BODY_LEN: usize = 162;
 /// Body + sig_ed (64, ed25519 over the body) + sig_schnorr (64, BIP340 over sha256(body)).
 pub const JOIN_REQ_LEN: usize = 290;
 const REQ_ID_DOMAIN: &[u8] = b"pukaar/joinreq-id/v1";
-/// LEZ v0.3.1 `public_key.rs`: the prefix is padded with 5 zero bytes to 32.
+
+// LEZ v0.4.1 public account keys (key rotation): `lee/state_machine/src/signature/{signing_keys,schnorr}.rs`
+// and `AccountId::for_initial_key` in `lee/state_machine/core/src/account.rs`.
 const ACCOUNT_ID_PREFIX: &[u8; 32] = b"/LEE/v0.3/AccountId/Public/\0\0\0\0\0";
+const SCHNORR_ID_PREFIX: &[u8; 32] = b"/LEE/v0.3/AccountId/Public/Schn/";
+const SCHNORR_COMMIT_DOMAIN: &[u8; 32] = b"/LEE/v0.3/KeyCommitment/Schnorr/";
+const KEY_SEED_DOMAIN: &[u8; 32] = b"/LEE/v0.3/KeySeed/\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+const KEYGEN_DOMAIN: &[u8; 32] = b"/LEE/v0.3/KeyGen/Schnorr/\0\0\0\0\0\0\0";
+/// Borsh byte of `KeyType::Schnorr`.
+const KEY_TYPE_SCHNORR: u8 = 0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JoinBody {
     pub site_id: [u8; 32],
     pub user_account: AccountId,
+    /// The account's nonce-0 (initial) key, the one `lez_account_id` binds to `user_account`.
     pub user_schnorr_pk: [u8; 32],
     pub pukaar_ed_pk: [u8; 32],
     pub nonce: u64,
@@ -305,9 +314,31 @@ impl JoinBody {
     }
 }
 
-/// The LEZ public account id of an x-only secp256k1 key: sha256(prefix ‖ pk), as `lezkey.rs`.
-pub fn lez_account_id(x_only_pk: &[u8; 32]) -> AccountId {
-    sha(&[ACCOUNT_ID_PREFIX, x_only_pk])
+/// The LEZ public account id of the account whose nonce-0 key is the x-only secp256k1 key `pk0`:
+/// sha256(PUBLIC_PREFIX ‖ sha256(SCHNORR_PREFIX ‖ commitment(pk0))), LEZ v0.4.1 `AccountId::for_initial_key`.
+/// The id never changes when the account rotates its key at a later nonce.
+#[must_use]
+pub fn lez_account_id(pk0: &[u8; 32]) -> AccountId {
+    sha(&[ACCOUNT_ID_PREFIX, &sha(&[SCHNORR_ID_PREFIX, &lez_key_commitment(pk0)])])
+}
+
+/// The key commitment that LEZ stores for an x-only Schnorr key: sha256(DS_KEY ‖ pk).
+#[must_use]
+pub fn lez_key_commitment(pk: &[u8; 32]) -> [u8; 32] {
+    sha(&[SCHNORR_COMMIT_DOMAIN, pk])
+}
+
+/// The per-nonce Schnorr key seed of a public account secret: sha256(DS_KEY_SEED ‖ secret ‖ 0x00 ‖ nonce as u128 LE).
+#[must_use]
+pub fn lez_key_seed(secret: &[u8; 32], nonce: u128) -> [u8; 32] {
+    sha(&[KEY_SEED_DOMAIN, secret, &[KEY_TYPE_SCHNORR], &nonce.to_le_bytes()])
+}
+
+/// Candidate `ctr` (0, 1, ...) for the Schnorr secret key of a key seed: sha256(DS_KEYGEN ‖ seed ‖ ctr).
+/// The secret key is the first candidate that is a valid secp256k1 scalar (non-zero, below the order).
+#[must_use]
+pub fn lez_keygen_candidate(seed: &[u8; 32], ctr: u8) -> [u8; 32] {
+    sha(&[KEYGEN_DOMAIN, seed, &[ctr]])
 }
 
 /// sha256("pukaar/joinreq-id/v1" ‖ the whole 290-byte request).

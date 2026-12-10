@@ -29,6 +29,8 @@ pub struct CheckpointRecord {
 }
 
 /// The program instruction. New variants are appended, never reordered.
+/// One is decoded per call, so the size of the probe variant costs nothing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub enum Instruction {
     /// The signer must be an active member of the checkpoint's site.
@@ -57,20 +59,51 @@ pub enum Instruction {
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub enum Effect {
     Anchor(CheckpointRecord),
-    /// Guard on the clock shard: the claimed `now_ms` is not ahead and at most `CLOCK_TOLERANCE_MS` behind.
+    /// Unused since LEZ v0.4 (the clock is read by message); kept so the indices never move.
     ClockIs(u64),
-    /// Guard on a native balance shard.
+    /// Guard on a native balance shard. Unused since LEZ v0.4 (no actor reads another program's state).
     BalanceAtLeast(u128),
     /// Write one 64-byte test member record.
     Member([u8; 64]),
     // Site and Member effects (P1), see `wire.rs`. Append only.
-    Signer { site_id: [u8; 32], actor: Actor, now_ms: u64 },
-    AnchorSigner { record: CheckpointRecord, signer: AccountId, now_ms: u64 },
-    SiteGuard { site_id: [u8; 32], actor: Actor, not_super: Vec<AccountId> },
-    CreateSite { args: CreateSite, now_ms: u64 },
-    CreateMember { args: CreateSite, now_ms: u64 },
-    SetPointer { kind: Pointer, site_id: [u8; 32], actor: Actor, cid: String, sha256: [u8; 32], now_ms: u64 },
-    Approve { site_id: [u8; 32], actor: Actor, item: ApproveItem, is_new: bool, now_ms: u64 },
+    Signer {
+        site_id: [u8; 32],
+        actor: Actor,
+        now_ms: u64,
+    },
+    AnchorSigner {
+        record: CheckpointRecord,
+        signer: AccountId,
+        now_ms: u64,
+    },
+    SiteGuard {
+        site_id: [u8; 32],
+        actor: Actor,
+        not_super: Vec<AccountId>,
+    },
+    CreateSite {
+        args: CreateSite,
+        now_ms: u64,
+    },
+    CreateMember {
+        args: CreateSite,
+        now_ms: u64,
+    },
+    SetPointer {
+        kind: Pointer,
+        site_id: [u8; 32],
+        actor: Actor,
+        cid: String,
+        sha256: [u8; 32],
+        now_ms: u64,
+    },
+    Approve {
+        site_id: [u8; 32],
+        actor: Actor,
+        item: ApproveItem,
+        is_new: bool,
+        now_ms: u64,
+    },
     ApproveSite {
         site_id: [u8; 32],
         actor: Actor,
@@ -80,8 +113,16 @@ pub enum Effect {
         keyring_sha256: [u8; 32],
         now_ms: u64,
     },
-    SetRole { actor: Actor, role: Role, now_ms: u64 },
-    Revoke { actor: Actor, reason_sha256: [u8; 32], now_ms: u64 },
+    SetRole {
+        actor: Actor,
+        role: Role,
+        now_ms: u64,
+    },
+    Revoke {
+        actor: Actor,
+        reason_sha256: [u8; 32],
+        now_ms: u64,
+    },
     RevokeSite {
         site_id: [u8; 32],
         actor: Actor,
@@ -90,15 +131,49 @@ pub enum Effect {
         keyring_sha256: [u8; 32],
         now_ms: u64,
     },
-    SetProfile { actor: Actor, cid: String, sha256: [u8; 32], version: u64, now_ms: u64 },
-    SuperAdd { site_id: [u8; 32], actor: Actor, target: AccountId, now_ms: u64 },
-    SuperRemove { site_id: [u8; 32], actor: Actor, target: AccountId, now_ms: u64 },
-    SuperTransfer { site_id: [u8; 32], actor: Actor, target: AccountId, now_ms: u64 },
-    Promote { actor: Actor, now_ms: u64 },
+    SetProfile {
+        actor: Actor,
+        cid: String,
+        sha256: [u8; 32],
+        version: u64,
+        now_ms: u64,
+    },
+    SuperAdd {
+        site_id: [u8; 32],
+        actor: Actor,
+        target: AccountId,
+        now_ms: u64,
+    },
+    SuperRemove {
+        site_id: [u8; 32],
+        actor: Actor,
+        target: AccountId,
+        now_ms: u64,
+    },
+    SuperTransfer {
+        site_id: [u8; 32],
+        actor: Actor,
+        target: AccountId,
+        now_ms: u64,
+    },
+    Promote {
+        actor: Actor,
+        now_ms: u64,
+    },
     /// Guard on the signer's `Member`: active in the site, and the signer's own record.
-    BackupSigner { site_id: [u8; 32], signer: AccountId, now_ms: u64 },
+    BackupSigner {
+        site_id: [u8; 32],
+        signer: AccountId,
+        now_ms: u64,
+    },
     /// Make or overwrite the backup pointer of `user`.
-    SetBackup { site_id: [u8; 32], user: AccountId, cid: String, sha256: [u8; 32], now_ms: u64 },
+    SetBackup {
+        site_id: [u8; 32],
+        user: AccountId,
+        cid: String,
+        sha256: [u8; 32],
+        now_ms: u64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,12 +281,7 @@ impl CheckpointRecord {
 
 /// PDA seed of a checkpoint: sha256("pukaar/cp/v1" || site_id || heads_root).
 pub fn checkpoint_seed(site_id: &[u8; 32], heads_root: &[u8; 32]) -> [u8; 32] {
-    Sha256::new()
-        .chain_update(CP_SEED_PREFIX)
-        .chain_update(site_id)
-        .chain_update(heads_root)
-        .finalize()
-        .into()
+    Sha256::new().chain_update(CP_SEED_PREFIX).chain_update(site_id).chain_update(heads_root).finalize().into()
 }
 
 /// Plan step: checks that need no chain state.
@@ -234,10 +304,9 @@ pub fn apply_anchor(rec: &CheckpointRecord, pre: &[u8]) -> Result<Vec<u8>, RuleE
 /// How far behind the clock a claimed `now` may be. A claim is a hint the client read earlier.
 pub const CLOCK_TOLERANCE_MS: u64 = 900_000;
 
-/// `ClockAccountData` is borsh `{ block_id: u64, timestamp: u64 }`: the timestamp is bytes 8..16, little-endian.
+/// `ts` is the chain clock in ms, as the clock's `Reply::Timestamp` (LEZ v0.4) carries it.
 /// Zero means the clock account is not written yet.
-pub fn check_clock(shard: &[u8], now_ms: u64) -> Result<(), RuleError> {
-    let ts = shard.get(8..16).map_or(0, |b| u64::from_le_bytes(b.try_into().expect("8 bytes")));
+pub fn check_clock(ts: u64, now_ms: u64) -> Result<(), RuleError> {
     if ts == 0 {
         return Err(RuleError::ClockNotSet);
     }
@@ -252,11 +321,7 @@ pub fn check_clock(shard: &[u8], now_ms: u64) -> Result<(), RuleError> {
 
 /// A native balance shard is empty (zero) or the 16-byte little-endian u128. Same rule as lee_core `decode_balance`.
 pub fn check_balance(shard: &[u8], min: u128) -> Result<(), RuleError> {
-    let bal = if shard.is_empty() {
-        0
-    } else {
-        u128::from_le_bytes(shard.try_into().map_err(|_| RuleError::BadBalance)?)
-    };
+    let bal = if shard.is_empty() { 0 } else { u128::from_le_bytes(shard.try_into().map_err(|_| RuleError::BadBalance)?) };
     if bal < min { Err(RuleError::LowBalance) } else { Ok(()) }
 }
 
@@ -374,7 +439,8 @@ pub fn merkle_proof(levels: &[Vec<[u8; 32]>], mut idx: usize) -> Vec<[u8; 32]> {
 #[cfg(feature = "probe")]
 pub const ED_PK: &str = "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c";
 #[cfg(feature = "probe")]
-pub const ED_SIG: &str = "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00";
+pub const ED_SIG: &str =
+    "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00";
 
 pub fn unhex<const N: usize>(s: &str) -> [u8; N] {
     let v: Vec<u8> = (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("hex")).collect();
@@ -419,7 +485,8 @@ pub fn member_record(salt: &[u8; 32], i: u16) -> [u8; 64] {
 pub fn apply_effect(effect: &Effect, pre: &[u8]) -> Result<Option<Vec<u8>>, RuleError> {
     match effect {
         Effect::Anchor(rec) => apply_anchor(rec, pre).map(Some),
-        Effect::ClockIs(now) => check_clock(pre, *now).map(|()| None),
+        // LEZ v0.4 reads the clock by message (`check_clock` on the reply): no actor is sent this.
+        Effect::ClockIs(_) => unreachable!("the clock is read by message, never as an effect"),
         Effect::BalanceAtLeast(min) => check_balance(pre, *min).map(|()| None),
         Effect::Member(rec) if pre.is_empty() => Ok(Some(rec.to_vec())),
         Effect::Member(_) => Err(RuleError::MemberExists),
@@ -432,14 +499,7 @@ mod tests {
     use super::*;
 
     fn rec(root: u8) -> CheckpointRecord {
-        CheckpointRecord {
-            site_id: [1; 32],
-            heads_root: [root; 32],
-            n_events: 7,
-            signer_pk: [3; 32],
-            sig_r: [4; 32],
-            sig_s: [5; 32],
-        }
+        CheckpointRecord { site_id: [1; 32], heads_root: [root; 32], n_events: 7, signer_pk: [3; 32], sig_r: [4; 32], sig_s: [5; 32] }
     }
 
     #[test]
@@ -475,19 +535,13 @@ mod tests {
 
     // ---- probe steps ----
 
-    fn clock(ts: u64) -> Vec<u8> {
-        // borsh ClockAccountData { block_id, timestamp }
-        [5u64.to_le_bytes(), ts.to_le_bytes()].concat()
-    }
-
     #[test]
     fn clock_window() {
-        assert_eq!(check_clock(&clock(1000), 1000), Ok(()));
-        assert_eq!(check_clock(&clock(1_000_000), 1_000_000 - CLOCK_TOLERANCE_MS), Ok(()));
-        assert_eq!(check_clock(&clock(1_000_000), 1_000_000 - CLOCK_TOLERANCE_MS - 1), Err(RuleError::ClockStale));
-        assert_eq!(check_clock(&clock(1000), 1001), Err(RuleError::ClockBehind));
-        assert_eq!(check_clock(&clock(0), 0), Err(RuleError::ClockNotSet));
-        assert_eq!(check_clock(&[], 0), Err(RuleError::ClockNotSet));
+        assert_eq!(check_clock(1000, 1000), Ok(()));
+        assert_eq!(check_clock(1_000_000, 1_000_000 - CLOCK_TOLERANCE_MS), Ok(()));
+        assert_eq!(check_clock(1_000_000, 1_000_000 - CLOCK_TOLERANCE_MS - 1), Err(RuleError::ClockStale));
+        assert_eq!(check_clock(1000, 1001), Err(RuleError::ClockBehind));
+        assert_eq!(check_clock(0, 0), Err(RuleError::ClockNotSet));
     }
 
     #[test]
@@ -551,6 +605,5 @@ mod tests {
         assert_ne!(rec, member_record(&[9; 32], 4));
         assert_eq!(apply_effect(&Effect::Member(rec), &[]), Ok(Some(rec.to_vec())));
         assert_eq!(apply_effect(&Effect::Member(rec), &rec), Err(RuleError::MemberExists));
-        assert_eq!(apply_effect(&Effect::ClockIs(1), &clock(1)), Ok(None));
     }
 }
