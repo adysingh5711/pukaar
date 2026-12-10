@@ -3,7 +3,7 @@
 //!   LEE_WALLET_HOME_DIR  wallet home (use the local one for local work)
 //!   LEE_WALLET_PASSWORD  password of that wallet's encrypted storage (empty: unencrypted)
 //!   PUKAAR_PROGRAM_ID    header account id of the deployed program (base58): the id `program-loader deploy` prints
-//!   PUKAAR_ZONE_ID       if set (64 hex chars): refuse to run unless the sequencer's zone (`getZoneId`) is this one
+//!   PUKAAR_ZONE_ID       64 hex chars: sends need it equal to the sequencer's `getZoneId`, unless the sequencer is loopback (local)
 //!   PUKAAR_PAYER         funded public account that pays the fee (base58)
 //!   PUKAAR_SIGNER        who signs: a base58 id or `tN` (default: the payer). The wallet must hold its key.
 //!
@@ -63,16 +63,30 @@ fn hex32(s: &str) -> Result<[u8; 32]> {
     hex::decode(s)?.try_into().map_err(|_| anyhow!("expected 64 hex chars, got {s}"))
 }
 
-/// The wallet from the environment. Refuses to go on if `PUKAAR_ZONE_ID` is set and is not the sequencer's zone,
-/// so nothing is signed or sent to a chain other than the pinned one. A reverting tx is allowed to land and pay.
+/// The wallet from the environment. Reads are unrestricted; sends go through `check_send`. A reverting tx is allowed to land and pay.
 async fn open_wallet() -> Result<Wallet> {
     let mut wallet = Wallet::from_env()?;
-    if let Ok(pinned) = std::env::var("PUKAAR_ZONE_ID") {
-        let zone = wallet.client_owned().get_zone_id().await.map_err(|e| anyhow!("getZoneId: {e}"))?;
-        ensure!(zone == hex32(&pinned)?, "refusing: the sequencer's zone is {}, PUKAAR_ZONE_ID is {pinned}", hex::encode(zone));
-    }
     wallet.set_allow_revert(true);
     Ok(wallet)
+}
+
+/// Whether a tx may be sent: `PUKAAR_ZONE_ID` is set and is the sequencer's `zone`, or, with no pin, the sequencer `host` is loopback.
+fn send_decision(pinned: Option<&str>, zone: [u8; 32], host: Option<&str>) -> Result<()> {
+    match pinned {
+        Some(p) => ensure!(zone == hex32(p)?, "refusing to send: the sequencer's zone is {}, PUKAAR_ZONE_ID is {p}", hex::encode(zone)),
+        None => ensure!(
+            matches!(host, Some("127.0.0.1" | "localhost" | "[::1]")),
+            "refusing to send to the remote sequencer {host:?}: set PUKAAR_ZONE_ID to its zone ({}) to confirm the chain, or use a local sequencer",
+            hex::encode(zone)
+        ),
+    }
+    Ok(())
+}
+
+/// Runs `send_decision` against the wallet's sequencer. Every tx goes through this before anything is signed.
+async fn check_send(wallet: &Wallet) -> Result<()> {
+    let zone = wallet.client_owned().get_zone_id().await.map_err(|e| anyhow!("getZoneId: {e}"))?;
+    send_decision(std::env::var("PUKAAR_ZONE_ID").ok().as_deref(), zone, wallet.client_url().host_str())
 }
 
 /// The chain time the clock account holds, in ms.
@@ -241,6 +255,7 @@ impl Cx {
     /// Send `ix` to the root, paid by the payer, and wait until the tx is in a block. Included does not mean applied:
     /// a failing program still lands, so the caller reads the state back.
     async fn submit(&self, mentions: Vec<AccountMention>, ix: &Instruction) -> Result<Sent> {
+        check_send(&self.wallet).await?;
         let before = self.wallet.get_account_balance(self.payer).await?;
         let hash = self
             .wallet
@@ -516,6 +531,18 @@ mod tests {
     use super::*;
     use lee::PublicKey;
     use pukaar_sites_rules::{check_join_request, lez_account_id, seed};
+
+    #[test]
+    fn send_decision_needs_a_matching_zone_or_a_loopback_sequencer() {
+        let (zone, pin) = ([7u8; 32], hex::encode([7u8; 32]));
+        assert!(send_decision(Some(&pin), zone, Some("testnet.lez.logos.co")).is_ok());
+        assert!(send_decision(Some(&pin), [8; 32], Some("127.0.0.1")).is_err());
+        for host in ["127.0.0.1", "localhost", "[::1]"] {
+            assert!(send_decision(None, zone, Some(host)).is_ok());
+        }
+        assert!(send_decision(None, zone, Some("testnet.lez.logos.co")).is_err());
+        assert!(send_decision(None, zone, None).is_err());
+    }
 
     #[test]
     fn account_id_is_the_one_the_guest_rules_derive_from_the_nonce_0_key() {
