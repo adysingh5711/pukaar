@@ -6,6 +6,11 @@
 
 export LEE_WALLET_HOME_DIR="${LEE_WALLET_HOME_DIR:-/Users/aditya/Dev/Hackathons/logos-works/wallet-homes/local-v0.4}"   # what scripts/lez-local.sh start creates
 case "$LEE_WALLET_HOME_DIR" in *testnet*) echo "refusing the testnet wallet home" >&2; exit 1;; esac
+# the home's own sequencer must be loopback too: a local-named home can point at the testnet
+case "$(jq -r .sequencer.sequencer_addr "$LEE_WALLET_HOME_DIR/wallet_config.json")" in
+  http://127.0.0.1[:/]*|http://localhost[:/]*|http://\[::1\][:/]*) ;;
+  *) echo "refusing: $LEE_WALLET_HOME_DIR does not point at a loopback sequencer" >&2; exit 1;;
+esac
 export LEE_WALLET_PASSWORD="${LEE_WALLET_PASSWORD:-local-dev}"
 ( cd "$HERE/runner" && cargo build -q )
 RUNNER="$HERE/runner/target/debug/runner"
