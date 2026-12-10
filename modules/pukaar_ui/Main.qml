@@ -7,6 +7,7 @@ import QtQuick.Controls.Basic
 import QtQuick.Dialogs
 import QtQuick.Layouts
 import QtQuick.Shapes
+import "src/demo.js" as Demo
 
 Item {
     id: root
@@ -39,6 +40,7 @@ Item {
     property bool inboxOpen: false
     property double inboxClosedAt: 0     // ms: a press on the bell closes the panel first, and its click must not open it again
     function addNotice(text, tone) {
+        if (demo && text.indexOf("This is a sample site") < 0) return   // only the refusal of a write is news on sample data
         if (inbox.length && inbox[0].text === text) return      // the same banner twice in a row is one notice
         inbox = [{ ms: Date.now(), text: text, tone: tone }].concat(inbox.slice(0, 49))
         if (!inboxOpen) unread++
@@ -158,6 +160,7 @@ Item {
     function meetMine(m) { return (m.status === "confirmed" || m.status === "proposed") && (m.you === "requester" || m.my_answer === "accepted") }
     // A local timer: the first confirmed meeting that starts within the lead time, once. It runs only while the app is open.
     function checkReminders() {
+        if (demo) return
         var now = Date.now(), lead = (meets.lead_min >= 0 ? meets.lead_min : 10) * 60000   // 0 = no reminder
         if (lead === 0) return
         var due = (meets.meetings || []).filter(function (m) {
@@ -310,6 +313,23 @@ Item {
     // Raw reply of each polled method as last applied. Not bound to anything: poll() compares
     // against it and skips the assignment when nothing changed, so a quiet 2 s tick resets no model.
     property var seen: ({})
+    // ---- Sample site (the guided tour): every core call except the allow list is answered by src/demo.js, never by the core.
+    // Nothing in Pukaar can be deleted and every write is replicated, so a fake write must not get through. my_identity and
+    // chain_status stay real: the user's own key, name and role, and honest status dots. `realMe` is the real my_identity, kept for the fixture.
+    property bool demo: false
+    property var realMe: ({})
+    readonly property var demoReal: ["my_identity", "chain_status"]
+    function enterDemo() { demo = true; seen = ({}); closeIssue(); chatWith = ""; refresh() }
+    function exitDemo() {
+        demo = false; seen = ({}); closeIssue(); chatWith = ""
+        selected = null; checkpoint = null; viewKey = ""; viewed = null; showId = ""
+        // what the sample site left in the views: the next real poll refills them
+        issues = []; meets = ({ meetings: [], share: true, lead_min: 10, backup: ({}) }); chat = ({ threads: [], known: [], chat: ({}) }); chatMessages = []
+        showcase = ({ projects: [], mine: 0, max: 6, can_add: false })
+        inbox = inbox.filter(function (n) { return n.text.indexOf("This is a sample site") < 0 }); unread = 0
+        info = noInfo; keep("categories", []); keep("locations", []); keep("retiredLocations", []); keep("members", []); keep("pending", []); keep("revoked", [])
+        page = "home"; refresh()
+    }
     property bool polling: false         // one poll in flight at a time
     property bool repoll: false          // an action finished mid-poll: poll again right after
 
@@ -317,6 +337,10 @@ Item {
     // Async (`callModuleAsync`) so a slow core call (Delivery IPC, big replay) never freezes the UI;
     // `done(raw)` runs once with the reply string. A host without it falls back to the blocking call.
     function send(method, args, done) {
+        if (demo && demoReal.indexOf(method) < 0) {
+            Qt.callLater(function () { done(JSON.stringify(Demo.reply(method, args, realMe))) })
+            return
+        }
         // qmllint disable unqualified
         // `logos` is injected by the C++ host at runtime; it has no static QML type.
         if (typeof logos === "undefined" || !logos.callModule)
@@ -403,7 +427,7 @@ Item {
         if (polling) { repoll = true; return }
         polling = true
         var steps = [
-            ["my_identity", [], function (m) { me = (m && typeof m === "object") ? m : {} }],
+            ["my_identity", [], function (m) { me = (m && typeof m === "object") ? m : {}; if (!demo) realMe = me }],
             ["site_info", [], function (i) { if (i && i.site) setInfo(i) }],
             ["chain_status", [], function (s) { if (s && Array.isArray(s.writes)) chain = s }],
             ["meet_list", [], function (l) { if (l && Array.isArray(l.meetings)) meets = l }],
