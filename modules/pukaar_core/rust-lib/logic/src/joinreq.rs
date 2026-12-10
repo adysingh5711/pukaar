@@ -10,17 +10,17 @@ use pukaar_sites_rules::{request_id, JoinBody, JOIN_BODY_LEN, JOIN_REQ_LEN};
 use sha2::{Digest, Sha256};
 
 /// Sign a join request for `site_id` with the Pukaar key and the LEZ secret of the user.
-pub fn build(ed: &SigningKey, lez_sk: &[u8; 32], site_id: [u8; 32], nonce: u64, valid_until_ms: u64) -> [u8; JOIN_REQ_LEN] {
+pub fn build(ed: &SigningKey, secret: &[u8; 32], site_id: [u8; 32], nonce: u64, valid_until_ms: u64) -> [u8; JOIN_REQ_LEN] {
     let body = JoinBody {
         site_id,
-        user_account: lez_account_id(lez_sk),
-        user_schnorr_pk: lez_public_key(lez_sk),
+        user_account: lez_account_id(secret),
+        user_schnorr_pk: lez_public_key(secret),
         pukaar_ed_pk: ed.verifying_key().to_bytes(),
         nonce,
         valid_until_ms,
     }
     .encode();
-    let sig_schnorr = schnorr_sign(lez_sk, &Sha256::digest(body).into());
+    let sig_schnorr = schnorr_sign(secret, &Sha256::digest(body).into());
     [&body[..], &ed.sign(&body).to_bytes(), &sig_schnorr].concat().try_into().expect("290 bytes")
 }
 

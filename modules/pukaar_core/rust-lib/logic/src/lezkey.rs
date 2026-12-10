@@ -1,8 +1,12 @@
 //! The LEZ key and the profile encryption primitives (port-plan "Key handling", "Encryption").
 //!
-//! - LEZ key: secp256k1 secret from HKDF-SHA256(ikm = Pukaar seed, no salt, info = INFO).
-//! - Account id: sha256(ACCOUNT_ID_PREFIX ‖ x-only public key), as LEZ v0.3.1
-//!   `impl From<&PublicKey> for AccountId` (the prefix is padded to 32 bytes).
+//! LEZ v0.4.1 public account (`lee` `signature/signing_keys.rs`, `schnorr.rs`; the domains are in the
+//! rules crate, `lez_key_seed` and `lez_keygen_candidate`):
+//! - Account secret: HKDF-SHA256(ikm = Pukaar seed, no salt, info = INFO). The wallet takes it with
+//!   `wallet account import public --secret`. It is not a Schnorr key and needs no validity check.
+//! - Schnorr key at nonce n: the first `lez_keygen_candidate(lez_key_seed(secret, n), ctr)`, ctr 0..=255,
+//!   that is a valid secp256k1 scalar. A transaction is signed with the key at the nonce of its message.
+//! - Account id: `AccountId::for_initial_key` of the nonce-0 key, so it never changes when the key rotates.
 //! - Signature: BIP340 over a 32-byte message used as is, as LEZ `Signature::new`.
 //! - Sealed box: libsodium `crypto_box_seal` to the X25519 form of the Pukaar ed25519 key.
 
@@ -10,59 +14,60 @@ use crypto_box::aead::OsRng;
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use hkdf::Hkdf;
 use k256::schnorr;
-use sha2::{Digest, Sha256};
+use pukaar_sites_rules::{lez_keygen_candidate, lez_key_seed};
+use sha2::Sha256;
 
 const INFO: &[u8] = b"pukaar/lez-key/v1";
-const ACCOUNT_ID_PREFIX: &[u8; 32] = b"/LEE/v0.3/AccountId/Public/\0\0\0\0\0";
 
-/// The LEZ secret key of a Pukaar seed (the 32-byte ed25519 secret key). If the bytes are 0 or
-/// not below the group order (chance about 2^-128), derive again with info ‖ counter (1, 2, ...).
+/// The LEZ account secret of a Pukaar seed (the 32-byte ed25519 secret key).
+#[must_use]
 pub fn derive_lez_secret(seed: &[u8; 32]) -> [u8; 32] {
-    let hk = Hkdf::<Sha256>::new(None, seed);
-    let mut info = INFO.to_vec();
-    let mut counter = 0u8;
-    loop {
-        let mut out = [0u8; 32];
-        hk.expand(&info, &mut out).expect("32 bytes fit HKDF-SHA256");
-        if k256::SecretKey::from_bytes(&out.into()).is_ok() {
-            return out;
-        }
-        counter = counter.checked_add(1).expect("255 invalid keys in a row");
-        info.truncate(INFO.len());
-        info.push(counter);
-    }
+    let mut out = [0u8; 32];
+    Hkdf::<Sha256>::new(None, seed).expand(INFO, &mut out).expect("32 bytes fit HKDF-SHA256");
+    out
 }
 
-fn schnorr_key(sk: &[u8; 32]) -> schnorr::SigningKey {
-    schnorr::SigningKey::from_bytes(sk).expect("a key from derive_lez_secret")
+/// The Schnorr signing key of the account `secret` at `nonce`: the first valid candidate of its key seed.
+#[must_use]
+pub fn lez_signing_key(secret: &[u8; 32], nonce: u128) -> schnorr::SigningKey {
+    let seed = lez_key_seed(secret, nonce);
+    (0..=u8::MAX)
+        .find_map(|ctr| schnorr::SigningKey::from_bytes(&lez_keygen_candidate(&seed, ctr)).ok())
+        .expect("one of 256 candidates is a valid scalar")
 }
 
-/// The x-only public key (BIP340), the form LEZ `PublicKey::new_from_private_key` keeps.
-pub fn lez_public_key(sk: &[u8; 32]) -> [u8; 32] {
-    schnorr_key(sk).verifying_key().to_bytes().into()
+fn x_only(key: &schnorr::SigningKey) -> [u8; 32] {
+    key.verifying_key().to_bytes().into()
+}
+
+/// The x-only public key (BIP340) of a Schnorr secret key.
+#[must_use]
+pub fn schnorr_public_key(sk: &[u8; 32]) -> [u8; 32] {
+    x_only(&schnorr::SigningKey::from_bytes(sk).expect("a valid Schnorr key"))
+}
+
+/// The nonce-0 public key of an account: the key that names it, and that a join request carries.
+#[must_use]
+pub fn lez_public_key(secret: &[u8; 32]) -> [u8; 32] {
+    x_only(&lez_signing_key(secret, 0))
 }
 
 /// The public account id; the wallet prints it as `Public/<base58 of these bytes>`.
-pub fn lez_account_id(sk: &[u8; 32]) -> [u8; 32] {
-    Sha256::new()
-        .chain_update(ACCOUNT_ID_PREFIX)
-        .chain_update(lez_public_key(sk))
-        .finalize()
-        .into()
+#[must_use]
+pub fn lez_account_id(secret: &[u8; 32]) -> [u8; 32] {
+    pukaar_sites_rules::lez_account_id(&lez_public_key(secret))
 }
 
-/// BIP340 signature of a 32-byte hash, with fresh aux randomness, as LEZ `Signature::new`.
-pub fn schnorr_sign(sk: &[u8; 32], hash: &[u8; 32]) -> [u8; 64] {
+/// BIP340 signature of a 32-byte hash by the nonce-0 key of the account `secret` (a join request), with
+/// fresh aux randomness, as LEZ `Signature::new`.
+pub fn schnorr_sign(secret: &[u8; 32], hash: &[u8; 32]) -> [u8; 64] {
     let mut aux = [0u8; 32];
     getrandom::getrandom(&mut aux).expect("os rng");
-    sign_with_aux(sk, hash, &aux)
+    sign_key_with_aux(&lez_signing_key(secret, 0), hash, &aux)
 }
 
-fn sign_with_aux(sk: &[u8; 32], hash: &[u8; 32], aux: &[u8; 32]) -> [u8; 64] {
-    schnorr_key(sk)
-        .sign_prehash_with_aux_rand(hash, aux)
-        .expect("BIP340 signing")
-        .to_bytes()
+fn sign_key_with_aux(key: &schnorr::SigningKey, hash: &[u8; 32], aux: &[u8; 32]) -> [u8; 64] {
+    key.sign_prehash_with_aux_rand(hash, aux).expect("BIP340 signing").to_bytes()
 }
 
 /// The X25519 public key of a Pukaar key (libsodium `crypto_sign_ed25519_pk_to_curve25519`).
@@ -94,27 +99,57 @@ mod tests {
     use chacha20poly1305::aead::{Aead, KeyInit};
     use chacha20poly1305::{XChaCha20Poly1305, XNonce};
     use k256::schnorr::signature::hazmat::PrehashVerifier;
+    use sha2::Digest;
 
     fn h<const N: usize>(s: &str) -> [u8; N] {
         hex::decode(s).unwrap().try_into().unwrap()
     }
 
-    // Fixed TEST seed 00 01 .. 1f, never a real key. lez_sk from Python stdlib HMAC (HKDF by
-    // hand); the account id is what `wallet account import public` (LEZ v0.3.1) printed for it.
+    // Fixed TEST seed 00 01 .. 1f, never a real key. The secret is HKDF-SHA256 (Python stdlib HMAC by hand).
     const SEED: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
-    const LEZ_SK: &str = "6f4cd00b05182f2061911d286ea71b947d880c0f3ed793456962b40316394f23";
-    const ACCOUNT_B58: &str = "AVi7Fm67WkAqJwLVD7PeA7KisBNuA2o6ew1CxmdtGrGP";
+    const LEZ_SECRET: &str = "6f4cd00b05182f2061911d286ea71b947d880c0f3ed793456962b40316394f23";
+    // `wallet account import public --secret` of LEZ v0.4.1 (examples/program_deployment/README.md), and the
+    // account that the live testnet (zone 52a0e231...) holds for it. That account is at nonce 3, so the
+    // signature program's actor state `[KeyType::Schnorr, key commitment]` is the commitment of the key at nonce 3.
+    const WALLET_SECRET: &str = "10a26a9aec7d34b82364eeae45c5294dbb0a764b000b94eeb9b58511dc487c4d";
+    const WALLET_ACCOUNT_B58: &str = "7VDm7YRPvimbZgCzuFqCGf6RwPsTV3XY5W9DzT71oain";
+    const WALLET_KEY_STATE: &str = "00f7f996a330f6c7f7ab427ad7ef7f5f2c503b3336acdc2462d4290a91841aa868";
 
     #[test]
-    fn lez_key_and_account_id_match_the_wallet() {
-        let sk = derive_lez_secret(&h(SEED));
-        assert_eq!(hex::encode(sk), LEZ_SK);
-        let id = lez_account_id(&sk);
-        assert_eq!(bs58::encode(id).into_string(), ACCOUNT_B58);
+    fn the_secret_is_the_hkdf_output_and_is_not_a_schnorr_key() {
+        assert_eq!(hex::encode(derive_lez_secret(&h(SEED))), LEZ_SECRET);
+        // Any 32 bytes are an account secret. The Schnorr key is derived from it per nonce, so it differs.
+        let secret = derive_lez_secret(&h(SEED));
+        assert_ne!(lez_signing_key(&secret, 0).to_bytes().as_slice(), secret);
+    }
+
+    #[test]
+    fn account_id_and_keys_match_lez_v0_4_1() {
+        // Known answers of `signing_keys.rs` / `schnorr.rs` for the secret [7; 32] (also in the rules crate).
+        let pk0 = lez_public_key(&[7; 32]);
+        assert_eq!(hex::encode(pk0), "c633dbb2522dd340094b469d8a4b2acb067731140e2e4880978269116aa05d8c");
         assert_eq!(
-            hex::encode(id),
-            "8d13ecff3bf91d2ad05a8f68aa6be75d63dd1fc0008db38f20f7965ff2c383e8"
+            hex::encode(lez_account_id(&[7; 32])),
+            "a3b531a5663f74825b2aade813c53fe1c042a1a7c1512e1966f4bdb43e31aa7b"
         );
+        // Wallet and testnet: the id, and the commitment that the chain stores for the account.
+        let wallet = h::<32>(WALLET_SECRET);
+        assert_eq!(bs58::encode(lez_account_id(&wallet)).into_string(), WALLET_ACCOUNT_B58);
+        let pk3 = x_only(&lez_signing_key(&wallet, 3));
+        let state = [&[0u8][..], &pukaar_sites_rules::lez_key_commitment(&pk3)].concat();
+        assert_eq!(hex::encode(state), WALLET_KEY_STATE, "the key at nonce 3 is the one the chain holds");
+    }
+
+    #[test]
+    fn the_signing_key_changes_with_the_nonce_and_the_id_does_not() {
+        let secret = [7u8; 32];
+        let key = |n| lez_signing_key(&secret, n).to_bytes();
+        assert_ne!(key(0), key(1));
+        assert_eq!(key(1), lez_signing_key(&secret, 1).to_bytes(), "deterministic");
+        // The nonce-1 key is the first valid candidate of the nonce-1 seed.
+        let seed = pukaar_sites_rules::lez_key_seed(&secret, 1);
+        assert_eq!(key(1).as_slice(), pukaar_sites_rules::lez_keygen_candidate(&seed, 0), "a valid first candidate");
+        assert_eq!(lez_account_id(&secret), pukaar_sites_rules::lez_account_id(&lez_public_key(&secret)));
     }
 
     #[test]
@@ -139,24 +174,25 @@ mod tests {
         ];
         for (sk, pk, aux, msg, sig) in rows {
             let (sk, pk) = (h::<32>(sk), h::<32>(pk));
-            assert_eq!(lez_public_key(&sk), pk);
-            assert_eq!(sign_with_aux(&sk, &h(msg), &h(aux)), h::<64>(sig));
+            assert_eq!(schnorr_public_key(&sk), pk);
+            let key = schnorr::SigningKey::from_bytes(&sk).unwrap();
+            assert_eq!(sign_key_with_aux(&key, &h(msg), &h(aux)), h::<64>(sig));
         }
     }
 
     #[test]
     fn signature_verifies_as_lez_does() {
         // LEZ `Signature::is_valid_for`: VerifyingKey::from_bytes(x-only) + verify_prehash.
-        let sk = derive_lez_secret(&h(SEED));
+        let secret = derive_lez_secret(&h(SEED));
         let msg = Sha256::digest(b"join request").into();
-        let sig = schnorr_sign(&sk, &msg);
-        let vk = schnorr::VerifyingKey::from_bytes(&lez_public_key(&sk)).unwrap();
+        let sig = schnorr_sign(&secret, &msg);
+        let vk = schnorr::VerifyingKey::from_bytes(&lez_public_key(&secret)).unwrap();
         let ok = |m: &[u8; 32], s: &[u8; 64]| {
             vk.verify_prehash(m, &schnorr::Signature::try_from(&s[..]).unwrap()).is_ok()
         };
         assert!(ok(&msg, &sig));
         assert!(!ok(&[0; 32], &sig));
-        assert_ne!(sig, schnorr_sign(&sk, &msg), "aux randomness must be fresh");
+        assert_ne!(sig, schnorr_sign(&secret, &msg), "aux randomness must be fresh");
     }
 
     #[test]
