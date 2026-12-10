@@ -10,7 +10,7 @@
   inputs = {
     logos-module-builder = {
       url = "github:logos-co/logos-module-builder/0.3.1";
-      # The wallet crate of LEZ v0.3.1 needs rustc 1.98.1. The overlay of the builder knows up to 1.98.0.
+      # The wallet crate of LEZ v0.4.1 needs rustc 1.98.1 (logos-blockchain 0.4.0 uses `bit_width`, stable in 1.98). The overlay of the builder knows up to 1.98.0.
       inputs.rust-overlay.follows = "rust-overlay";
     };
     rust-overlay = {
@@ -50,13 +50,9 @@
         substituteInPlace $out/rust-lib/logic/Cargo.toml \
           --replace-fail '../../../../programs/pukaar_sites/rules' 'pukaar_sites_rules'
       '';
-      # Two build scripts of the wallet tree download a file. The Nix sandbox has no network, so Nix
-      # fetches both (fixed hash) and the scripts read them from these variables.
-      # risc0-circuit-recursion 4.0.5: build.rs checks SHA256_HASH and names the URL by it.
-      zkr = pkgs: pkgs.fetchurl {
-        url = "https://risc0-artifacts.s3.us-west-2.amazonaws.com/zkr/744b999f0a35b3c86753311c7efb2a0054be21727095cf105af6ee7d3f4d8849.zip";
-        sha256 = "744b999f0a35b3c86753311c7efb2a0054be21727095cf105af6ee7d3f4d8849";
-      };
+      # Build scripts of the wallet tree download files. The Nix sandbox has no network, so Nix fetches them
+      # (fixed hash) and the scripts read them from the variables of `rustEnv`. LEZ v0.4.1 locks
+      # risc0-circuit-recursion 4.1.0, which carries its zkrs in the crate: no RECURSION_SRC_PATH any more.
       # logos-blockchain-circuits 0.5.7 (the version in Cargo.lock): the release tarball of its own
       # circuits-nix-hashes.json, unpacked with the top folder removed.
       circuits = pkgs:
@@ -88,14 +84,14 @@
             x86_64-darwin = { url = "${iden3}/rapidsnark-macOS-x86_64-v0.0.8.zip"; hash = "sha256-/GCXzzT5mkBeXkVQAGEF9OmJXXcYz4KoXNzjFvhSgNU="; };
           }.${sys};
         in pkgs.runCommand "rapidsnark-0.0.8" { src = pkgs.fetchzip asset; } "mkdir -p $out && cp $src/lib/* $out/";
-      # lee v0.3.1 (build.rs of lee, build_utils): it looks for a folder `artifacts` above its own crate.
+      # lee v0.4.1 (build.rs of lee, build_utils): it looks for a folder `artifacts` above its own crate.
       # The Nix vendor folder holds the crate alone, so the build would stop. This setup hook copies the
       # folder from the same git revision into the build directory, above the vendor folder.
       artifactsHook = pkgs:
         let
           repo = builtins.fetchGit {
             url = "https://github.com/logos-blockchain/logos-execution-zone.git";
-            rev = "1a003bfbfb89fcf987f62975cd08a401169e1b8c";
+            rev = "347821138182b9daf09b5a8472ef003d959f51b2";
             allRefs = true;
           };
         in pkgs.makeSetupHook { name = "lez-artifacts-hook"; } (pkgs.writeText "lez-artifacts-hook.sh" ''
@@ -109,7 +105,7 @@
           configFile = ./metadata.json;
           flakeInputs = inputs;
           rustExtraNativeBuildInputs = [ (artifactsHook pkgs) ];
-          rustEnv = { RECURSION_SRC_PATH = zkr pkgs; LBC_ROOT_DIR = circuits pkgs; RAPIDSNARK_LIB_DIR = rapidsnark pkgs; };
+          rustEnv = { LBC_ROOT_DIR = circuits pkgs; RAPIDSNARK_LIB_DIR = rapidsnark pkgs; };
         };
       out = lib.genAttrs systems forSystem;
       # One src per system, so each output is taken from the call that built its own src.
