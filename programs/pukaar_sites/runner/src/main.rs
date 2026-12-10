@@ -1,25 +1,31 @@
 //! Host runner for pukaar_sites: one command per instruction. Run `runner --help` for the list.
 //! Wallet and sequencer come from the environment:
 //!   LEE_WALLET_HOME_DIR  wallet home (use the local one for local work)
-//!   PUKAAR_PROGRAM_ID    header account id of the deployed program (base58)
+//!   LEE_WALLET_PASSWORD  password of that wallet's encrypted storage (empty: unencrypted)
+//!   PUKAAR_PROGRAM_ID    header account id of the deployed program (base58): the id `program-loader deploy` prints
+//!   PUKAAR_ZONE_ID       if set (64 hex chars): refuse to run unless the sequencer's zone (`getZoneId`) is this one
 //!   PUKAAR_PAYER         funded public account that pays the fee (base58)
 //!   PUKAAR_SIGNER        who signs: a base58 id or `tN` (default: the payer). The wallet must hold its key.
 //!
 //! The spike sets signer_pk of an anchor to the pukaar key of the signer's Member and leaves sig_r and sig_s at zero: clients verify them off-chain.
 
-use anyhow::{Context as _, Result, anyhow, bail};
-use clock_core::{CLOCK_01_PROGRAM_ACCOUNT_ID, clock_account_id};
+use anyhow::{Context as _, Result, anyhow, bail, ensure};
+use clock_core::{CLOCK_PROGRAM_ACCOUNT_ID, ClockAccountData, clock_account_id, clock_actor};
 use ed25519_dalek::{Signer as _, SigningKey};
 use hkdf::Hkdf;
-use lee::{AccountId, PrivateKey, ProgramShardSelector, PublicKey, Signature};
-use lee_core::program::PdaSeed;
+use lee::signature::{PublicAccountSecret, Schnorr, initial_key, public_account_id, signing_key};
+use lee::{AccountId, Actor, PrivateKey, Signature};
+use lee_core::{account::Nonce, program::PdaSeed};
 use pukaar_sites_rules::{
-    AnchorIx, ApproveBatchIx, BackupPointer, SetBackupIx, ApproveEntry, ApproveItem, Auth, CheckpointRecord, CreateSite, CreateSiteIx, GateConfig, Instruction, JOIN_REQ_LEN,
-    JoinBody, Member, ProfileItem, Rank, RevokeBatchIx, RevokeItem, Role, RoleItem, SetPointerIx, SetProfileBatchIx, SetRoleBatchIx, Site,
-    SuperAdminIx, checkpoint_seed, member_seed, merkle_leaf, sample_probe, seed,
+    AnchorIx, ApproveBatchIx, ApproveEntry, ApproveItem, Auth, BackupPointer, CheckpointRecord, CreateSite, CreateSiteIx, GateConfig,
+    Instruction, JOIN_REQ_LEN, JoinBody, Member, ProfileItem, Rank, RevokeBatchIx, RevokeItem, Role, RoleItem, SetBackupIx, SetPointerIx,
+    SetProfileBatchIx, SetRoleBatchIx, Site, SuperAdminIx, checkpoint_seed, member_seed, merkle_leaf, sample_probe, seed,
 };
+use sequencer_service_rpc::SequencerClient;
 use sha2::{Digest as _, Sha256};
-use wallet::{AccountIdentity, WalletCore};
+use wallet::{AccountIdentity, AccountMention, WalletCore, WalletSequencerClient as _};
+
+type Wallet = WalletCore<SequencerClient>;
 
 const USAGE: &str = "usage: runner <command> [args] [key=value ...]
 A `user` is a base58 account id or `tN` (test member N: Pukaar seed = N repeated 32 times, LEZ key derived from it).
@@ -41,29 +47,40 @@ Reads and tools:
   get-checkpoint <site> <heads_root_hex>
   get-backup <site> <user>    the backup pointer of `user` (default: the signer)
   build-join-request <tN|seed_hex> <site> [nonce=<n>] [valid=<ms>]   prints the 290-byte request as hex
-  member-key <tN>             prints the LEZ private key (hex) and account id, for `wallet account import public`
+  member-key <tN>             prints the LEZ account secret (hex) and account id, for `wallet account import public --secret`
+  genesis-key <tN>            prints the genesis `identified.key` (33 bytes hex) that funds test member N in a local sequencer config
   clock                       chain time in ms
   probe <flags> [now=<ms>] [min=<balance>] [members=<n>] [salt=<hex32>] [bad=clock|balance|merkle|sig]   test-only gas probe, needs a guest built with `--features probe` (the default build refuses it)
   block-txs <from_block> <to_block>   serialized size of every tx in those blocks
 Every instruction prints the tx hash, its block, and `fee=<lepta>` (payer balance before minus after).
-A failed instruction still lands and pays: read the state back with get-site and get-member.";
+A failed instruction still lands and pays (the wallet is told to allow a reverting simulation): read the state back with get-site and get-member.";
 
 fn id_env(name: &str) -> Result<AccountId> {
-    std::env::var(name)
-        .with_context(|| format!("set {name}"))?
-        .parse()
-        .map_err(|e| anyhow!("{name}: {e:?}"))
+    std::env::var(name).with_context(|| format!("set {name}"))?.parse().map_err(|e| anyhow!("{name}: {e:?}"))
 }
 
 fn hex32(s: &str) -> Result<[u8; 32]> {
     hex::decode(s)?.try_into().map_err(|_| anyhow!("expected 64 hex chars, got {s}"))
 }
 
+/// The wallet from the environment. Refuses to go on if `PUKAAR_ZONE_ID` is set and is not the sequencer's zone,
+/// so nothing is signed or sent to a chain other than the pinned one. A reverting tx is allowed to land and pay.
+async fn open_wallet() -> Result<Wallet> {
+    let mut wallet = Wallet::from_env()?;
+    if let Ok(pinned) = std::env::var("PUKAAR_ZONE_ID") {
+        let zone = wallet.client_owned().get_zone_id().await.map_err(|e| anyhow!("getZoneId: {e}"))?;
+        ensure!(zone == hex32(&pinned)?, "refusing: the sequencer's zone is {}, PUKAAR_ZONE_ID is {pinned}", hex::encode(zone));
+    }
+    wallet.set_allow_revert(true);
+    Ok(wallet)
+}
+
 /// The chain time the clock account holds, in ms.
-async fn clock_ms(wallet: &WalletCore) -> Result<u64> {
-    let clock_program = clock_account_id();
-    let clock = wallet.get_account_view(ProgramShardSelector::new(CLOCK_01_PROGRAM_ACCOUNT_ID, clock_program)).await?;
-    Ok(u64::from_le_bytes(clock.data.shard(clock_program).as_ref().get(8..16).context("clock not written")?.try_into()?))
+async fn clock_ms(wallet: &Wallet) -> Result<u64> {
+    let clock = wallet.get_account_view(clock_actor()).await?.context("clock not written")?;
+    let state = clock.data.actor_state(clock_account_id());
+    ensure!(!state.is_empty(), "clock not written");
+    Ok(ClockAccountData::from_bytes(state).timestamp)
 }
 
 fn pda(program: &AccountId, seed: [u8; 32]) -> AccountId {
@@ -74,29 +91,22 @@ fn pda(program: &AccountId, seed: [u8; 32]) -> AccountId {
 
 struct Keys {
     ed: SigningKey,
-    lez: PrivateKey,
+    /// The LEZ public account secret: the root of the per-nonce signing keys.
+    secret: PublicAccountSecret,
+    /// The Schnorr key at nonce 0, the one that signs a join request.
+    schnorr_sk: PrivateKey,
     schnorr_pk: [u8; 32],
     account: AccountId,
 }
 
-/// HKDF-SHA256(seed, no salt, info "pukaar/lez-key/v1"), as `derive_lez_secret`; the account id is as `lez_account_id`.
+/// The account secret is HKDF-SHA256(seed, no salt, info "pukaar/lez-key/v1"). LEZ v0.4 derives every signing key from the
+/// secret, so any 32 bytes are valid. The account id is as `lez_account_id`.
 fn keys(seed: &[u8; 32]) -> Keys {
-    const INFO: &[u8] = b"pukaar/lez-key/v1";
-    let hk = Hkdf::<Sha256>::new(None, seed);
-    let mut info = INFO.to_vec();
-    let mut counter = 0u8;
-    let lez = loop {
-        let mut out = [0u8; 32];
-        hk.expand(&info, &mut out).expect("32 bytes fit HKDF-SHA256");
-        if let Ok(k) = PrivateKey::try_new(out) {
-            break k;
-        }
-        counter += 1;
-        info.truncate(INFO.len());
-        info.push(counter);
-    };
-    let pk = PublicKey::new_from_private_key(&lez);
-    Keys { ed: SigningKey::from_bytes(seed), schnorr_pk: *pk.value(), account: AccountId::from(&pk), lez }
+    let mut out = [0u8; 32];
+    Hkdf::<Sha256>::new(None, seed).expand(b"pukaar/lez-key/v1", &mut out).expect("32 bytes fit HKDF-SHA256");
+    let secret = PublicAccountSecret::new(out);
+    let (schnorr_sk, pk) = signing_key::<Schnorr>(&secret, Nonce(0));
+    Keys { ed: SigningKey::from_bytes(seed), schnorr_pk: *pk.value(), account: public_account_id(&secret), schnorr_sk, secret }
 }
 
 /// `tN`: the Pukaar seed of test member N.
@@ -122,7 +132,7 @@ fn join_request(k: &Keys, site_id: [u8; 32], nonce: u64, valid_until_ms: u64) ->
         valid_until_ms,
     }
     .encode();
-    let sig_schnorr = Signature::new(&k.lez, &Sha256::digest(body).into()).value;
+    let sig_schnorr = Signature::new(&k.schnorr_sk, &Sha256::digest(body).into()).value;
     [&body[..], &k.ed.sign(&body).to_bytes(), &sig_schnorr].concat().try_into().map_err(|_| anyhow!("request is not {JOIN_REQ_LEN} bytes"))
 }
 
@@ -151,22 +161,30 @@ fn opt<'a>(args: &'a [String], k: &str) -> Option<&'a str> {
 // ---- one transaction ----
 
 struct Cx {
-    wallet: WalletCore,
+    wallet: Wallet,
     program: AccountId,
     payer: AccountId,
     signer: AccountId,
 }
 
+/// A tx that is in a block: its size and the payer's balance around it.
+struct Sent {
+    tx_bytes: usize,
+    before: u128,
+    after: u128,
+}
+
 impl Cx {
-    fn new() -> Result<Self> {
+    async fn open() -> Result<Self> {
         let payer = id_env("PUKAAR_PAYER")?;
         let signer = std::env::var("PUKAAR_SIGNER").map_or(Ok(payer), |s| user(&s))?;
-        Ok(Self { wallet: WalletCore::from_env()?, program: id_env("PUKAAR_PROGRAM_ID")?, payer, signer })
+        Ok(Self { wallet: open_wallet().await?, program: id_env("PUKAAR_PROGRAM_ID")?, payer, signer })
     }
 
+    /// This program's state of `id`.
     async fn shard(&self, id: AccountId) -> Result<Vec<u8>> {
-        let acc = self.wallet.get_account_view(ProgramShardSelector::new(id, self.program)).await?;
-        Ok(acc.data.shard(self.program).as_ref().to_vec())
+        let acc = self.wallet.get_account_view(Actor::new(id, self.program)).await?;
+        Ok(acc.map_or_else(Vec::new, |a| a.data.actor_state(self.program).to_vec()))
     }
 
     fn site_pda(&self, site_id: &[u8; 32]) -> AccountId {
@@ -204,38 +222,55 @@ impl Cx {
         Ok(Auth { site_id, now_ms, claimed })
     }
 
-    /// Sign with the signer, mention the clock and the PDAs and wait until the tx is in a block. The payer pays.
+    /// The root actor `Actor(signer, program)`, which signs and is index 0, then the clock if `clock`, then each of `pdas`
+    /// once, public and non-signing (what `guest/src/main.rs` lists).
+    fn mentions(&self, clock: bool, pdas: &[AccountId]) -> Vec<AccountMention> {
+        let on_program = |id| AccountIdentity::PublicNoSign(id).select_program_actor_state(self.program);
+        let mut m = vec![AccountIdentity::Public(self.signer).select_program_actor_state(self.program)];
+        if clock {
+            m.push(AccountIdentity::PublicNoSign(CLOCK_PROGRAM_ACCOUNT_ID).select_program_actor_state(clock_account_id()));
+        }
+        for (i, p) in pdas.iter().enumerate() {
+            if !pdas[..i].contains(p) {
+                m.push(on_program(*p));
+            }
+        }
+        m
+    }
+
+    /// Send `ix` to the root, paid by the payer, and wait until the tx is in a block. Included does not mean applied:
+    /// a failing program still lands, so the caller reads the state back.
+    async fn submit(&self, mentions: Vec<AccountMention>, ix: &Instruction) -> Result<Sent> {
+        let before = self.wallet.get_account_balance(self.payer).await?;
+        let hash = self
+            .wallet
+            .send_pub_tx_paid_by(mentions, 0, borsh::to_vec(ix)?, Some(self.payer))
+            .await
+            .map_err(|e| anyhow!("send failed: {e:?}"))?;
+        println!("tx: {hash}");
+        let (tx, block) = self.wallet.poll_transaction(hash).await?;
+        println!("included in block {block}");
+        Ok(Sent { tx_bytes: borsh::to_vec(&tx)?.len(), before, after: self.wallet.get_account_balance(self.payer).await? })
+    }
+
+    /// `submit` for the clock and `pdas`; prints the fee. `bad=pda` swaps the last PDA for a wrong one.
     async fn send(&self, mut pdas: Vec<AccountId>, ix: Instruction, args: &[String]) -> Result<()> {
         if opt(args, "bad") == Some("pda") {
             *pdas.last_mut().context("no account to swap")? = self.member_pda(&[0xEE; 32], &AccountId::new([0xEE; 32]));
         }
-        let mut uniq: Vec<AccountId> = vec![];
-        for p in pdas {
-            if !uniq.contains(&p) {
-                uniq.push(p);
-            }
-        }
-        let mut mentions = vec![
-            AccountIdentity::Public(self.signer).select_program_shard(self.program),
-            AccountIdentity::PublicNoSign(CLOCK_01_PROGRAM_ACCOUNT_ID).select_program_shard(clock_account_id()),
-        ];
-        mentions.extend(uniq.iter().map(|p| AccountIdentity::PublicNoSign(*p).select_program_shard(self.program)));
-        let before = self.wallet.get_account_balance(self.payer).await?;
-        let hash = self
-            .wallet
-            .send_pub_tx_paid_by(mentions, borsh::to_vec(&ix)?, self.program, Some(self.payer))
-            .await
-            .map_err(|e| anyhow!("send failed: {e:?}"))?;
-        println!("tx: {hash}");
-        // Included does not mean applied: a panicking program still lands, so the caller reads the account back.
-        let (_, block) = self.wallet.poll_transaction(hash).await?;
-        println!("included in block {block}");
-        println!("fee={}", before - self.wallet.get_account_balance(self.payer).await?);
+        let sent = self.submit(self.mentions(true, &pdas), &ix).await?;
+        println!("fee={}", sent.before - sent.after);
         Ok(())
     }
 
     /// A role instruction: the Site and the signer's Member, then the Member of every target.
-    async fn send_site(&self, site_id: [u8; 32], targets: &[AccountId], args: &[String], ix: impl FnOnce(Auth) -> Instruction) -> Result<()> {
+    async fn send_site(
+        &self,
+        site_id: [u8; 32],
+        targets: &[AccountId],
+        args: &[String],
+        ix: impl FnOnce(Auth) -> Instruction,
+    ) -> Result<()> {
         let mut pdas = vec![self.site_pda(&site_id), self.member_pda(&site_id, &self.signer)];
         pdas.extend(targets.iter().map(|t| self.member_pda(&site_id, t)));
         self.send(pdas, ix(self.auth(site_id, args).await?), args).await
@@ -243,24 +278,17 @@ impl Cx {
 }
 
 /// Send one probe and print the numbers the gas formula needs.
-async fn probe(wallet: &WalletCore, program: AccountId, rest: &[String]) -> Result<()> {
+async fn probe(cx: &Cx, rest: &[String]) -> Result<()> {
     let opt = |k: &str| rest.iter().skip(1).find_map(|a| a.strip_prefix(&format!("{k}=")));
     let flags: u8 = rest.first().context("probe needs <flags>")?.parse()?;
-    let payer = id_env("PUKAAR_PAYER")?;
-    let clock_program = clock_account_id();
-    let clock_ms = clock_ms(wallet).await?;
+    ensure!(flags & 2 == 0, "the balance step is not ported to LEZ v0.4");
+    let clock_ms = clock_ms(&cx.wallet).await?;
     let n_members: u16 = opt("members").map_or(Ok(0), str::parse)?;
     let salt = match opt("salt") {
         Some(h) => hex32(h)?,
         None => merkle_leaf(&std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos().to_le_bytes()),
     };
-    let mut p = sample_probe(
-        flags,
-        opt("now").map_or(Ok(clock_ms), str::parse)?,
-        opt("min").map_or(Ok(1), str::parse)?,
-        n_members,
-        salt,
-    );
+    let mut p = sample_probe(flags, opt("now").map_or(Ok(clock_ms), str::parse)?, opt("min").map_or(Ok(1), str::parse)?, n_members, salt);
     match opt("bad") {
         Some("clock") => p.now_ms = clock_ms + 1_000_000,
         Some("balance") => p.min_balance = u128::MAX,
@@ -269,43 +297,23 @@ async fn probe(wallet: &WalletCore, program: AccountId, rest: &[String]) -> Resu
         Some(other) => bail!("unknown bad={other}"),
         None => {}
     }
-    let mut mentions = vec![];
-    if flags & 1 != 0 {
-        mentions.push(AccountIdentity::PublicNoSign(CLOCK_01_PROGRAM_ACCOUNT_ID).select_program_shard(clock_program));
-    }
-    if flags & 2 != 0 {
-        mentions.push(AccountIdentity::PublicNoSign(id_env("PUKAAR_BALANCE_ACCT")?).balance());
-    }
-    let mut member_pdas = vec![];
-    if flags & 16 != 0 {
-        for i in 0..n_members {
-            let pda = AccountId::for_public_pda(&program, &PdaSeed::new(member_seed(&salt, i)));
-            mentions.push(AccountIdentity::PublicNoSign(pda).select_program_shard(program));
-            member_pdas.push(pda);
-        }
-    }
-    let data = borsh::to_vec(&Instruction::Probe(p))?;
-    let before = wallet.get_account_balance(payer).await?;
-    let hash = wallet
-        .send_pub_tx_paid_by(mentions, data, program, Some(payer))
-        .await
-        .map_err(|e| anyhow::anyhow!("send failed: {e:?}"))?;
-    let (tx, block) = wallet.poll_transaction(hash).await?;
-    let after = wallet.get_account_balance(payer).await?;
+    let member_pdas: Vec<AccountId> =
+        if flags & 16 != 0 { (0..n_members).map(|i| pda(&cx.program, member_seed(&salt, i))).collect() } else { vec![] };
+    let sent = cx.submit(cx.mentions(flags & 1 != 0, &member_pdas), &Instruction::Probe(p)).await?;
     println!("flags={flags} members={n_members} salt={}", hex::encode(salt));
-    println!("tx: {hash} block {block}");
-    println!("tx_bytes={}", borsh::to_vec(&tx)?.len());
-    println!("payer_before={before} payer_after={after} fee={}", before - after);
+    println!("tx_bytes={}", sent.tx_bytes);
+    println!("payer_before={} payer_after={} fee={}", sent.before, sent.after, sent.before - sent.after);
     if let Some(last) = member_pdas.last() {
-        let acc = wallet.get_account_view(ProgramShardSelector::new(*last, program)).await?;
-        println!("last member shard length: {}", acc.data.shard(program).as_ref().len());
+        println!("last member shard length: {}", cx.shard(*last).await?.len());
     }
     Ok(())
 }
 
 /// `N` fields per item, separated by `:`.
 fn items<'a, const N: usize>(pos: &[&'a str]) -> Result<Vec<[&'a str; N]>> {
-    pos.iter().map(|s| s.split(':').collect::<Vec<_>>().try_into().map_err(|_| anyhow!("item {s}: expected {N} fields separated by :"))).collect()
+    pos.iter()
+        .map(|s| s.split(':').collect::<Vec<_>>().try_into().map_err(|_| anyhow!("item {s}: expected {N} fields separated by :")))
+        .collect()
 }
 
 fn users<const N: usize>(items: &[[&str; N]]) -> Result<Vec<AccountId>> {
@@ -349,7 +357,8 @@ async fn run(cx: &Cx, cmd: &str, args: &[String]) -> Result<()> {
                 let k = keys(&test_seed(who).with_context(|| format!("approve needs a tN user, got {who}"))?);
                 let old = cx.member(&h, &k.account).await?;
                 let request = join_request(&k, h, old.as_ref().map_or(1, |m| m.last_req_nonce + 1), valid_until_ms)?;
-                let item = ApproveItem { request, role: role(r)?, profile_cid: cid.into(), profile_sha256: rnd(), profile_version: ver.parse()? };
+                let item =
+                    ApproveItem { request, role: role(r)?, profile_cid: cid.into(), profile_sha256: rnd(), profile_version: ver.parse()? };
                 entries.push(ApproveEntry { item, is_new: old.is_none() });
                 targets.push(k.account);
             }
@@ -362,7 +371,8 @@ async fn run(cx: &Cx, cmd: &str, args: &[String]) -> Result<()> {
         "set-role" => {
             let it = items::<2>(rest)?;
             let targets = users(&it)?;
-            let items = it.iter().zip(&targets).map(|([_, r], t)| Ok(RoleItem { user: t.into_value(), role: role(r)? })).collect::<Result<_>>()?;
+            let items =
+                it.iter().zip(&targets).map(|([_, r], t)| Ok(RoleItem { user: t.into_value(), role: role(r)? })).collect::<Result<_>>()?;
             cx.send_site(h, &targets, args, |auth| Instruction::SetRoleBatch(SetRoleBatchIx { auth, items })).await
         }
         "revoke" => {
@@ -379,7 +389,9 @@ async fn run(cx: &Cx, cmd: &str, args: &[String]) -> Result<()> {
             let items = it
                 .iter()
                 .zip(&targets)
-                .map(|([_, cid, ver], t)| Ok(ProfileItem { user: t.into_value(), cid: (*cid).into(), sha256: rnd(), version: ver.parse()? }))
+                .map(|([_, cid, ver], t)| {
+                    Ok(ProfileItem { user: t.into_value(), cid: (*cid).into(), sha256: rnd(), version: ver.parse()? })
+                })
                 .collect::<Result<_>>()?;
             cx.send_site(h, &targets, args, |auth| Instruction::SetProfileBatch(SetProfileBatchIx { auth, items })).await
         }
@@ -430,7 +442,12 @@ async fn run(cx: &Cx, cmd: &str, args: &[String]) -> Result<()> {
             cx.send(vec![cx.member_pda(&h, &cx.signer), cp], ix, args).await
         }
         "set-backup" => {
-            let ix = SetBackupIx { site_id: h, now_ms: cx.auth(h, args).await?.now_ms, cid: rest.first().context("missing <cid>")?.to_string(), sha256: rnd() };
+            let ix = SetBackupIx {
+                site_id: h,
+                now_ms: cx.auth(h, args).await?.now_ms,
+                cid: rest.first().context("missing <cid>")?.to_string(),
+                sha256: rnd(),
+            };
             cx.send(vec![cx.member_pda(&h, &cx.signer), cx.backup_pda(&h, &cx.signer)], Instruction::SetBackup(ix), args).await
         }
         "get-backup" => {
@@ -465,27 +482,31 @@ async fn main() -> Result<()> {
         [h] if matches!(h.as_str(), "--help" | "-h" | "help") => println!("{USAGE}"),
         [cmd, who] if cmd == "member-key" => {
             let k = keys(&test_seed(who).context("member-key <tN>")?);
-            println!("{} {}", k.lez, k.account);
+            println!("{} {}", k.secret, k.account);
         }
-        [cmd] if cmd == "clock" => println!("{}", clock_ms(&WalletCore::from_env()?).await?),
+        [cmd, who] if cmd == "genesis-key" => {
+            let k = keys(&test_seed(who).context("genesis-key <tN>")?);
+            println!("{}", hex::encode(borsh::to_vec(&initial_key(&k.secret))?));
+        }
+        [cmd] if cmd == "clock" => println!("{}", clock_ms(&open_wallet().await?).await?),
         [cmd, who, site, rest @ ..] if cmd == "build-join-request" => {
             let seed = test_seed(who).map_or_else(|| hex32(who), Ok)?;
             let valid = match opt(rest, "valid") {
                 Some(v) => v.parse()?,
-                None => clock_ms(&WalletCore::from_env()?).await? + 3_600_000,
+                None => clock_ms(&open_wallet().await?).await? + 3_600_000,
             };
             println!("{}", hex::encode(join_request(&keys(&seed), hex32(site)?, opt(rest, "nonce").map_or(Ok(1), str::parse)?, valid)?));
         }
-        [cmd, rest @ ..] if cmd == "probe" => probe(&WalletCore::from_env()?, id_env("PUKAAR_PROGRAM_ID")?, rest).await?,
+        [cmd, rest @ ..] if cmd == "probe" => probe(&Cx::open().await?, rest).await?,
         [cmd, from, to] if cmd == "block-txs" => {
-            let wallet = WalletCore::from_env()?;
+            let wallet = open_wallet().await?;
             for id in from.parse::<u64>()?..=to.parse()? {
                 for tx in wallet.get_block(id).await?.context("no such block")?.body.transactions {
                     println!("block {id} tx_bytes={}", borsh::to_vec(&tx)?.len());
                 }
             }
         }
-        [cmd, rest @ ..] => run(&Cx::new()?, cmd, rest).await?,
+        [cmd, rest @ ..] => run(&Cx::open().await?, cmd, rest).await?,
     }
     Ok(())
 }
@@ -493,13 +514,14 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pukaar_sites_rules::{check_join_request, seed};
+    use lee::PublicKey;
+    use pukaar_sites_rules::{check_join_request, lez_account_id, seed};
 
     #[test]
-    fn key_derivation_matches_lezkey_rs() {
-        // lezkey.rs test vector: seed 00 01 .. 1f gives this account id.
-        let seed: [u8; 32] = std::array::from_fn(|i| i as u8);
-        assert_eq!(keys(&seed).account.to_string(), "AVi7Fm67WkAqJwLVD7PeA7KisBNuA2o6ew1CxmdtGrGP");
+    fn account_id_is_the_one_the_guest_rules_derive_from_the_nonce_0_key() {
+        let k = keys(&std::array::from_fn(|i| i as u8));
+        assert_eq!(k.account.into_value(), lez_account_id(&k.schnorr_pk));
+        assert_eq!(k.account.to_string(), "CTqcxkpEMYc7DQYVEKe2JPKGbbsiwTZgPRkWccJTbpno");
     }
 
     #[test]
