@@ -818,7 +818,7 @@ fn status_has_the_shape_of_chain_status() {
     assert_eq!(s["balance_lepta"].as_u64(), Some(100_000_000));
     assert_eq!(
         (s["floor_lepta"].as_u64(), s["low_lepta"].as_u64()),
-        (Some(4_500_000), Some(8_700_000))
+        (Some(4_600_000), Some(10_600_000))
     );
     assert_eq!(s["account"], crate::chain::b58(&n.account));
 }

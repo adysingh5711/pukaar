@@ -1049,7 +1049,7 @@ fn a_failed_download_keeps_the_entry_preparing_with_its_reason_and_wait() {
 }
 
 #[test]
-fn batches_hold_ten() {
+fn batches_hold_five() {
     use pukaar_sites_rules::Role;
     let w = World::new();
     let approve = |n: u8| Intent::Approve {
@@ -1092,11 +1092,14 @@ fn batches_hold_ten() {
     assert_eq!(
         kinds,
         vec![
-            ("approve", 10, St::Preparing),
-            ("approve", 10, St::Preparing),
+            ("approve", 5, St::Preparing),
+            ("approve", 5, St::Preparing),
+            ("approve", 5, St::Preparing),
+            ("approve", 5, St::Preparing),
             ("approve", 5, St::Preparing),
             ("set_role", 3, St::Queued),
-            ("set_profile", 10, St::Queued),
+            ("set_profile", 5, St::Queued),
+            ("set_profile", 5, St::Queued),
             ("set_profile", 2, St::Queued),
         ]
     );
@@ -1400,7 +1403,7 @@ fn a_balance_under_the_floor_holds_the_write_with_the_reason() {
     w.tick(T0);
     let e = w.entry(id);
     assert_eq!((e.state, e.tx), (St::Queued, None));
-    let want = format!("Your account has 0.004499999 LEZ. A write needs at least 0.0045 LEZ so that a failed write can still be paid. Send funds to {} and the write will go on.", b58(&acct(1)));
+    let want = format!("Your account has 0.004599999 LEZ. A write needs at least 0.0046 LEZ so that a failed write can still be paid. Send funds to {} and the write will go on.", b58(&acct(1)));
     assert_eq!(e.reason.as_deref(), Some(want.as_str()));
     assert!(
         w.sent().is_empty() && w.out.lock().unwrap().is_empty(),

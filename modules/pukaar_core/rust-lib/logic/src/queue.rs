@@ -720,7 +720,7 @@ impl Queue {
             .collect()
     }
 
-    /// Turn the held writes and the refreshes into batches of `BATCH` (10). Returns the new ids. An approval
+    /// Turn the held writes and the refreshes into batches of `BATCH` (5). Returns the new ids. An approval
     /// and a role change are `Queued` or `Preparing`; a revoke first sends the reason texts (`Details`).
     pub fn make_batches(&mut self, site: &Key, refreshes: Vec<ProfReq>, now_ms: u64) -> Vec<u64> {
         let (mine, rest): (Vec<Entry>, Vec<Entry>) = std::mem::take(&mut self.entries)

@@ -22,8 +22,9 @@ use pukaar_sites_rules::{
     SuperAdminIx, JOIN_BODY_LEN,
 };
 
-/// The most items one batch carries until the gas is measured (plan: batches of 10).
-pub const BATCH: usize = 10;
+/// The most items one batch carries. Sized against `rpc::GAS_LIMIT` (see `rpc::GAS_LIMIT`): 5 members
+/// cost about 345,000 of the 500,000 gas, so a batch cannot run out of gas and pay its whole declared gas.
+pub const BATCH: usize = 5;
 
 /// `clock_core::CLOCK_PROGRAM_ACCOUNT_ID` of LEZ v0.4.1: the account of the clock actor (it ended in 1 in v0.3.1).
 pub const CLOCK_ACCOUNT: AccountId = *b"/LEZ/ClockProgramAccount/0000000";

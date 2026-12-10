@@ -139,24 +139,36 @@ pub const NATIVE_PROGRAM: AccountId = [0; 32];
 pub const LEPTA_PER_LEZ: u128 = 1_000_000_000;
 
 // ---- Fees: the one place to change them. ----
-// TODO(remeasure on local v0.4.1 sequencer): every number below was measured on LEZ v0.3.1 (a small call 4,006,680
-// lepta, the biggest, an `approve_batch` of 10, 4,597 bytes, 4,036,776). LEZ v0.4.1 prices a public transaction
-// by `max_fee` and a reserve: admission holds `gas_limit * base_fee_exec + wire_bytes * base_fee_stor` from the
-// payer at the head base fees (`getFeeState`: 8 and 8 on the testnet, the next block 8 to 9), charges what the call
-// used, and refunds the rest, so a failed call may cost less than the reserve. The actor-model calls run more
-// messages and declare more actors (more wire bytes) than the v0.3.1 ones, so the gas and the byte counts may
-// rise. Measure with the wallet's dry run (`reserve_at_head`, `cycles`, `wire_bytes`) on a local sequencer, then
-// set `GAS_LIMIT`, `FLOOR_LEPTA` and `LOW_LEPTA` here.
+// Measured on a local LEZ v0.4.1 sequencer, Dec 2026, at base fee 8 (exec) and 8 (storage); `getFeeState` on the
+// testnet shows the next block's exec fee up to 9, so every figure below plans for 9. A successful call pays
+// `cycles * base_fee_exec + wire_bytes * base_fee_stor` whatever its `gas_limit` (lepta, at fee 8): create_site
+// 857,272; approve_batch of 3 1,744,888 (the dearest); set_profile 1,159,192; revoke 961,640; set_role 902,912;
+// super_admin add/transfer/remove 928,416/938,080/726,288; set_details/places/keyring about 717,000; anchor
+// 678,368; set_backup 624,192/651,344. A call that fails inside the program pays its whole declared gas, about
+// `8 * gas_limit` plus 5.7 to 12 k of bytes (4.0 M at 500 k).
 
-/// The execution gas limit that a write declares (v0.3.1 value). The wallet's own default is the block cap
-/// (10,000,000), which would hold 80 M lepta: the app declares this instead (with the wallet crate's `max_fee_for`).
+/// The execution gas limit that a write declares. create_site passes at 150,000 and reverts at 100,000, and every
+/// measured call fits: the dearest, approve_batch of 3 (1.74 M lepta, about 218,000 gas), is far below 500,000.
+/// A batch of 10 would not fit. The per-member step is derived, not measured: approve(1) was never run, and
+/// set_role(1) (902,912 lepta) is its floor, so the step is at most `(1,744,888 - 902,912) / 2 = 420,988` lepta
+/// (52,600 gas) and the fixed part about 60,000 gas. `writes::BATCH` = 5 then costs `FIXED + 5 * PER_MEMBER`
+/// (rounded up: 70,000 + 5 * 55,000 = 345,000 gas), 1.45 times under the limit; 7 would already reach 455,000.
+/// The wallet's own default is the block cap (10,000,000), which would hold 80 M lepta on a failure: the app
+/// declares this instead (with the wallet crate's `max_fee_for`). The deploy header transaction is sent by the
+/// wallet CLI, not by this crate.
 pub const GAS_LIMIT: u64 = 500_000;
-/// The least balance that a write needs: the reserve of the biggest call at `GAS_LIMIT`, with a margin for a
-/// rise of the base fee (v0.3.1: 4,036,776 of it).
-pub const FLOOR_LEPTA: u128 = 4_500_000;
-/// A normal write costs 0.5 to 1.4 M lepta (a batch of 10 up to 3.4 M, v0.3.1). Below the floor plus three of the
-/// dear ones, fewer than three more writes fit, and the UI warns.
-pub const LOW_LEPTA: u128 = FLOOR_LEPTA + 3 * 1_400_000;
+/// Rounded-up gas of a batch (see `GAS_LIMIT`): `FIXED + BATCH * PER_MEMBER`.
+const BATCH_GAS_ESTIMATE: u64 = 70_000 + crate::writes::BATCH as u64 * 55_000;
+const _: () = assert!(
+    BATCH_GAS_ESTIMATE * 10 <= GAS_LIMIT * 7,
+    "a full batch must keep 30% gas margin"
+);
+/// The least balance that a write needs, so that even a failed one is paid: `9 * GAS_LIMIT` (the worst base fee,
+/// 4.5 M) plus 100,000 for its bytes (measured 5.7 to 12 k), which is 4.6 M lepta (0.0046 LEZ).
+pub const FLOOR_LEPTA: u128 = 9 * GAS_LIMIT as u128 + 100_000;
+/// A normal write costs 0.62 to 1.3 M lepta (0.0006 to 0.0013 LEZ; at fee 9 the dearest, a batch of 3, 1.96 M).
+/// Below the floor plus three of the dearest, fewer than three more writes fit, and the UI warns.
+pub const LOW_LEPTA: u128 = FLOOR_LEPTA + 3 * 2_000_000;
 
 /// The native balance of `account` in lepta. An account that the chain does not know holds 0.
 pub fn balance(rpc: &dyn Rpc, account: &AccountId) -> Result<u128, String> {
@@ -168,7 +180,7 @@ pub fn balance(rpc: &dyn Rpc, account: &AccountId) -> Result<u128, String> {
     }
 }
 
-/// Lepta in LEZ for the UI, without trailing zeros: 4500000 gives "0.0045".
+/// Lepta in LEZ for the UI, without trailing zeros: 4600000 gives "0.0046".
 pub fn lez(lepta: u128) -> String {
     let (whole, frac) = (lepta / LEPTA_PER_LEZ, lepta % LEPTA_PER_LEZ);
     if frac == 0 {
@@ -643,11 +655,11 @@ mod tests {
         assert_eq!(
             [
                 lez(0),
-                lez(4_500_000),
+                lez(4_600_000),
                 lez(1_000_000_000),
                 lez(12_345_678_900)
             ],
-            ["0", "0.0045", "1", "12.3456789"]
+            ["0", "0.0046", "1", "12.3456789"]
         );
         let f = fake();
         assert_eq!(
