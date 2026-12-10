@@ -1,13 +1,18 @@
-//! Instruction builders: the bytes and the accounts of every chain write. Pure, no network.
+//! Instruction builders: the bytes and the actors of every chain write. Pure, no network.
 //!
-//! The reference is `programs/pukaar_sites/runner/src/main.rs`. An instruction is the Borsh form of
-//! `pukaar_sites_rules::Instruction`. The accounts are, in this order: the signer (signs, in the
-//! shard of the program), the clock `CLOCK_01` (in the shard of the clock program), then the PDAs
-//! that the instruction touches (the Site, the signer's Member, the Member of every target), with
-//! doubles removed. The signer pays the fee (O1: the derived account is the one account).
-//! The caller reads the chain clock and the claimed rank, and gives them in `Ctx`.
+//! The reference is `programs/pukaar_sites/guest/src/main.rs` (LEZ v0.4 actor model). The message is the
+//! Borsh form of `pukaar_sites_rules::Instruction`. It goes to the root actor `Actor(signer, program)`, which
+//! the transaction declares `Signer`. The actors, in this order: the root, the clock actor
+//! (`clock_core::clock_actor()`), then the record PDA actors that the instruction touches (the Site, the
+//! signer's Member, the Member of every target), with doubles removed, each `Authority::None` (the root
+//! grants them from their seeds, the caller grants nothing). The signer pays the fee (O1: the derived account
+//! is the one account). The caller reads the chain clock and the claimed rank, and gives them in `Ctx`.
+//!
+//! The wallet side turns a `Tx` into `send_pub_tx_paid_by(accounts, tx.root, tx.ix, Some(tx.payer))`: one
+//! `AccountMention` per `Mention`, `AccountIdentity::Public` where `sign`, `PublicNoSign` elsewhere,
+//! `program_account_id` = `Mention::program`.
 
-use crate::chain::{backup_pda, checkpoint_pda, member_pda, site_pda, AccountId};
+use crate::chain::{backup_pda, checkpoint_pda, member_pda, pda, site_pda, AccountId};
 use crate::event::{sha256, Location, OTHER_LOCATION};
 use crate::fetch::{Details, Places, DETAILS_SCHEMA};
 use pukaar_sites_rules::{
@@ -15,34 +20,48 @@ use pukaar_sites_rules::{
     JoinBody, Pointer, ProfileItem, Rank, RevokeBatchIx, RevokeItem, Role, RoleItem, SetPointerIx, SetProfileBatchIx, SetRoleBatchIx,
     SuperAdminIx, JOIN_BODY_LEN,
 };
-use sha2::{Digest, Sha256};
 
 /// The most items one batch carries until the gas is measured (plan: batches of 10).
 pub const BATCH: usize = 10;
 
-/// `CLOCK_01_PROGRAM_ACCOUNT_ID` of LEZ v0.3.1 (`clock_core`).
-pub const CLOCK_ACCOUNT: AccountId = *b"/LEZ/ClockProgramAccount/0000001";
+/// `clock_core::CLOCK_PROGRAM_ACCOUNT_ID` of LEZ v0.4.1: the account of the clock actor (it ended in 1 in v0.3.1).
+pub const CLOCK_ACCOUNT: AccountId = *b"/LEZ/ClockProgramAccount/0000000";
 
-/// The id of the clock program, the shard that the clock account is read in:
-/// sha256("/LEE-BuiltinProgram/v1/AccountId" ‖ "clock") (`AccountId::from_builtin_program_name`).
+/// The id of the clock program, whose actor state holds the clock account: LEZ v0.4.1
+/// `AccountId::from_system_program_name("clock")`, the `system_upgrader` PDA (account `[0xFD; 32]`) of the seed
+/// sha256("/LEE/SystemUpgrader/v1/Name" padded to 32 bytes ‖ name padded to 32 bytes).
+#[must_use]
 pub fn clock_program() -> AccountId {
-    Sha256::new().chain_update(b"/LEE-BuiltinProgram/v1/AccountId").chain_update(b"clock").finalize().into()
+    const SYSTEM_UPGRADER: AccountId = [0xFD; 32];
+    let mut name = [0u8; 32];
+    name[..5].copy_from_slice(b"clock");
+    pda(&SYSTEM_UPGRADER, &sha256(&[&b"/LEE/SystemUpgrader/v1/Name\0\0\0\0\0"[..], &name].concat()))
 }
 
-/// One account of a transaction. `shard` is the program whose shard of the account is meant.
+/// One actor of a transaction. `program` is the program whose actor state at `id` runs. `sign` is
+/// `Authority::Signer` (the transaction's signature authorises it); every other actor is `Authority::None`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mention {
     pub id: AccountId,
     pub sign: bool,
-    pub shard: AccountId,
+    pub program: AccountId,
+}
+
+impl Mention {
+    fn public(id: AccountId, program: AccountId) -> Self {
+        Mention { id, sign: false, program }
+    }
 }
 
 /// A transaction that is ready to send.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tx {
-    pub program: AccountId,
+    /// The Borsh `Instruction`: the root message.
     pub ix: Vec<u8>,
+    /// The declared actors. The root actor is `accounts[root]`.
     pub accounts: Vec<Mention>,
+    /// The index of the root actor in `accounts`: always the signer's, so always 0.
+    pub root: usize,
     /// Pays the fee: the signer.
     pub payer: AccountId,
 }
@@ -73,18 +92,16 @@ impl Ctx {
     }
 
     fn tx(&self, ix: Instruction, pdas: Vec<AccountId>) -> Tx {
-        let mut uniq: Vec<AccountId> = vec![];
-        for p in pdas {
-            if !uniq.contains(&p) {
-                uniq.push(p);
+        let mut accounts = vec![
+            Mention { id: self.signer, sign: true, program: self.program },
+            Mention::public(CLOCK_ACCOUNT, clock_program()),
+        ];
+        for id in pdas {
+            if !accounts[2..].iter().any(|m| m.id == id) {
+                accounts.push(Mention::public(id, self.program));
             }
         }
-        let mut accounts = vec![
-            Mention { id: self.signer, sign: true, shard: self.program },
-            Mention { id: CLOCK_ACCOUNT, sign: false, shard: clock_program() },
-        ];
-        accounts.extend(uniq.into_iter().map(|id| Mention { id, sign: false, shard: self.program }));
-        Tx { program: self.program, ix: borsh::to_vec(&ix).expect("borsh"), accounts, payer: self.signer }
+        Tx { ix: borsh::to_vec(&ix).expect("borsh"), accounts, root: 0, payer: self.signer }
     }
 }
 
@@ -344,6 +361,7 @@ pub fn apply_place_op(p: &mut Places, op: &PlaceOp) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chain::b58;
     use pukaar_sites_rules::{ApproveItem, JOIN_REQ_LEN};
 
     const PROGRAM: AccountId = [7; 32];
@@ -452,19 +470,21 @@ mod tests {
     }
 
     #[test]
-    fn accounts_follow_the_runner_order() {
+    fn actors_follow_the_guest_interface() {
         let c = ctx();
         let t = set_role_batch(&c, vec![([4; 32], Role::Admin), ([4; 32], Role::Steward), (SIGNER, Role::Admin)]);
         let ids: Vec<AccountId> = t.accounts.iter().map(|m| m.id).collect();
-        assert_eq!(ids[0], SIGNER, "the signer comes first");
+        assert_eq!(t.root, 0);
+        assert_eq!(ids[0], SIGNER, "the root actor is the signer's");
         assert_eq!(ids[1], CLOCK_ACCOUNT);
         assert_eq!(ids[2], site_pda(&PROGRAM, &SITE));
         assert_eq!(ids[3], member_pda(&PROGRAM, &SITE, &SIGNER));
         assert_eq!(ids[4], member_pda(&PROGRAM, &SITE, &[4; 32]));
         assert_eq!(ids.len(), 5, "doubles are removed");
-        assert_eq!((t.accounts[0].sign, t.accounts[0].shard), (true, PROGRAM));
-        assert_eq!((t.accounts[1].sign, t.accounts[1].shard), (false, clock_program()));
-        assert!(t.accounts[2..].iter().all(|m| !m.sign && m.shard == PROGRAM));
+        // Only the root signs. Every actor is declared with the program whose state it runs.
+        assert_eq!((t.accounts[0].sign, t.accounts[0].program), (true, PROGRAM));
+        assert_eq!((t.accounts[1].sign, t.accounts[1].program), (false, clock_program()));
+        assert!(t.accounts[2..].iter().all(|m| !m.sign && m.program == PROGRAM));
         assert_eq!(t.payer, SIGNER);
         // remove names no target Member
         assert_eq!(super_admin(&c, SuperOp::Remove, [4; 32]).accounts.len(), 4);
@@ -476,11 +496,13 @@ mod tests {
     }
 
     #[test]
-    fn the_clock_program_id_is_the_builtin_hash() {
-        // sha256("/LEE-BuiltinProgram/v1/AccountId" ‖ "clock"): pinned from LEZ v0.3.1.
-        let again = Sha256::digest([&b"/LEE-BuiltinProgram/v1/AccountId"[..], b"clock"].concat());
-        assert_eq!(clock_program(), <[u8; 32]>::from(again));
-        assert_eq!(&CLOCK_ACCOUNT[..4], b"/LEZ");
+    fn the_clock_actor_is_the_one_of_lez_v0_4_1() {
+        // `clock_core::clock_actor()`: the account `/LEZ/ClockProgramAccount/0000000` (ends in 0 since v0.4) in the
+        // actor state of the clock's system program, `from_system_program_name("clock")`. The base58 is what the
+        // live testnet (zone 52a0e231...) holds the clock under.
+        assert_eq!(&CLOCK_ACCOUNT[..], b"/LEZ/ClockProgramAccount/0000000");
+        assert_eq!(b58(&CLOCK_ACCOUNT), "4BdcjoXkq786TMWcBGGHqcxeLYMZmn17rL4eM9ZyRWNT");
+        assert_eq!(b58(&clock_program()), "7timEoFDdtDAjQdKWNB5GFAHBAtZy6j1hfu6UKvjoki2");
     }
 
     #[test]
@@ -529,7 +551,7 @@ mod tests {
         let ix = SetBackupIx { site_id: SITE, now_ms: 1_700_000_000_000, cid: "cidone".into(), sha256: [3; 32] };
         assert_eq!(t.ix, by_hand(Instruction::SetBackup(ix)));
         assert_eq!(t.ix[0], 13, "the index of the instruction never moves");
-        // signer, clock, then our Member and our pointer (the order of the runner)
+        // root, clock, then our Member and our pointer (the order of the runner)
         assert_eq!((t.accounts[2].id, t.accounts[3].id), (member_pda(&PROGRAM, &SITE, &SIGNER), backup_pda(&PROGRAM, &SITE, &SIGNER)));
         assert_eq!(t.accounts.len(), 4);
     }
