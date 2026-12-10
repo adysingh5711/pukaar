@@ -64,7 +64,7 @@ struct FakeRpc {
 
 impl FakeRpc {
     fn put(&self, at: &AccountId, record: &[u8]) {
-        let body = json!({"jsonrpc":"2.0","id":1,"result":{"nonce":0,"data":{"shards":{ b58(&PROGRAM): record }}}});
+        let body = json!({"jsonrpc":"2.0","id":1,"result":{"nonce":0,"data":{"actor_states":{ b58(&PROGRAM): record }}}});
         self.accounts.lock().unwrap().insert(b58(at), body.to_string());
     }
 }
@@ -75,7 +75,7 @@ impl Rpc for FakeRpc {
             "getLastBlockId" => Ok(r#"{"jsonrpc":"2.0","id":1,"result":100}"#.into()),
             "getAccount" => {
                 let id = params[0].as_str().unwrap();
-                Ok(self.accounts.lock().unwrap().get(id).cloned().unwrap_or_else(|| r#"{"jsonrpc":"2.0","id":1,"result":{"nonce":0,"data":{"shards":{}}}}"#.into()))
+                Ok(self.accounts.lock().unwrap().get(id).cloned().unwrap_or_else(|| r#"{"jsonrpc":"2.0","id":1,"result":{"nonce":0,"data":{"actor_states":{}}}}"#.into()))
             }
             _ => Err("no such method".into()),
         }

@@ -10,7 +10,7 @@ use std::collections::HashMap;
 /// A LEZ account id, 32 bytes.
 pub type AccountId = [u8; 32];
 
-/// LEZ v0.3.1 `AccountId::for_public_pda` (`lee_core` `program/mod.rs`): the rules crate returns
+/// LEZ v0.4.1 `AccountId::for_public_pda` (`lee_core` `program/mod.rs`; the prefix is the v0.3.1 one): the rules crate returns
 /// only the seed, because the hash there needs risc0.
 const PDA_PREFIX: &[u8; 32] = b"/LEE/v0.2/AccountId/PDA/\0\0\0\0\0\0\0\0";
 
@@ -42,24 +42,32 @@ pub fn b58(id: &AccountId) -> String {
     bs58::encode(id).into_string()
 }
 
-/// The bytes of this program's shard in a `getAccount` (or `getAccountView`) response. An account
-/// that holds no record gives an empty vector. The shape, from the real testnet:
-/// `{"jsonrpc":"2.0","id":1,"result":{"nonce":0,"data":{"shards":{"<program b58>":[1,137,...]}}}}`.
+/// The bytes of this program's actor state in a `getAccount` (or `getAccountView`) response. An account
+/// that holds no record gives an empty vector, and so does one that was never written (LEZ v0.4.1 answers
+/// `"result":null`). The shape, from the real testnet (LEZ v0.4.1, zone 52a0e231...):
+/// `{"jsonrpc":"2.0","id":1,"result":{"nonce":3,"data":{"actor_states":{"<program b58>":[0,247,...]}}}}`.
+/// LEZ v0.3.1 called the map `shards`: that is an error, never an empty record.
 pub fn shard_of(response: &str, program: &AccountId) -> Result<Vec<u8>, String> {
     let v: serde_json::Value = serde_json::from_str(response).map_err(|e| format!("bad JSON: {e}"))?;
     if let Some(e) = v.get("error") {
         return Err(format!("rpc error: {e}"));
     }
-    let shards = v
-        .pointer("/result/data/shards")
+    if v.get("result").is_some_and(serde_json::Value::is_null) {
+        return Ok(Vec::new());
+    }
+    if v.pointer("/result/data/shards").is_some() {
+        return Err("the chain answers with `shards`: it runs LEZ v0.3.x, this app needs LEZ v0.4.1".into());
+    }
+    let states = v
+        .pointer("/result/data/actor_states")
         .and_then(|s| s.as_object())
-        .ok_or("no result.data.shards in the response")?;
-    let Some(shard) = shards.get(&b58(program)) else { return Ok(Vec::new()) };
-    shard
+        .ok_or("no result.data.actor_states in the response")?;
+    let Some(state) = states.get(&b58(program)) else { return Ok(Vec::new()) };
+    state
         .as_array()
-        .ok_or("shard is not an array")?
+        .ok_or("actor state is not an array")?
         .iter()
-        .map(|b| b.as_u64().and_then(|b| u8::try_from(b).ok()).ok_or_else(|| "shard byte out of range".to_string()))
+        .map(|b| b.as_u64().and_then(|b| u8::try_from(b).ok()).ok_or_else(|| "actor state byte out of range".to_string()))
         .collect()
 }
 
@@ -205,7 +213,17 @@ mod tests {
         assert!(shard_of(SITE_RESPONSE, &other).unwrap().is_empty());
         assert!(shard_of(r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"x"}}"#, &other).is_err());
         assert!(shard_of("nope", &other).is_err());
-        assert!(shard_of(r#"{"result":{"data":{"shards":{}}}}"#, &other).unwrap().is_empty());
+        assert!(shard_of(r#"{"result":{"data":{"actor_states":{}}}}"#, &other).unwrap().is_empty());
+        // LEZ v0.4.1 answers `null` for an account that was never written.
+        assert!(shard_of(r#"{"jsonrpc":"2.0","id":1,"result":null}"#, &other).unwrap().is_empty());
+        assert!(shard_of(r#"{"result":{"nonce":0,"data":{}}}"#, &other).is_err(), "neither actor_states nor shards");
+    }
+
+    #[test]
+    fn shard_of_names_an_old_chain() {
+        // LEZ v0.3.1 answered `data.shards`: the app is for v0.4.1 and must not read that as "empty".
+        let e = shard_of(r#"{"result":{"nonce":0,"data":{"shards":{}}}}"#, &[5; 32]).unwrap_err();
+        assert!(e.contains("LEZ v0.3") && e.contains("v0.4.1"), "{e}");
         assert!(decode_site(&[]).is_err());
         assert!(decode_member(&[1, 2, 3]).is_err());
     }

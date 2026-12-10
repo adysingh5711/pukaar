@@ -52,35 +52,94 @@ impl Rpc for HttpRpc {
     }
 }
 
-pub fn last_block(rpc: &dyn Rpc) -> Result<u64, String> {
-    let text = rpc.call("getLastBlockId", json!([]))?;
-    let v: Value = serde_json::from_str(&text).map_err(|e| format!("bad JSON: {e}"))?;
-    if let Some(e) = v.get("error") {
-        return Err(format!("rpc error: {e}"));
+/// The `result` of one JSON-RPC response, or the error that it carries.
+fn result_of(text: &str) -> Result<Value, String> {
+    let mut v: Value = serde_json::from_str(text).map_err(|e| format!("bad JSON: {e}"))?;
+    match v.get_mut("error") {
+        Some(e) => Err(format!("rpc error: {e}")),
+        None => Ok(v.get_mut("result").map_or(Value::Null, Value::take)),
     }
-    v.get("result").and_then(Value::as_u64).ok_or_else(|| "no block id in the response".to_string())
+}
+
+pub fn last_block(rpc: &dyn Rpc) -> Result<u64, String> {
+    result_of(&rpc.call("getLastBlockId", json!([]))?)?.as_u64().ok_or_else(|| "no block id in the response".to_string())
+}
+
+/// The zone of the chain (`getZoneId`, LEZ v0.4.1): 32 bytes that every signature is bound to, so a
+/// transaction made for another chain fails. A reset testnet has a new one.
+pub fn zone_id(rpc: &dyn Rpc) -> Result<[u8; 32], String> {
+    let v = result_of(&rpc.call("getZoneId", json!([]))?)?;
+    let hex = v.as_str().ok_or("no zone id in the response")?;
+    hex::decode(hex).ok().and_then(|b| b.try_into().ok()).ok_or_else(|| format!("bad zone id {hex}"))
+}
+
+/// Why `check_zone` refused the chain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ZoneMismatch {
+    /// The node did not give a zone id (offline, or not a LEZ v0.4 node).
+    Unreadable(String),
+    /// The node runs another chain than the one this app was built for: do not send.
+    Different { expected: [u8; 32], found: [u8; 32] },
+}
+
+impl std::fmt::Display for ZoneMismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unreadable(e) => write!(f, "could not read the zone of the chain: {e}"),
+            Self::Different { expected, found } => write!(
+                f,
+                "this app is for the LEZ zone {}, but the node runs the zone {}: the testnet was reset or the node is wrong",
+                hex::encode(expected),
+                hex::encode(found)
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ZoneMismatch {}
+
+/// Refuse a chain whose zone is not `expected`. The app pins the zone it was deployed to and calls this
+/// before it sends anything.
+pub fn check_zone(rpc: &dyn Rpc, expected: &[u8; 32]) -> Result<(), ZoneMismatch> {
+    match zone_id(rpc) {
+        Ok(found) if found == *expected => Ok(()),
+        Ok(found) => Err(ZoneMismatch::Different { expected: *expected, found }),
+        Err(e) => Err(ZoneMismatch::Unreadable(e)),
+    }
 }
 
 /// The error of a read when the Site record does not exist (a site not created yet, or a wrong id).
 pub const NOT_ON_CHAIN: &str = "the site is not on the chain";
 
-/// The bytes of this program's shard in account `id`. Empty when the account holds no record.
+/// The bytes of this program's actor state in account `id`. Empty when the account holds no record.
 pub fn get_account(rpc: &dyn Rpc, program: &AccountId, id: &AccountId) -> Result<Vec<u8>, String> {
     shard_of(&rpc.call("getAccount", json!([b58(id)]))?, program)
 }
 
-/// The native token keeps every balance in the shard of this program id (LEZ v0.3.1 `native_token`): 16 bytes,
-/// little endian, empty for zero. Seen on the real testnet.
+/// The native token keeps every balance in the actor state of this program id (LEZ v0.4.1
+/// `NATIVE_TOKEN_PROGRAM_ID`, all zero): 16 bytes, little endian, empty for zero.
 pub const NATIVE_PROGRAM: AccountId = [0; 32];
 /// One lepta is a billionth of a LEZ.
 pub const LEPTA_PER_LEZ: u128 = 1_000_000_000;
-/// The least balance that a write needs. The sequencer holds `gas_limit * 8 + tx bytes * 8` before it runs the
-/// call and keeps all of it when the call fails: 4,006,680 lepta at gas_limit 500,000 for a small call, and
-/// 4,036,776 for the biggest one (an `approve_batch` of 10, 4,597 bytes). The rest of the 4.5 M is a margin for a
-/// rise of the base fee, which was at its minimum (8) in every measurement.
+
+// ---- Fees: the one place to change them. ----
+// TODO(remeasure on local v0.4.1 sequencer): every number below was measured on LEZ v0.3.1 (a small call 4,006,680
+// lepta, the biggest, an `approve_batch` of 10, 4,597 bytes, 4,036,776). LEZ v0.4.1 prices a public transaction
+// by `max_fee` and a reserve: admission holds `gas_limit * base_fee_exec + wire_bytes * base_fee_stor` from the
+// payer at the head base fees (`getFeeState`: 8 and 8 on the testnet, the next block 8 to 9), charges what the call
+// used, and refunds the rest, so a failed call may cost less than the reserve. The actor-model calls run more
+// messages and declare more actors (more wire bytes) than the v0.3.1 ones, so the gas and the byte counts may
+// rise. Measure with the wallet's dry run (`reserve_at_head`, `cycles`, `wire_bytes`) on a local sequencer, then
+// set `GAS_LIMIT`, `FLOOR_LEPTA` and `LOW_LEPTA` here.
+
+/// The execution gas limit that a write declares (v0.3.1 value). The wallet's own default is the block cap
+/// (10,000,000), which would hold 80 M lepta: the app declares this instead (with the wallet crate's `max_fee_for`).
+pub const GAS_LIMIT: u64 = 500_000;
+/// The least balance that a write needs: the reserve of the biggest call at `GAS_LIMIT`, with a margin for a
+/// rise of the base fee (v0.3.1: 4,036,776 of it).
 pub const FLOOR_LEPTA: u128 = 4_500_000;
-/// A normal write costs 0.5 to 1.4 M lepta (a batch of 10 up to 3.4 M). Below the floor plus three of the dear
-/// ones, fewer than three more writes fit, and the UI warns.
+/// A normal write costs 0.5 to 1.4 M lepta (a batch of 10 up to 3.4 M, v0.3.1). Below the floor plus three of the
+/// dear ones, fewer than three more writes fit, and the UI warns.
 pub const LOW_LEPTA: u128 = FLOOR_LEPTA + 3 * 1_400_000;
 
 /// The native balance of `account` in lepta. An account that the chain does not know holds 0.
@@ -130,8 +189,10 @@ pub fn read_roster(
     Ok((roster, block))
 }
 
-/// The chain time in ms. The clock account `CLOCK_01` keeps the block id and the timestamp (8 bytes
-/// little endian each) in the shard of the clock program. A write claims `claim_ms`, not this time.
+/// The chain time in ms. The clock account (`writes::CLOCK_ACCOUNT`) keeps the block id and the timestamp (8 bytes
+/// little endian each) in the actor state of the clock program. An RPC read can see it (`getAccount`); a program
+/// can only ask the clock by message, and the guest checks the claim that way. A write claims `claim_ms`, not
+/// this time.
 pub fn clock_ms(rpc: &dyn Rpc) -> Result<u64, String> {
     let data = get_account(rpc, &crate::writes::clock_program(), &crate::writes::CLOCK_ACCOUNT)?;
     let t = data.get(8..16).ok_or("the clock account holds no time")?;
@@ -142,6 +203,9 @@ pub fn clock_ms(rpc: &dyn Rpc) -> Result<u64, String> {
 /// ahead of the clock it sees (`ClockBehind`) and one that is more than 900_000 ms behind (`ClockStale`).
 /// A tx in block N sees the clock of block N-1, and the RPC can show a block that the sequencer later
 /// replaces (it did once: the read was 60_000 ms ahead and a paid write was lost). 120_000 covers that.
+/// LEZ v0.4: the guest asks the clock by message and panics with `clock: <RuleError>` (`ClockBehind`, `ClockStale`,
+/// `ClockNotSet`): the transaction reverts and the fee is still charged (the wallet's dry run reports it as
+/// `revert_reason`). The margin is what prevents that; there is no other mapping of these errors in this crate.
 pub const CLAIM_MARGIN_MS: u64 = 120_000;
 
 /// The `now_ms` claim of a write, from the clock that was just read.
@@ -432,8 +496,8 @@ mod tests {
                 "getLastBlockId" => self.block.lock().unwrap().map(|b| format!(r#"{{"jsonrpc":"2.0","id":1,"result":{b}}}"#)).ok_or("offline".into()),
                 "getAccount" => {
                     let id = params[0].as_str().unwrap();
-                    // An account the chain does not know answers with no shards.
-                    Ok(self.accounts.lock().unwrap().get(id).cloned().unwrap_or_else(|| r#"{"jsonrpc":"2.0","id":1,"result":{"nonce":0,"data":{"shards":{}}}}"#.into()))
+                    // An account the chain does not know answers with no actor states.
+                    Ok(self.accounts.lock().unwrap().get(id).cloned().unwrap_or_else(|| r#"{"jsonrpc":"2.0","id":1,"result":{"nonce":0,"data":{"actor_states":{}}}}"#.into()))
                 }
                 _ => Err("no such method".into()),
             }
@@ -486,9 +550,49 @@ mod tests {
         assert_eq!([lez(0), lez(4_500_000), lez(1_000_000_000), lez(12_345_678_900)], ["0", "0.0045", "1", "12.3456789"]);
         let f = fake();
         assert_eq!(balance(&f, &acct(2)), Ok(0), "an unknown account holds nothing");
-        let body = |b: u128| format!(r#"{{"result":{{"nonce":0,"data":{{"shards":{{"11111111111111111111111111111111":{:?}}}}}}}}}"#, b.to_le_bytes().to_vec());
+        let body = |b: u128| format!(r#"{{"result":{{"nonce":0,"data":{{"actor_states":{{"11111111111111111111111111111111":{:?}}}}}}}}}"#, b.to_le_bytes().to_vec());
         f.accounts.lock().unwrap().insert(b58(&acct(2)), body(11_434_640));
         assert_eq!(balance(&f, &acct(2)), Ok(11_434_640));
+    }
+
+    /// Answers every call with one text.
+    struct Canned(&'static str);
+    impl Rpc for Canned {
+        fn call(&self, _: &str, _: Value) -> Result<String, String> {
+            Ok(self.0.into())
+        }
+    }
+
+    const ZONE: &str = "52a0e23142834d7fd34215a14622015982d3c0b2e5c0252a74addf9bb6671bcb";
+
+    #[test]
+    fn the_zone_is_read_and_checked_against_the_pinned_one() {
+        let live = Canned(r#"{"jsonrpc":"2.0","id":1,"result":"52a0e23142834d7fd34215a14622015982d3c0b2e5c0252a74addf9bb6671bcb"}"#);
+        let pinned: [u8; 32] = hex::decode(ZONE).unwrap().try_into().unwrap();
+        assert_eq!(zone_id(&live), Ok(pinned));
+        assert_eq!(check_zone(&live, &pinned), Ok(()));
+        let e = check_zone(&live, &[1; 32]).unwrap_err();
+        assert_eq!(e, ZoneMismatch::Different { expected: [1; 32], found: pinned });
+        assert!(e.to_string().contains(ZONE) && e.to_string().contains("0101"), "{e}");
+        for bad in [r#"{"result":"abcd"}"#, r#"{"result":7}"#, r#"{"error":{"code":-32601,"message":"no"}}"#, "nope"] {
+            assert!(zone_id(&Canned(bad)).is_err(), "{bad}");
+            assert!(matches!(check_zone(&Canned(bad), &pinned), Err(ZoneMismatch::Unreadable(_))), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_clock_is_read_from_the_clock_actor_state() {
+        // The live testnet's clock account: borsh `ClockAccountData { block_id: 12654, timestamp }`.
+        let ts: u64 = 1_781_218_000_101;
+        let rec = [&12654u64.to_le_bytes()[..], &ts.to_le_bytes()].concat();
+        let f = fake();
+        f.accounts.lock().unwrap().insert(
+            b58(&crate::writes::CLOCK_ACCOUNT),
+            json!({"result": {"nonce": 0, "data": {"actor_states": {b58(&crate::writes::clock_program()): rec}}}}).to_string(),
+        );
+        assert_eq!(clock_ms(&f), Ok(ts));
+        assert_eq!(claim_ms(&f), Ok(ts - CLAIM_MARGIN_MS));
+        assert!(clock_ms(&Canned(r#"{"jsonrpc":"2.0","id":1,"result":null}"#)).is_err(), "no clock account");
     }
 
     #[test]
@@ -497,7 +601,7 @@ mod tests {
         assert_eq!(c.lock().unwrap().balance, None);
         refresh(&c, &f);
         assert_eq!(c.lock().unwrap().balance, Some(0));
-        f.accounts.lock().unwrap().insert(b58(&acct(2)), r#"{"result":{"nonce":0,"data":{"shards":{"11111111111111111111111111111111":[1,0]}}}}"#.into());
+        f.accounts.lock().unwrap().insert(b58(&acct(2)), r#"{"result":{"nonce":0,"data":{"actor_states":{"11111111111111111111111111111111":[1,0]}}}}"#.into());
         refresh(&c, &f); // two bytes: not a balance
         assert_eq!(c.lock().unwrap().balance, Some(0), "the last good value stays");
     }
@@ -535,7 +639,7 @@ mod tests {
         let at = b58(&member_pda(&p, &site_id(), &acct(n)));
         let mut m = crate::chain::decode_member(&shard_of(&f.accounts.lock().unwrap()[&at], &p).unwrap()).unwrap();
         change(&mut m);
-        let json = format!(r#"{{"jsonrpc":"2.0","id":1,"result":{{"nonce":0,"data":{{"shards":{{"{}":{:?}}}}}}}}}"#, b58(&p), m.encode());
+        let json = format!(r#"{{"jsonrpc":"2.0","id":1,"result":{{"nonce":0,"data":{{"actor_states":{{"{}":{:?}}}}}}}}}"#, b58(&p), m.encode());
         f.accounts.lock().unwrap().insert(at, json);
     }
 
@@ -581,7 +685,7 @@ mod tests {
         }
         *f.block.lock().unwrap() = Some(105);
         let t2 = b58(&member_pda(&program(), &site_id(), &acct(2)));
-        f.accounts.lock().unwrap().insert(t2, r#"{"result":{"data":{"shards":{"Gs1EWbwJKSBGRBiR7xasYtkrfCyUGJ52Vx4ASsDLooVK":[1,2,3]}}}}"#.into());
+        f.accounts.lock().unwrap().insert(t2, r#"{"result":{"data":{"actor_states":{"Gs1EWbwJKSBGRBiR7xasYtkrfCyUGJ52Vx4ASsDLooVK":[1,2,3]}}}}"#.into());
         refresh(&c, &f);
         let g = c.lock().unwrap();
         assert!(!g.ok && g.error.as_deref().is_some_and(|e| e.contains("Member")));

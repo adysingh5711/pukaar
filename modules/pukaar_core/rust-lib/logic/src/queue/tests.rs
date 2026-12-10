@@ -54,7 +54,7 @@ impl Rpc for FakeRpc {
                     Some((p, bytes)) => Value::Object([(b58(p), json!(bytes))].into_iter().collect()),
                     None => json!({}),
                 };
-                Ok(json!({ "result": { "nonce": 0, "data": { "shards": shards } } }).to_string())
+                Ok(json!({ "result": { "nonce": 0, "data": { "actor_states": shards } } }).to_string())
             }
             _ => Err("no such method".into()),
         }
@@ -913,15 +913,15 @@ fn a_clock_that_goes_backwards_gives_a_lower_claim_and_the_wall_clock_does_not_c
 
 #[test]
 fn the_margin_claim_passes_the_rules_and_the_old_claim_does_not() {
-    use pukaar_sites_rules::{apply_effect, Actor, CLOCK_TOLERANCE_MS, Effect, MemberStatus, Role, RuleError};
+    use pukaar_sites_rules::{apply_effect, check_clock, Actor, CLOCK_TOLERANCE_MS, Effect, MemberStatus, Role, RuleError};
     let w = World::new();
-    let shard = |ts: u64| [&[0u8; 8][..], &ts.to_le_bytes()].concat();
     // The chain clock that the program sees is `block`. The RPC showed a block 60_000 ms ahead of it
     // (the lost write): the old claim was that read, the new claim is that read minus the margin.
     let block = CLOCK_NOW;
     let read = block + 60_000;
-    assert_eq!(apply_effect(&Effect::ClockIs(read), &shard(block)), Err(RuleError::ClockBehind), "the old claim");
-    assert_eq!(apply_effect(&Effect::ClockIs(claim_of(read)), &shard(block)), Ok(None));
+    // The clock's reply carries `block`; the guest runs `check_clock(reply, claim)` on it.
+    assert_eq!(check_clock(block, read), Err(RuleError::ClockBehind), "the old claim");
+    assert_eq!(check_clock(block, claim_of(read)), Ok(()));
     const { assert!(CLAIM_MARGIN_MS + 60_000 < CLOCK_TOLERANCE_MS, "the claim is never stale for a fresh read") };
     // A revoke of an Admin by a super admin, where the Admin was granted after the claim: no rule compares
     // the claim to the grant time, so the lower claim is accepted.

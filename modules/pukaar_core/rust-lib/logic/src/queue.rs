@@ -267,11 +267,11 @@ impl Intent {
                 items.is_empty()
             }
             Revoke { items } => {
-                items.retain(|i| !m(&i.user).is_some_and(|x| x.revoked.is_some()));
+                items.retain(|i| m(&i.user).is_none_or(|x| x.revoked.is_none()));
                 items.is_empty()
             }
             SetProfile { items } => {
-                items.retain(|i| !m(&i.user).is_some_and(|x| x.profile_version >= i.prof.version));
+                items.retain(|i| m(&i.user).is_none_or(|x| x.profile_version < i.prof.version));
                 items.is_empty()
             }
             StaffName { user, version, .. } => m(user).is_some_and(|x| x.profile_version >= *version),
