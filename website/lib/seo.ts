@@ -21,15 +21,16 @@ const id = {
 const ref = (key: keyof typeof id) => ({ "@id": id[key] });
 
 // Canonical, Open Graph and Twitter tags for one page. The image comes from app/opengraph-image.tsx.
-export function pageMeta({ title, description, path }: { title: string; description: string; path: string }): Metadata {
+// ownImage: the route has its own opengraph-image and twitter-image files, so no shared image is set here.
+export function pageMeta({ title, description, path, ownImage = false }: { title: string; description: string; path: string; ownImage?: boolean }): Metadata {
   return {
     title,
     description,
     alternates: { canonical: path },
     // Explicit and snippet-eligible: no nosnippet, no max-snippet:0.
     robots: { index: true, follow: true, "max-image-preview": "large", "max-snippet": -1 },
-    openGraph: { type: "website", url: path, siteName: site.name, locale: "en_US", title, description, images: [{ url: "/opengraph-image", width: 1200, height: 630, alt: title }] },
-    twitter: { card: "summary_large_image", title, description, images: ["/twitter-image"] },
+    openGraph: { type: "website", url: path, siteName: site.name, locale: "en_US", title, description, ...(!ownImage && { images: [{ url: "/opengraph-image", width: 1200, height: 630, alt: title }] }) },
+    twitter: { card: "summary_large_image", title, description, ...(!ownImage && { images: ["/twitter-image"] }) },
   };
 }
 

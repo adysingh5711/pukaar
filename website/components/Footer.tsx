@@ -1,8 +1,12 @@
 import Image from "next/image";
 import Link from "next/link";
 import { footer, links, site } from "@/lib/content";
+import { lastModified } from "@/lib/seo";
 import { GithubIcon, StarIcon } from "./GithubIcon";
 import { Button } from "./Button";
+
+// The same date as dateModified in the JSON-LD, so the visible date and the structured data agree.
+const updated = new Date(lastModified).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 
 const legal = [
   { href: "/privacy", label: "Privacy" },
@@ -39,6 +43,7 @@ export function Footer() {
             ))}
           </nav>
           <p className="max-w-md font-mono text-xs leading-relaxed text-bronze lg:text-right">{footer.line}</p>
+          <p className="font-mono text-xs text-dim">Page updated <time dateTime={lastModified}>{updated}</time></p>
         </div>
       </div>
     </footer>

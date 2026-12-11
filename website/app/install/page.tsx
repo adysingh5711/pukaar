@@ -18,7 +18,7 @@ import {
   installWays,
 } from "@/lib/install";
 
-export const metadata: Metadata = pageMeta(installPage);
+export const metadata: Metadata = pageMeta({ ...installPage, ownImage: true });
 
 const section = "border-t border-line !py-16 md:!py-24";
 const link = "text-ink underline underline-offset-4 hover:text-signal";

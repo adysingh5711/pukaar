@@ -10,6 +10,7 @@ export const metadata: Metadata = pageMeta({
   description:
     "What the Pukaar website and the Pukaar app do with your data. The website counts visits without cookies. The app keeps its data on member devices.",
   path: routes.privacy,
+  ownImage: true,
 });
 
 export default function PrivacyPage() {
