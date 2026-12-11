@@ -3,11 +3,12 @@ import Link from "next/link";
 import { LegalPage } from "@/components/LegalPage";
 import { links, routes } from "@/lib/content";
 import { pageMeta } from "@/lib/seo";
+import { gaId } from "@/lib/site-url";
 
 export const metadata: Metadata = pageMeta({
   title: "Privacy policy",
   description:
-    "What the Pukaar website and the Pukaar app do with your data. The website sets no cookies and runs no analytics. The app keeps its data on member devices.",
+    "What the Pukaar website and the Pukaar app do with your data. The website counts visits without cookies. The app keeps its data on member devices.",
   path: routes.privacy,
 });
 
@@ -26,9 +27,13 @@ export default function PrivacyPage() {
       <h2>This website</h2>
       <p>The website is a plain information site. It has no accounts, no forms and no comments. It collects this much and no more:</p>
       <ul>
-        <li>It sets no cookies and stores nothing in your browser.</li>
-        <li>It runs no analytics, no advertising and no tracking scripts.</li>
-        <li>It has no third-party embeds. Every image and script comes from this site.</li>
+        {gaId ? (
+          <li>It sets no cookies of its own. Google Analytics is on and does set cookies. See the section on Google Analytics below.</li>
+        ) : (
+          <li>It sets no cookies and stores nothing in your browser.</li>
+        )}
+        <li>It runs no advertising. The only measuring tools are the ones named in the next sections.</li>
+        <li>It has no third-party embeds.{gaId ? " Every image comes from this site." : " Every image and script comes from this site."}</li>
         <li>
           Fonts come from this site as well. The build downloads them from Google Fonts once and then serves them itself. Your browser never contacts Google for them.
         </li>
@@ -39,6 +44,22 @@ export default function PrivacyPage() {
         <a href="https://vercel.com">Vercel</a> hosts the website at pukaar-logos.vercel.app. Vercel handles standard request data when you load a page. That includes your IP address, your browser user agent, the page you asked for and the time. The site code does not read or store this data. Read the{" "}
         <a href="https://vercel.com/legal/privacy-policy">Vercel privacy policy</a> to learn how Vercel treats it.
       </p>
+
+      <h2>Page views and page speed</h2>
+      <p>
+        We use Vercel Web Analytics and Vercel Speed Insights. Web Analytics counts page views. It shows which pages people read and which sites send them here. Speed Insights measures how fast pages load. Neither tool uses cookies. Neither tool follows you from site to site. We see totals and not individual people. Read how Vercel handles the data for{" "}
+        <a href="https://vercel.com/docs/analytics/privacy-policy">Web Analytics</a> and{" "}
+        <a href="https://vercel.com/docs/speed-insights/privacy-policy">Speed Insights</a>.
+      </p>
+      {gaId && (
+        <>
+          <h2>Google Analytics</h2>
+          <p>
+            This website also uses Google Analytics to count visits. Google Analytics sets cookies in your browser. It sends your IP address, your device details and the pages you read to Google. We use the results only to see which pages help people. You can stop it by blocking cookies or by using a browser add-on that blocks Google Analytics. Read the{" "}
+            <a href="https://policies.google.com/privacy">Google privacy policy</a>.
+          </p>
+        </>
+      )}
 
       <h2>Links to other sites</h2>
       <p>

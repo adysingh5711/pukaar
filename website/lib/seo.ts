@@ -5,7 +5,8 @@ import { faq, links, site } from "./content";
 import { installPage, installWays, plain, type InstallStep } from "./install";
 import { siteUrl } from "./site-url";
 
-// Bump this when page content changes. Used by sitemap.xml and dateModified.
+// Bump this by hand to today's date (YYYY-MM-DD) in the same commit that changes page content people read.
+// Do not bump it for code-only changes: sitemap lastmod and dateModified stay honest that way. Used by sitemap.xml and dateModified.
 export const lastModified = "2026-12-11";
 
 const origin = siteUrl.replace(/\/$/, "");
@@ -13,6 +14,7 @@ const origin = siteUrl.replace(/\/$/, "");
 export const abs = (path: string) => (path === "/" ? origin : origin + path);
 
 const id = {
+  org: `${origin}/#organization`,
   website: `${origin}/#website`,
   app: `${origin}/#software`,
 };
@@ -39,6 +41,15 @@ const descriptor =
 export const siteGraph = {
   "@context": "https://schema.org",
   "@graph": [
+    // The footer shows the name, the logo and the GitHub link, so these facts are visible on every page.
+    {
+      "@type": "Organization",
+      "@id": id.org,
+      name: site.name,
+      url: abs("/"),
+      logo: abs("/brand/pukaar-logo-color.svg"),
+      sameAs: [links.repo],
+    },
     {
       "@type": "WebSite",
       "@id": id.website,
@@ -46,6 +57,7 @@ export const siteGraph = {
       name: site.name,
       description: site.description,
       inLanguage: "en",
+      publisher: ref("org"),
     },
     {
       "@type": "SoftwareApplication",
@@ -62,6 +74,7 @@ export const siteGraph = {
       license: ["https://opensource.org/license/mit", "https://www.apache.org/licenses/LICENSE-2.0"],
       offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
       sameAs: [links.repo],
+      publisher: ref("org"),
     },
   ],
 };
@@ -93,7 +106,8 @@ const breadcrumb = (path: string, label: string) => ({
   "@type": "BreadcrumbList",
   "@id": `${abs(path)}#breadcrumb`,
   itemListElement: [
-    { "@type": "ListItem", position: 1, name: site.name, item: abs("/") },
+    // "Home" is the visible first crumb on the page (app/install/page.tsx). Keep the two in step.
+    { "@type": "ListItem", position: 1, name: "Home", item: abs("/") },
     { "@type": "ListItem", position: 2, name: label, item: abs(path) },
   ],
 });

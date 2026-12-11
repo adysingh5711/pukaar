@@ -284,7 +284,7 @@ export default function Home() {
               <Reveal key={f.q} i={n % 4}>
                 <details className="group border-t border-line">
                   <summary className="flex cursor-pointer list-none items-center justify-between gap-6 py-6 font-serif text-2xl transition-colors hover:text-signal sm:text-3xl">
-                    {f.q}
+                    <h3>{f.q}</h3>
                     <span aria-hidden className="plus font-sans text-2xl font-light text-dim">+</span>
                   </summary>
                   <p className="max-w-2xl pb-7 text-lg leading-relaxed text-dim">
