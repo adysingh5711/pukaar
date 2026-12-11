@@ -292,7 +292,8 @@ Window {
         var out = []
         states.forEach(function (s) {
             widths.forEach(function (w) {
-                (s === "none" ? ["first-run"] : pages).forEach(function (p) { out.push({ state: s, width: w, page: p }) })
+                if (s === "none") ["welcome", "create", "restore"].forEach(function (f) { out.push({ state: s, width: w, page: "first-run", firstRun: f, tag: f }) })
+                else pages.forEach(function (p) { out.push({ state: s, width: w, page: p }) })
             })
         })
         superJobs.forEach(function (r) {
@@ -350,6 +351,7 @@ Window {
         }
         width = j.width
         v.closeIssue()
+        v.firstRunView = j.firstRun || "welcome"
         var pane = ["issue", "issue-new"].indexOf(j.page)   // the pane on a claimed fix (a removed member's report with `former`), and on a new report (More)
         if (pane >= 0) { v.openPage("board"); v.openIssue(logos.issues[pane ? 0 : j.former ? 1 : 3].id) }
         else if (j.who) v.showMember(logos.keys[j.who])

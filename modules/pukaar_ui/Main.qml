@@ -48,6 +48,9 @@ Item {
     }
     property bool busy: false            // a call is running: every action button waits (no double submit)
     readonly property bool inSite: !!(me && me.site)
+    property string firstRunView: "welcome"   // not in a site: "welcome" (join), "create" or "restore"
+    onFirstRunViewChanged: firstRun.ScrollBar.vertical.position = 0
+    onInSiteChanged: if (inSite) firstRunView = "welcome"   // out of a site again later: back to the welcome
     readonly property bool staff: me.role === "Steward" || me.role === "Admin"
     readonly property bool approved: !!me.role      // a pending key has no role yet; the core rejects its reports
     // Our role was revoked, and we have not asked to join again (a new profile puts us back in pending).
@@ -204,7 +207,7 @@ Item {
     property bool overlayOpen: false
     onOverlayChanged: overlayOpen = false
     readonly property bool sidebarOpen: overlay ? overlayOpen : prefs.sidebar !== "" ? prefs.sidebar === "expanded" : width >= 1100
-    readonly property int sidebarWidth: 2 * gaps.inset + (sidebarOpen && !overlay ? gaps.sidebar : gaps.rail)     // what the content gives up: the floating panel and its gaps
+    readonly property int sidebarWidth: !inSite ? gaps.inset : 2 * gaps.inset +(sidebarOpen && !overlay ? gaps.sidebar : gaps.rail)     // what the content gives up: the floating panel and its gaps
     function toggleSidebar() { if (overlay) overlayOpen = !overlayOpen; else prefs.sidebar = sidebarOpen ? "collapsed" : "expanded" }
     function openPage(name) { page = name; overlayOpen = false }
     // A place code's link: that place in History. Narrow, the pane covers the page, so it closes.
@@ -260,7 +263,14 @@ Item {
         reported: "#f0cf65", progress: "#6cb8ff", awaiting: "#b9a2ff", resolved: "#6fe0a8", closed: "#98a4bd", danger: "#ff7a8a",
         shadow: "#80000000", scrim: "#66000000"
     })
-    readonly property var t: dark ? darkTokens : lightTokens
+    // First run (not in a site): the website's dark palette in either theme, as the courtyard photo needs it.
+    readonly property var welcomeTokens: tokensOf({
+        bg: "#0a0c0b", bg2: "#0a0c0b", s1: "#121513", s2: "#181b19", s3: "#232724", border: "#24ecece4",
+        t1: "#ecece4", t2: "#a3a49c", t3: "#7d7f78", accent: "#ff6700", fill: "#ff6700", ink: "#0a0c0b",
+        reported: "#f0cf65", progress: "#6cb8ff", awaiting: "#b9a2ff", resolved: "#5fd39a", closed: "#98a4bd", danger: "#ff7a8a",
+        shadow: "#80000000", scrim: "#66000000"
+    })
+    readonly property var t: !inSite ? welcomeTokens : dark ? darkTokens : lightTokens
     // Corner radii: panel = a floating panel, card = a card or row, nav = a sidebar row, ctl = a button or field,
     // chip = a status chip, tag = a role tag or tooltip, box = a checkbox.
     readonly property var radii: ({ panel: 20, card: 14, nav: 12, ctl: 10, chip: 9, tag: 7, box: 6 })
@@ -292,8 +302,8 @@ Item {
     FontMetrics { id: systemFont }       // default font = the application's
     // Hindi in user text needs no code here: Qt falls back per glyph to any system Devanagari font
     // (Kohinoor on macOS, Noto Sans Devanagari / Lohit on Linux). A kiosk with none installed needs
-    // the fonts-noto-core package: the module builder ships only Main.qml and the icon, so a font
-    // file cannot travel inside the .lgx.
+    // the fonts-noto-core package.
+    FontLoader { id: serifFont; source: "src/fonts/InstrumentSerif-Regular.ttf" }   // the first-run headlines (the website's serif)
     readonly property real baseSize: systemFont.font.pointSize > 0 ? systemFont.font.pointSize : 10
     readonly property real smallSize: baseSize * 13 / 14      // meta text: 13 px when the body is 14
     readonly property real titleSize: baseSize * 1.6
@@ -927,7 +937,7 @@ Item {
         property color edge: off ? root.t.bd : root.t.ctlBd
         implicitHeight: 36                 // the minimum touch target of every control
         color: fill
-        radius: root.radii.ctl
+        radius: root.inSite ? root.radii.ctl : Math.min(22, height / 2)   // first run: the website's pills
         border.width: ring ? 2 : 1
         border.color: ring ? root.t.focus : edge
         Behavior on color { EasedColor {} }
@@ -2492,42 +2502,46 @@ Item {
         }
     }
 
-    // The first-run "how it works" strip: four numbered cards (s2, no outline), two per row when the content is under 700 px.
-    component HowItWorks: GridLayout {
-        columns: root.width - root.sidebarWidth < 700 ? 2 : 4
-        columnSpacing: root.gaps.gutter; rowSpacing: root.gaps.gutter
+    // First run: a headline in the website's serif, its `signal` part in the signal orange and never split (on a line of its own with `breakLine`).
+    component SerifHead: Label {
+        property string plain
+        property string signal
+        property bool breakLine: false
+        property int size: 60             // mockup px; smaller on a narrow window
         Layout.fillWidth: true
-        Layout.bottomMargin: 4
-        uniformCellWidths: true
-        Accessible.name: "How it works"
-        Repeater {
-            model: [
-                { n: "1", title: "Report", text: "Say what is wrong and where." },
-                { n: "2", title: "Seen", text: "A steward acknowledges it." },
-                { n: "3", title: "Fixed?", text: "A steward says what was done." },
-                { n: "4", title: "You confirm", text: "Only then is it resolved." }
-            ]
-            delegate: Rectangle {
-                id: step
-                required property var modelData
-                Layout.fillWidth: true; Layout.fillHeight: true
-                implicitHeight: stepCol.implicitHeight + 2 * root.gaps.pad
-                radius: root.radii.card; color: root.t.card
-                ColumnLayout {
-                    id: stepCol
-                    anchors { fill: parent; margins: root.gaps.pad }
-                    spacing: 2
-                    Rectangle {
-                        Layout.bottomMargin: 6
-                        implicitWidth: 28; implicitHeight: 28; radius: 14; color: root.t.accentBg
-                        Label { anchors.centerIn: parent; text: step.modelData.n; color: root.t.accent; font.pointSize: root.sizes.small; font.weight: Font.DemiBold }
-                    }
-                    Label { Layout.fillWidth: true; text: step.modelData.title; wrapMode: Text.Wrap; font.pointSize: root.sizes.lead; font.weight: Font.DemiBold }
-                    Label { Layout.fillWidth: true; text: step.modelData.text; wrapMode: Text.Wrap; color: root.t.muted; font.pointSize: root.sizes.small }
-                    Item { Layout.fillHeight: true }
-                }
+        wrapMode: Text.Wrap; textFormat: Text.StyledText
+        lineHeightMode: Text.FixedHeight; lineHeight: fontInfo.pixelSize * 0.95   // the mockups' .95 em: the font's own is far looser
+        text: root.esc(plain) + (breakLine ? "<br>" : " ") + "<font color='" + root.t.accent + "'>" + root.esc(signal).replace(/ /g, "&nbsp;") + "</font>"
+        font.family: serifFont.font.family; font.pointSize: root.px(size); font.letterSpacing: -0.02 * size
+        Accessible.role: Accessible.Heading; Accessible.name: plain + " " + signal
+    }
+    // First run: a link to another first-run view ("Start a new site →" with a muted `sub`, or "← Back to Come in").
+    // Keyboard focus moves to `focusTo` in the view it opens.
+    component FirstRunLink: AbstractButton {
+        id: frl
+        property string to
+        property Item focusTo
+        property string sub
+        readonly property bool back: to === "welcome"
+        padding: 0
+        hoverEnabled: true
+        focusPolicy: Qt.StrongFocus
+        HoverHandler { cursorShape: Qt.PointingHandCursor }
+        Accessible.description: sub
+        Keys.onReturnPressed: clicked()
+        Keys.onEnterPressed: clicked()
+        onClicked: { root.firstRunView = to; focusTo.forceActiveFocus() }
+        contentItem: ColumnLayout {
+            spacing: 2
+            Label {
+                textFormat: Text.StyledText
+                text: frl.back ? "← " + root.esc(frl.text) : root.esc(frl.text) + " <font color='" + root.t.accent + "'>→</font>"
+                color: frl.back && !frl.hovered ? root.t.muted : root.t.fg
+                font.pointSize: frl.back ? root.sizes.small : root.sizes.body; font.weight: frl.back ? Font.Normal : Font.Medium
             }
+            Label { visible: frl.sub !== ""; Layout.fillWidth: true; wrapMode: Text.Wrap; text: frl.sub; color: root.t.muted; font.pointSize: root.sizes.small }
         }
+        background: Rectangle { anchors { fill: parent; margins: -4 } radius: 6; color: "transparent"; border.width: frl.visualFocus ? 2 : 0; border.color: root.t.focus }
     }
 
     // One numbered step (Harbor's .flow li and .stp): a round number on s3, a title, then the step's own content. `across` puts
@@ -2937,12 +2951,43 @@ Item {
         anchors.fill: parent
         gradient: Gradient { GradientStop { position: 0; color: root.t.page } GradientStop { position: 1; color: root.t.page2 } }
     }
+    Item {   // first run: the courtyard at dusk, full bleed and right-anchored, under the mockups' dark wash (design/mockup-explorations/09-welcome-variants, 1a)
+        id: courtyard
+        visible: !root.inSite
+        anchors.fill: parent
+        // The left wash, darker behind the long create form: [position, alpha] pairs.
+        readonly property var stops: root.firstRunView === "create" ? [[0, 0.95], [0.52, 0.9], [0.74, 0.55], [1, 0.25]]
+            : root.firstRunView === "restore" ? [[0, 0.9], [0.42, 0.78], [0.64, 0], [1, 0]] : [[0, 0.86], [0.4, 0.7], [0.6, 0], [1, 0]]
+        Image {
+            anchors.fill: parent
+            source: "src/images/courtyard-dusk-young.jpg"
+            fillMode: Image.PreserveAspectCrop; horizontalAlignment: Image.AlignRight
+            opacity: root.narrow ? 0.3 : 1   // narrow: the text runs across the photo, so it recedes
+            asynchronous: true
+        }
+        Rectangle {
+            anchors.fill: parent
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: courtyard.stops[0][0]; color: root.fade(root.t.page, courtyard.stops[0][1]) }
+                GradientStop { position: courtyard.stops[1][0]; color: root.fade(root.t.page, courtyard.stops[1][1]) }
+                GradientStop { position: courtyard.stops[2][0]; color: root.fade(root.t.page, courtyard.stops[2][1]) }
+                GradientStop { position: courtyard.stops[3][0]; color: root.fade(root.t.page, courtyard.stops[3][1]) }
+            }
+        }
+        Rectangle {   // the floor, darkened under the links
+            visible: root.firstRunView !== "create"
+            anchors.bottom: parent.bottom; width: parent.width; height: parent.height * 0.22
+            gradient: Gradient { GradientStop { position: 0; color: root.fade(root.t.page, 0) } GradientStop { position: 1; color: root.fade(root.t.page, 0.7) } }
+        }
+    }
 
     // ---------- sidebar: a floating rounded panel (Harbor's .sidebar); the rail below 1100 px ----------
     function navCurrent(e) { return page === e.page || (e.page === "people" && page === "member") }
     Rectangle {
         id: sidebar
         z: 5
+        visible: root.inSite   // first run is full bleed, its own brand mark top left
         readonly property bool open: root.sidebarOpen
         readonly property string siteName: !root.inSite ? "not in a site yet" : root.info.name || "Waiting for site data…"
         x: root.gaps.inset; y: root.gaps.inset
@@ -3351,251 +3396,349 @@ Item {
             onActivated: root.run("skip_history_sync", [])
         }
 
-        // ---------- first run: join, create or restore ----------
-        TabPage {
+        // ---------- first run: join (the welcome), create or restore, over the courtyard photo ----------
+        ScrollView {
+            id: firstRun
             visible: !root.inSite
             Layout.fillWidth: true
             Layout.fillHeight: true
-            gap: root.gaps.gutter
-            PageHead { title: "Report a problem, and see it fixed."; lede: "Pukaar keeps every report until the person who raised it says it works." }
-            HowItWorks {}
-            CollapsibleSection {
-                title: "Join a site"
-                open: true; panel: true; pad: 20
-                LabelledField {
-                    id: joinField
-                    label: "Site id"; sub: "(shown on the kiosk)"
-                    placeholder: "64 hex characters, e.g. 45f1dbbf…a050"
-                    large: true; mono: true
-                    buttonText: "Join"; buttonKind: "primary"
-                    onSubmitted: root.run("site_join", [joinField.text])
-                }
-                Help { text: "Ask a steward, or read it from the kiosk screen. Joining only sends a request to the admin. It costs no fee." }
-            }
-            CollapsibleSection {
-                title: "Create a site"; aside: "(site admin only)"
-                panel: true; pad: 20
-                Help { text: "Nothing is sent until you press Create site. Then the site goes to the chain, and that can take a minute or two. Places can be added later too, on the Places page." }
-                AccountBox {}
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 16
-                    FormRow {
-                        label: "Site name"
-                        FramedField { id: siteName; Layout.fillWidth: true; maximumLength: 500; Accessible.name: "Site name"; placeholderText: "e.g. Dhun Camp" }
+            readonly property int side: root.narrow ? 12 : 52   // 64 px from the window edge, as in the mockups
+            contentWidth: availableWidth
+            clip: true
+            Item {
+                implicitWidth: firstRun.availableWidth
+                implicitHeight: frCol.y + frCol.implicitHeight + 28
+                RowLayout {   // the mark and the word
+                    id: frBrand
+                    x: firstRun.side; y: 22
+                    spacing: 10
+                    Image {
+                        Layout.preferredWidth: 26; Layout.preferredHeight: 26
+                        source: "src/icons/pukaar.png"; sourceSize: Qt.size(52, 52); fillMode: Image.PreserveAspectFit; Accessible.ignored: true
                     }
-                    FormRow {   // staff are always named: this goes into the genesis as the admin's name
-                        label: "Your name, as residents will see it"
-                        FramedField { id: adminName; Layout.fillWidth: true; maximumLength: 500; Accessible.name: "Your name"; placeholderText: "e.g. John" }
-                    }
+                    Label { text: "Pukaar"; font.pointSize: root.px(18); font.weight: Font.Medium }
                 }
-                FormRow {
-                    label: "Categories"; sub: "(what can go wrong)"
-                    Flow {
+                ColumnLayout {   // the welcome and the restore start a sixth of the way down, the long create form just under the mark
+                    id: frCol
+                    readonly property bool atTop: root.firstRunView === "create"
+                    x: firstRun.side
+                    y: Math.max(frBrand.y + frBrand.height + (atTop ? 0 : 24), atTop ? 0 : root.height * 0.17)   // the window, not the ScrollView: its height follows its content
+                    width: Math.min(firstRun.availableWidth - 2 * firstRun.side, atTop ? 760 : 620)
+                    spacing: 0
+                    ColumnLayout {   // the welcome: most people join a site that its admin made
+                        visible: root.firstRunView === "welcome"
                         Layout.fillWidth: true
-                        spacing: 8
-                        Repeater {
-                            model: setup.categories
-                            delegate: Rectangle {   // a pill with its own remove button
-                                id: cat
-                                required property string modelData
-                                required property int index
-                                implicitWidth: catRow.implicitWidth + 12; implicitHeight: 36
-                                radius: height / 2; color: root.t.card; border.color: root.t.ctlBd
-                                RowLayout {
-                                    id: catRow
-                                    x: 12; height: parent.height; spacing: 0
-                                    Label { text: cat.modelData; textFormat: Text.PlainText }
-                                    Button {
-                                        implicitWidth: 36; implicitHeight: 34
-                                        Accessible.name: "Remove category " + cat.modelData
-                                        onClicked: setup.categories = setup.categories.filter(function (c, i) { return i !== cat.index })
-                                        background: Rectangle {
-                                            anchors.centerIn: parent; width: 30; height: 30; radius: 15
-                                            color: parent.hovered ? root.t.hover : "transparent"
-                                            border.width: parent.visualFocus ? 2 : 0; border.color: root.t.focus
+                        spacing: 0
+                        SerifHead { plain: "Come in. Your community is"; signal: "already here."; size: 92 }
+                        Note {
+                            Layout.topMargin: 22; Layout.maximumWidth: 490
+                            text: "Pukaar is where the people of a shared place speak up and follow through, together."
+                            color: root.t.muted; font.pointSize: root.px(18)
+                        }
+                        Rectangle {   // the site id: a long pill with Join inside it (Return joins too)
+                            Layout.fillWidth: true; Layout.topMargin: 40
+                            implicitHeight: 60; radius: 30
+                            color: root.fade(root.t.page, 0.82)
+                            border.width: joinField.activeFocus ? 2 : 1; border.color: joinField.activeFocus ? root.t.focus : root.t.bd
+                            RowLayout {
+                                anchors { fill: parent; margins: 7; leftMargin: 22 }
+                                spacing: 8
+                                TextField {
+                                    id: joinField
+                                    Layout.fillWidth: true
+                                    maximumLength: 500; selectByMouse: true
+                                    padding: 0; background: null
+                                    color: root.t.fg; placeholderTextColor: root.t.ph
+                                    font.family: "monospace"; font.pointSize: root.sizes.body
+                                    placeholderText: "Site ID from the kiosk, e.g. 45f1dbbf…a050"
+                                    Accessible.name: "Site id"
+                                    onAccepted: joinGo.submit()
+                                }
+                                ActionButton {
+                                    id: joinGo
+                                    Layout.fillHeight: true
+                                    leftPadding: 24; rightPadding: 24
+                                    text: "Join →"; kind: "primary"
+                                    Accessible.name: "Join the site"
+                                    onClicked: root.run("site_join", [joinField.text])
+                                }
+                            }
+                        }
+                        Note {
+                            Layout.leftMargin: 22; Layout.topMargin: 12
+                            text: "Free to join. An admin lets you in after you read them a short code."
+                            color: root.t.muted; font.pointSize: root.sizes.small
+                        }
+                        Rule { Layout.topMargin: 34 }
+                        RowLayout {   // the other two ways in
+                            Layout.fillWidth: true
+                            spacing: 24
+                            FirstRunLink {
+                                id: createLink
+                                Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.topMargin: 16
+                                text: "Start a new site"; sub: "For whoever looks after the place."
+                                to: "create"; focusTo: createBack
+                            }
+                            Rectangle { Layout.fillHeight: true; implicitWidth: 1; color: root.t.bd }
+                            FirstRunLink {
+                                id: restoreLink
+                                Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.topMargin: 16
+                                text: "Restore your identity"; sub: "From the backup on your other device."
+                                to: "restore"; focusTo: restoreBack
+                            }
+                        }
+                    }
+
+                    ColumnLayout {   // Start a new site: the site admin's form
+                        visible: root.firstRunView === "create"
+                        Layout.fillWidth: true; Layout.topMargin: 26
+                        spacing: 16
+                        FirstRunLink { id: createBack; text: "Back to Come in"; to: "welcome"; focusTo: createLink }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 12
+                            SerifHead { plain: "Start a"; signal: "new site."; size: 60 }
+                            Note {
+                                Layout.maximumWidth: 540
+                                text: "For whoever looks after the place. Name it, say what people can report and where, then put it on the chain."
+                                color: root.t.muted; font.pointSize: root.px(16)
+                            }
+                        }
+                        AccountBox {}
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 16
+                            FormRow {
+                                label: "Site name"
+                                FramedField { id: siteName; Layout.fillWidth: true; maximumLength: 500; Accessible.name: "Site name"; placeholderText: "e.g. Dhun Camp" }
+                            }
+                            FormRow {   // staff are always named: this goes into the genesis as the admin's name
+                                label: "Your name, as residents will see it"
+                                FramedField { id: adminName; Layout.fillWidth: true; maximumLength: 500; Accessible.name: "Your name"; placeholderText: "e.g. John" }
+                            }
+                        }
+                        FormRow {
+                            label: "Categories"; sub: "(what people can report)"
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Repeater {
+                                    model: setup.categories
+                                    delegate: Rectangle {   // a pill with its own remove button
+                                        id: cat
+                                        required property string modelData
+                                        required property int index
+                                        implicitWidth: catRow.implicitWidth + 12; implicitHeight: 36
+                                        radius: height / 2; color: root.t.card; border.color: root.t.ctlBd
+                                        RowLayout {
+                                            id: catRow
+                                            x: 12; height: parent.height; spacing: 0
+                                            Label { text: cat.modelData; textFormat: Text.PlainText }
+                                            Button {
+                                                implicitWidth: 36; implicitHeight: 34
+                                                Accessible.name: "Remove category " + cat.modelData
+                                                onClicked: setup.categories = setup.categories.filter(function (c, i) { return i !== cat.index })
+                                                background: Rectangle {
+                                                    anchors.centerIn: parent; width: 30; height: 30; radius: 15
+                                                    color: parent.hovered ? root.t.hover : "transparent"
+                                                    border.width: parent.visualFocus ? 2 : 0; border.color: root.t.focus
+                                                }
+                                                contentItem: Icon { name: "x"; size: 14; color: root.t.muted }
+                                            }
                                         }
-                                        contentItem: Icon { name: "x"; size: 14; color: root.t.muted }
                                     }
                                 }
                             }
                         }
-                    }
-                }
-                LabelledField {
-                    id: newCategory
-                    label: "Add a category"; compact: true
-                    placeholder: "e.g. electricity"
-                    buttonText: "Add"
-                    buttonEnabled: setup.canAddCategory
-                    onSubmitted: { setup.categories = setup.categories.concat([newCategory.text.trim()]); newCategory.text = "" }
-                }
-                FormRow {
-                    label: "Places (" + setup.places.count + ")"
-                    Help { text: "Each place has a group (for the picker), a short code people can say aloud, and a name. Codes can't change later." }
-                    Frame {   // the table: column titles, then the draft rows or an empty note
-                        Layout.fillWidth: true
-                        implicitHeight: table.implicitHeight + 2
-                        clip: true
-                        ColumnLayout {
-                            id: table
-                            x: 1; y: 1; width: parent.width - 2
-                            spacing: 0
-                            Rectangle {
-                                Layout.fillWidth: true; implicitHeight: 34; color: root.t.well
-                                Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: root.t.bd }
-                                RowLayout {   // the placeholders vanish once a row is filled, so the titles stay
-                                    anchors { fill: parent; leftMargin: 18; rightMargin: 8 }
-                                    spacing: 6
-                                    Label { Layout.preferredWidth: 170; text: "Group"; font.pointSize: root.smallSize; font.weight: Font.DemiBold; color: root.t.muted }
-                                    Label { Layout.preferredWidth: 90; text: "Code"; font.pointSize: root.smallSize; font.weight: Font.DemiBold; color: root.t.muted }
-                                    Label { Layout.fillWidth: true; text: "Name"; font.pointSize: root.smallSize; font.weight: Font.DemiBold; color: root.t.muted }
-                                    Item { implicitWidth: 36 }
+                        LabelledField {
+                            id: newCategory
+                            label: "Add a category"; compact: true
+                            placeholder: "e.g. electricity"
+                            buttonText: "Add"
+                            buttonEnabled: setup.canAddCategory
+                            onSubmitted: { setup.categories = setup.categories.concat([newCategory.text.trim()]); newCategory.text = "" }
+                        }
+                        FormRow {
+                            label: "Places (" + setup.places.count + ")"
+                            Help { text: "Each place has a group (for the picker), a short code people can say aloud, and a name. Codes can't change later." }
+                            Frame {   // the table: column titles, then the draft rows or an empty note
+                                Layout.fillWidth: true
+                                implicitHeight: table.implicitHeight + 2
+                                radius: 0   // square, so the title band meets the hairline
+                                clip: true
+                                ColumnLayout {
+                                    id: table
+                                    x: 1; y: 1; width: parent.width - 2
+                                    spacing: 0
+                                    Rectangle {
+                                        Layout.fillWidth: true; implicitHeight: 34; color: root.t.well
+                                        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: root.t.bd }
+                                        RowLayout {   // the placeholders vanish once a row is filled, so the titles stay
+                                            anchors { fill: parent; leftMargin: 18; rightMargin: 8 }
+                                            spacing: 6
+                                            Label { Layout.preferredWidth: 170; text: "Group"; font.pointSize: root.smallSize; font.weight: Font.DemiBold; color: root.t.muted }
+                                            Label { Layout.preferredWidth: 90; text: "Code"; font.pointSize: root.smallSize; font.weight: Font.DemiBold; color: root.t.muted }
+                                            Label { Layout.fillWidth: true; text: "Name"; font.pointSize: root.smallSize; font.weight: Font.DemiBold; color: root.t.muted }
+                                            Item { implicitWidth: 36 }
+                                        }
+                                    }
+                                    ColumnLayout {
+                                        visible: setup.places.count === 0
+                                        Layout.fillWidth: true; Layout.margins: 12; Layout.topMargin: 18; Layout.bottomMargin: 18
+                                        spacing: 0
+                                        Label { Layout.alignment: Qt.AlignHCenter; text: "No places yet"; font.weight: Font.DemiBold }
+                                        Label { Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap; color: root.t.muted; text: "Add them one by one, or start from the sample and edit it." }
+                                    }
+                                    Repeater {
+                                        model: setup.places
+                                        delegate: RowLayout {
+                                            id: draftRow
+                                            required property int index
+                                            required property string group
+                                            required property string code
+                                            required property string label
+                                            Layout.fillWidth: true; Layout.margins: 8; Layout.bottomMargin: 0
+                                            spacing: 6
+                                            // Writes straight into the ListModel, so other rows keep their typed text.
+                                            FramedField { Layout.preferredWidth: 170; maximumLength: 500; text: draftRow.group; placeholderText: "e.g. Water points"; Accessible.name: "Place " + (draftRow.index + 1) + " group"; onTextEdited: setup.edit(draftRow.index, "group", text) }
+                                            FramedField { Layout.preferredWidth: 90; maximumLength: 500; text: draftRow.code; placeholderText: "e.g. W-01"; Accessible.name: "Place " + (draftRow.index + 1) + " code"; onTextEdited: setup.edit(draftRow.index, "code", text) }
+                                            FramedField { Layout.fillWidth: true; maximumLength: 500; text: draftRow.label; placeholderText: "e.g. Tap, dining hall"; Accessible.name: "Place " + (draftRow.index + 1) + " name"; onTextEdited: setup.edit(draftRow.index, "label", text) }
+                                            FramedButton { iconName: "x"; Accessible.name: "Remove place " + (draftRow.index + 1); onClicked: setup.places.remove(draftRow.index) }
+                                        }
+                                    }
+                                    Item { visible: setup.places.count > 0; implicitHeight: 8 }
                                 }
                             }
-                            ColumnLayout {
-                                visible: setup.places.count === 0
-                                Layout.fillWidth: true; Layout.margins: 12; Layout.topMargin: 18; Layout.bottomMargin: 18
-                                spacing: 0
-                                Label { Layout.alignment: Qt.AlignHCenter; text: "No places yet"; font.weight: Font.DemiBold }
-                                Label { Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap; color: root.t.muted; text: "Add them one by one, or start from the sample and edit it." }
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                FramedButton { iconName: "plus"; text: "Add a place"; onClicked: setup.places.append({ group: "", code: "", label: "" }) }
+                                FramedButton { text: "Start from the Dhun sample"; onClicked: setup.fillSample() }
+                                FramedButton { enabled: setup.places.count > 0; text: "Clear places"; onClicked: setup.places.clear() }
                             }
-                            Repeater {
-                                model: setup.places
-                                delegate: RowLayout {
-                                    id: draftRow
-                                    required property int index
-                                    required property string group
-                                    required property string code
-                                    required property string label
-                                    Layout.fillWidth: true; Layout.margins: 8; Layout.bottomMargin: 0
-                                    spacing: 6
-                                    // Writes straight into the ListModel, so other rows keep their typed text.
-                                    FramedField { Layout.preferredWidth: 170; maximumLength: 500; text: draftRow.group; placeholderText: "e.g. Water points"; Accessible.name: "Place " + (draftRow.index + 1) + " group"; onTextEdited: setup.edit(draftRow.index, "group", text) }
-                                    FramedField { Layout.preferredWidth: 90; maximumLength: 500; text: draftRow.code; placeholderText: "e.g. W-01"; Accessible.name: "Place " + (draftRow.index + 1) + " code"; onTextEdited: setup.edit(draftRow.index, "code", text) }
-                                    FramedField { Layout.fillWidth: true; maximumLength: 500; text: draftRow.label; placeholderText: "e.g. Tap, dining hall"; Accessible.name: "Place " + (draftRow.index + 1) + " name"; onTextEdited: setup.edit(draftRow.index, "label", text) }
-                                    FramedButton { iconName: "x"; Accessible.name: "Remove place " + (draftRow.index + 1); onClicked: setup.places.remove(draftRow.index) }
+                        }
+                        CollapsibleSection {
+                            inner: true
+                            title: "Service rules (optional)"
+                            RuleField { id: ruleAck; label: "Acknowledge within (hours)"; text: "12"; hint: "After this, an unacknowledged report is flagged red." }
+                            RuleField { id: ruleFix; label: "Fix within (hours, after acknowledging)"; text: "48"; hint: "After this, the issue shows as overdue." }
+                            RuleField { id: ruleMax; label: "Open reports per person (max)"; text: "10"; hint: "Stops one person flooding the Issue Tracker; more can be filed once some are resolved." }
+                        }
+                        CollapsibleSection {
+                            id: advanced
+                            inner: true
+                            title: "Advanced: edit the settings as JSON"
+                            onToggled: if (open) advancedJson.text = setup.genesisJson()
+                            Help { text: "Starts from the form above and replaces it while this section is open. Close it to go back to the form." }
+                            FramedTextArea { id: advancedJson; name: "Site settings, JSON"; mono: true; boxHeight: 160 }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true; Layout.topMargin: 8
+                            spacing: 12
+                            ActionButton {
+                                text: "Create site"; kind: "primary"
+                                Layout.preferredHeight: 40
+                                allowed: advanced.open ? adminName.text.trim() !== "" : setup.problem === ""
+                                onClicked: root.run("site_create", [advanced.open ? setup.withAdmin(advancedJson.text) : setup.genesisJson()], null,
+                                                    "Start with fewer places, then add the rest after creating, via Places → Add a place.")
+                            }
+                            Help {   // what still blocks it, or what pressing it does
+                                text: !advanced.open && setup.problem !== "" ? setup.problem
+                                    : "Nothing is sent until you press Create site. Then the site goes to the chain, and that can take a minute or two. Places can be added later too, on the Places page."
+                            }
+                        }
+                        // The draft and its checks. The core repeats every check (it is the authority); these
+                        // only say what's missing before anyone presses the button.
+                        QtObject {
+                            id: setup
+                            property var categories: ["water", "waste", "power", "access", "rooms", "kitchen", "safety"]
+                            property ListModel places: ListModel {}
+                            readonly property var rules: [ruleAck, ruleFix, ruleMax]
+                        property int edits: 0          // bumped on every change: ListModel.get() alone is not watched
+                            function edit(i, role, text) { places.setProperty(i, role, text); edits++ }
+                            readonly property bool canAddCategory: newCategory.text.trim() !== "" && categories.indexOf(newCategory.text.trim()) < 0
+                            function fillSample() {
+                                var sample = [["Water points", "W-01", "Tap, dining hall"], ["Water points", "W-02", "Tap, tent row A"],
+                                              ["Bins", "B-01", "Bin, main path"], ["Paths", "P-01", "Gate to the farm path"],
+                                              ["Rooms and tents", "R-01", "Tent 1"]]
+                                places.clear()
+                                sample.forEach(function (p) { places.append({ group: p[0], code: p[1], label: p[2] }) })
+                                edits++
+                            }
+                            function draft() {
+                                var out = []
+                                for (var i = 0; i < places.count; i++) {
+                                    var p = places.get(i)
+                                    out.push({ code: p.code.trim(), label: p.label.trim(), group: p.group.trim() })
                                 }
+                                return out
                             }
-                            Item { visible: setup.places.count > 0; implicitHeight: 8 }
+                            // What still blocks Create site, in words ("" = ready). Recomputed on every edit.
+                            readonly property string problem: {
+                                if (siteName.text.trim() === "") return "Give the site a name."
+                                if (adminName.text.trim() === "") return "Give your name: staff are always named."
+                                if (categories.length === 0) return "Add at least one category."
+                            for (var r = 0; r < rules.length; r++)
+                                if (!/^[1-9][0-9]*$/.test(rules[r].text)) return "Service rules: " + rules[r].label.toLowerCase() + " needs a whole number, 1 or more."
+                                var seen = {}
+                                var ps = edits >= 0 && places.count >= 0 ? draft() : []      // reads both, so any change re-runs this
+                                for (var i = 0; i < ps.length; i++) {
+                                    var p = ps[i], n = "Place " + (i + 1)
+                                    if (p.code === "") return n + " needs a code."
+                                    if (p.code.toLowerCase() === "other") return n + ": the code \u201cother\u201d is reserved for places not on the list."
+                                    if (seen[p.code]) return n + ": code " + p.code + " is already used by place " + seen[p.code] + "."
+                                    if (p.label === "" || p.group === "") return n + " (" + p.code + ") needs a group and a name."
+                                    seen[p.code] = i + 1
+                                }
+                                return ""
+                            }
+                            function genesisJson() {
+                                return JSON.stringify({ Genesis: { name: siteName.text.trim(), admin_name: adminName.text.trim(), categories: categories,
+                                                                   locations: draft(), sla_ack_h: parseInt(ruleAck.text, 10),
+                                                               sla_fix_h: parseInt(ruleFix.text, 10), max_open_per_author: parseInt(ruleMax.text, 10) } }, null, 1)
+                            }
+                            // The admin's name always comes from the field, never the JSON.
+                            function withAdmin(json) {
+                                try { var g = JSON.parse(json); g.Genesis.admin_name = adminName.text.trim(); return JSON.stringify(g) }
+                                catch (e) { return json }      // the core reports the parse error
+                            }
                         }
                     }
-                    Flow {
+                    ColumnLayout {   // Restore your identity, from a backup made on the Profile page
+                        visible: root.firstRunView === "restore"
                         Layout.fillWidth: true
-                        spacing: 8
-                        FramedButton { iconName: "plus"; text: "Add a place"; onClicked: setup.places.append({ group: "", code: "", label: "" }) }
-                        FramedButton { text: "Start from the Dhun sample"; onClicked: setup.fillSample() }
-                        FramedButton { enabled: setup.places.count > 0; text: "Clear places"; onClicked: setup.places.clear() }
-                    }
-                }
-                CollapsibleSection {
-                    inner: true
-                    title: "Service rules (optional)"
-                    RuleField { id: ruleAck; label: "Acknowledge within (hours)"; text: "12"; hint: "After this, an unacknowledged report is flagged red." }
-                    RuleField { id: ruleFix; label: "Fix within (hours, after acknowledging)"; text: "48"; hint: "After this, the issue shows as overdue." }
-                    RuleField { id: ruleMax; label: "Open reports per person (max)"; text: "10"; hint: "Stops one person flooding the Issue Tracker; more can be filed once some are resolved." }
-                }
-                CollapsibleSection {
-                    id: advanced
-                    inner: true
-                    title: "Advanced: edit the settings as JSON"
-                    onToggled: if (open) advancedJson.text = setup.genesisJson()
-                    Help { text: "Starts from the form above and replaces it while this section is open. Close it to go back to the form." }
-                    FramedTextArea { id: advancedJson; name: "Site settings, JSON"; mono: true; boxHeight: 160 }
-                }
-                RowLayout {
-                    Layout.fillWidth: true; Layout.topMargin: 8
-                    spacing: 12
-                    ActionButton {
-                        text: "Create site"; kind: "primary"
-                        Layout.preferredHeight: 40
-                        allowed: advanced.open ? adminName.text.trim() !== "" : setup.problem === ""
-                        onClicked: root.run("site_create", [advanced.open ? setup.withAdmin(advancedJson.text) : setup.genesisJson()], null,
-                                            "Start with fewer places, then add the rest after creating, via Places → Add a place.")
-                    }
-                    Help { visible: !advanced.open && setup.problem !== ""; text: setup.problem }
-                }
-                // The draft and its checks. The core repeats every check (it is the authority); these
-                // only say what's missing before anyone presses the button.
-                QtObject {
-                    id: setup
-                    property var categories: ["water", "waste", "power", "access", "rooms", "kitchen", "safety"]
-                    property ListModel places: ListModel {}
-                    readonly property var rules: [ruleAck, ruleFix, ruleMax]
-                property int edits: 0          // bumped on every change: ListModel.get() alone is not watched
-                    function edit(i, role, text) { places.setProperty(i, role, text); edits++ }
-                    readonly property bool canAddCategory: newCategory.text.trim() !== "" && categories.indexOf(newCategory.text.trim()) < 0
-                    function fillSample() {
-                        var sample = [["Water points", "W-01", "Tap, dining hall"], ["Water points", "W-02", "Tap, tent row A"],
-                                      ["Bins", "B-01", "Bin, main path"], ["Paths", "P-01", "Gate to the farm path"],
-                                      ["Rooms and tents", "R-01", "Tent 1"]]
-                        places.clear()
-                        sample.forEach(function (p) { places.append({ group: p[0], code: p[1], label: p[2] }) })
-                        edits++
-                    }
-                    function draft() {
-                        var out = []
-                        for (var i = 0; i < places.count; i++) {
-                            var p = places.get(i)
-                            out.push({ code: p.code.trim(), label: p.label.trim(), group: p.group.trim() })
+                        spacing: 0
+                        FirstRunLink { id: restoreBack; text: "Back to Come in"; to: "welcome"; focusTo: restoreLink }
+                        SerifHead { Layout.topMargin: 18; plain: "Welcome back."; signal: "Restore your identity."; breakLine: true; size: 84 }
+                        Note {
+                            Layout.topMargin: 22; Layout.maximumWidth: 490
+                            text: "Paste the backup you made on the Profile page, on your other device or before you reinstalled."
+                            color: root.t.muted; font.pointSize: root.px(18)
                         }
-                        return out
-                    }
-                    // What still blocks Create site, in words ("" = ready). Recomputed on every edit.
-                    readonly property string problem: {
-                        if (siteName.text.trim() === "") return "Give the site a name."
-                        if (adminName.text.trim() === "") return "Give your name: staff are always named."
-                        if (categories.length === 0) return "Add at least one category."
-                    for (var r = 0; r < rules.length; r++)
-                        if (!/^[1-9][0-9]*$/.test(rules[r].text)) return "Service rules: " + rules[r].label.toLowerCase() + " needs a whole number, 1 or more."
-                        var seen = {}
-                        var ps = edits >= 0 && places.count >= 0 ? draft() : []      // reads both, so any change re-runs this
-                        for (var i = 0; i < ps.length; i++) {
-                            var p = ps[i], n = "Place " + (i + 1)
-                            if (p.code === "") return n + " needs a code."
-                            if (p.code.toLowerCase() === "other") return n + ": the code \u201cother\u201d is reserved for places not on the list."
-                            if (seen[p.code]) return n + ": code " + p.code + " is already used by place " + seen[p.code] + "."
-                            if (p.label === "" || p.group === "") return n + " (" + p.code + ") needs a group and a name."
-                            seen[p.code] = i + 1
+                        FormRow {
+                            Layout.topMargin: 34
+                            label: "Identity backup"
+                            FramedTextArea {
+                                id: importBlob
+                                name: "Identity backup"
+                                mono: true; boxHeight: 104
+                                placeholder: "e.g. pukaar-id-1:…"
+                            }
                         }
-                        return ""
-                    }
-                    function genesisJson() {
-                        return JSON.stringify({ Genesis: { name: siteName.text.trim(), admin_name: adminName.text.trim(), categories: categories,
-                                                           locations: draft(), sla_ack_h: parseInt(ruleAck.text, 10),
-                                                       sla_fix_h: parseInt(ruleFix.text, 10), max_open_per_author: parseInt(ruleMax.text, 10) } }, null, 1)
-                    }
-                    // The admin's name always comes from the field, never the JSON.
-                    function withAdmin(json) {
-                        try { var g = JSON.parse(json); g.Genesis.admin_name = adminName.text.trim(); return JSON.stringify(g) }
-                        catch (e) { return json }      // the core reports the parse error
-                    }
-                }
-            }
-            CollapsibleSection {
-                title: "Restore your identity"
-                panel: true; pad: 20
-                Help { text: "Paste the backup made on the Profile page, on your other device or before you reinstalled." }
-                FormRow {
-                    label: "Identity backup"
-                    FramedTextArea {
-                        id: importBlob
-                        name: "Identity backup"
-                        mono: true; boxHeight: 76
-                        placeholder: "e.g. pukaar-id-1:…"
-                    }
-                }
-                LabelledField {
-                    id: importPassword
-                    label: "Backup password"
-                    placeholder: "the password you set when exporting"
-                    echoMode: TextInput.Password
-                    buttonText: "Import identity"; buttonKind: "primary"
-                    buttonEffect: "It replaces any key on this device."
-                    missing: importBlob.text.trim() === "" ? "Paste the backup first." : importPassword.text === "" ? "Type its password." : ""
-                    onSubmitted: {
-                        root.run("import_identity", [importBlob.text, importPassword.text],
-                                 function () { importBlob.text = ""; importPassword.text = "" })
+                        LabelledField {
+                            id: importPassword
+                            Layout.topMargin: 20
+                            label: "Backup password"
+                            placeholder: "the password you set when exporting"
+                            echoMode: TextInput.Password
+                            buttonText: "Import identity"; buttonKind: "primary"
+                            buttonEffect: "It replaces any key on this device."
+                            missing: importBlob.text.trim() === "" ? "Paste the backup first." : importPassword.text === "" ? "Type its password." : ""
+                            onSubmitted: {
+                                root.run("import_identity", [importBlob.text, importPassword.text],
+                                         function () { importBlob.text = ""; importPassword.text = "" })
+                            }
+                        }
                     }
                 }
             }

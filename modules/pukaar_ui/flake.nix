@@ -16,7 +16,8 @@
   };
 
   # mkLogosQmlModule ships only the entry QML and the icon when "view" sits at the module root, so the
-  # scripts Main.qml imports (src/*.js) are added to the module output, and the lgx packages are rebuilt from it.
+  # scripts Main.qml imports (src/*.js), the first-run photo and its headline font (OFL, licence in the file's metadata)
+  # are added to the module output, and the lgx packages are rebuilt from it.
   outputs = inputs@{ logos-module-builder, ... }:
     let
       m = logos-module-builder.lib.mkLogosQmlModule {
@@ -27,9 +28,11 @@
       b = logos-module-builder.inputs;
       withJs = c: (c.overrideAttrs (o: {
         buildCommand = o.buildCommand + ''
-          mkdir -p $out/lib/src
+          mkdir -p $out/lib/src/images $out/lib/src/fonts
           cp ${./src/demo.js} $out/lib/src/demo.js
           cp ${./src/tour.js} $out/lib/src/tour.js
+          cp ${./src/images/courtyard-dusk-young.jpg} $out/lib/src/images/courtyard-dusk-young.jpg
+          cp ${./src/fonts/InstrumentSerif-Regular.ttf} $out/lib/src/fonts/InstrumentSerif-Regular.ttf
         '';
       })) // { inherit (c) src version lgxAssets; };
     in m // {
