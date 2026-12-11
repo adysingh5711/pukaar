@@ -35,15 +35,12 @@ export default function Home() {
             <h1 className="load mt-5 font-serif text-[clamp(2.9rem,5.6vw,5.4rem)] leading-[0.95] tracking-[-0.025em] text-balance" style={i(1)}>
               {hero.title}
             </h1>
-            <p className="load mt-6 font-serif text-2xl text-signal italic sm:text-3xl" style={i(2)}>
-              {hero.proof}
-            </p>
-            <p className="load mt-6 max-w-xl text-lg leading-relaxed text-dim" style={i(3)}>
+            <p className="load mt-6 max-w-xl text-lg leading-relaxed text-dim" style={i(2)}>
               {hero.lede}
             </p>
           </div>
           <div className="lg:col-span-5 lg:col-start-8 lg:row-span-2 lg:row-start-1 lg:self-center">
-            <CallCard start={4} />
+            <CallCard start={3} />
           </div>
           <div className="lg:col-span-7">
             <ul aria-label="What Pukaar does" className="load flex flex-wrap items-center gap-x-3 gap-y-1 font-serif text-xl sm:text-2xl" style={i(5)}>

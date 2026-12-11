@@ -32,7 +32,7 @@ export const site = {
   name: "Pukaar",
   version: "v0.4.2",
   title: "Pukaar: the community app for a shared place",
-  liner: "Where a community speaks up and follows through.",
+  liner: "Where the community speaks up and follows through.",
   description:
     "Pukaar is the community app for a shared place. Members report faults, chat, meet and show what they built. A fix counts only when residents confirm it.",
 };
@@ -73,7 +73,6 @@ export const nav = [
 export const hero = {
   meaning: "pukaar · पुकार · a call",
   title: site.liner,
-  proof: "Fixes count only when residents confirm.",
   lede: "Pukaar is one app for a shared place: reports, chat, meetings and a showcase of what members built. A steward can claim a fix, but it shows as done only after the reporter, or two other residents, confirm it. Every action is signed and synced between members, and no company server holds the only copy.",
   pillars: ["Speak up", "Meet", "Show", "Follow through"],
   limits: "Pilot v0.4.2 · unaudited · the key file on your disk is not encrypted · Mac and Linux laptops only, phone path coming soon",
