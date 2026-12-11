@@ -66,6 +66,7 @@ docs/idea-docs/
 programs/pukaar_sites/*.bin
 
 docs/superpowers/
+docs/seo-reports/
 .playwright-mcp/
 # Vercel link
 .vercel
