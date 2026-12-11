@@ -16,11 +16,9 @@ export const metadata: Metadata = pageMeta({ title: site.title, description: sit
 
 const i = (n: number) => ({ "--i": n }) as React.CSSProperties;
 const tone: Record<StatusState, string> = {
-  works: "text-ok border-ok/40",
-  shipped: "text-ink border-line",
+  shipped: "text-ok border-ok/40",
   limited: "text-amber border-amber/40",
   planned: "text-dim border-line",
-  none: "text-signal border-signal/50",
 };
 
 export default function Home() {

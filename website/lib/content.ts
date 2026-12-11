@@ -9,8 +9,7 @@ export const links = {
   security: "https://github.com/adysingh5711/pukaar/blob/main/docs/security.md",
   basecamp: "https://github.com/logos-co/logos-basecamp",
   logos: "https://logos.co",
-  repoSource:
-    "https://raw.githubusercontent.com/adysingh5711/pukaar/main/public/install/logos-repo.json",
+  repoSource: "https://pukaar-logos.vercel.app/basecamp",
 } as const;
 
 // Pages inside this site.
@@ -74,12 +73,12 @@ export const hero = {
   // The call card: a fault's record as it stands, last line still waiting.
   call: {
     code: "W1",
-    place: "Hand pump by the temple",
-    text: "Tap at the temple pump leaks all night.",
+    place: "Water tap by the community hall",
+    text: "Tap at the community hall leaks all night.",
     log: [
       { who: "Meera", what: "reported it", when: "24 Oct 21:30" },
-      { who: "Suresh Kumar", what: "acknowledged · next: replace washer", when: "25 Oct 08:10" },
-      { who: "Suresh Kumar", what: "claimed the fix · washer replaced", when: "27 Oct 09:30" },
+      { who: "Carlos Mendes", what: "acknowledged · next: replace washer", when: "25 Oct 08:10" },
+      { who: "Carlos Mendes", what: "claimed the fix · washer replaced", when: "27 Oct 09:30" },
     ],
     waiting: "Waiting for Meera, or 2 other residents",
   },
@@ -169,9 +168,9 @@ export const record = {
   // Illustration of signed events. Hashes are shortened examples.
   events: [
     { seq: 41, author: "meera", action: "report", note: "W1 tap leaks all night", hash: "3f9a…c210" },
-    { seq: 17, author: "suresh", action: "acknowledge", note: "replace washer, ETA 2 d", hash: "a07e…19bd" },
-    { seq: 18, author: "suresh", action: "claim_resolved", note: "washer replaced", hash: "d4c1…7e02" },
-    { seq: 19, author: "suresh", action: "confirm", note: "rejected: claimant can't confirm", hash: "88b0…e5f4", rejected: true },
+    { seq: 17, author: "carlos", action: "acknowledge", note: "replace washer, ETA 2 d", hash: "a07e…19bd" },
+    { seq: 18, author: "carlos", action: "claim_resolved", note: "washer replaced", hash: "d4c1…7e02" },
+    { seq: 19, author: "carlos", action: "confirm", note: "rejected: claimant can't confirm", hash: "88b0…e5f4", rejected: true },
     { seq: 42, author: "meera", action: "confirm", note: "dry this morning", hash: "1c6d…40aa" },
   ],
   facts: [

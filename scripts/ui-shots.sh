@@ -3,6 +3,7 @@
 # and dark, for every state (not in a site, pending, resident, steward, admin, super admin), page and the issue
 # pane, at 800, 1280 and 1400 px. Prints QML warnings; exits non-zero on any.
 #   scripts/ui-shots.sh [out dir]      default: $TMPDIR/pukaar-shots/<git short hash>
+#   SHOT_SCALE=3 scripts/ui-shots.sh   PNGs at 3x the window size (re-rendered, not upscaled); default 1
 # Compare two runs (fuzz: a line at a fractional x can anti-alias differently from run to run):
 #   for f in A/*/*.png; do g=B/${f#A/}; n=$(magick compare -metric AE -fuzz 20% "$f" "$g" null: 2>&1); [ "${n%% *}" = 0 ] || echo "$n $f"; done
 set -euo pipefail
@@ -25,7 +26,7 @@ for theme in light dark; do
     sed "s/Application.styleHints.colorScheme === Qt.Dark/$v/" "$mod/Main.qml" > "$tmp/Main.qml"
     QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_LOGGING_RULES="qt.qpa.*=false;qt.text.*=false" \
     QT_PLUGIN_PATH="$qb/lib/qt-6/plugins:$qd/lib/qt-6/plugins" QML_IMPORT_PATH="$qd/lib/qt-6/qml" \
-        "$qd/bin/qml" "$here/ui-shots.qml" -- "$tmp/Main.qml" "$out/$theme" > "$tmp/log" 2>&1 || fail=1
+        "$qd/bin/qml" "$here/ui-shots.qml" -- "$tmp/Main.qml" "$out/$theme" "${SHOT_SCALE:-1}" > "$tmp/log" 2>&1 || fail=1
     # Font-database notices are muted above and the offscreen GL notice dropped here: anything left is from QML.
     if grep -v "does not support createPlatformOpenGLContext" "$tmp/log" | grep .; then fail=1; fi
 done

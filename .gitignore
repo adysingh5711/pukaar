@@ -67,3 +67,6 @@ programs/pukaar_sites/*.bin
 
 docs/superpowers/
 .playwright-mcp/
+# Vercel link
+.vercel
+.env.local

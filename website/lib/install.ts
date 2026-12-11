@@ -1,5 +1,6 @@
 // All text for the /install page. Plain strings only, so JSON-LD (HowTo) can be built from it.
 // In text, **double stars** mark a label shown in Basecamp and `backticks` mark code. Use plain() to strip them.
+import { siteUrl } from "./site-url";
 
 export const plain = (s: string) => s.replace(/\*\*/g, "").replace(/`/g, "");
 
@@ -19,7 +20,8 @@ export type InstallStep = {
 
 export const installVersion = "v0.4.2";
 
-export const installSourceUrl = "https://raw.githubusercontent.com/adysingh5711/pukaar/main/public/install/logos-repo.json";
+// Short link on this site. next.config.ts rewrites /basecamp to logos-repo.json in the repo.
+export const installSourceUrl = `${siteUrl.replace(/\/$/, "")}/basecamp`;
 
 const releases = "https://github.com/adysingh5711/pukaar/releases";
 const basecampRelease = "https://github.com/logos-co/logos-basecamp/releases/tag/0.3.1";

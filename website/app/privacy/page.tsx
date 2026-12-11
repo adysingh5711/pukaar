@@ -40,11 +40,6 @@ export default function PrivacyPage() {
         <a href="https://vercel.com/legal/privacy-policy">Vercel privacy policy</a> to learn how Vercel treats it.
       </p>
 
-      <h2>The GitHub star count</h2>
-      <p>
-        The footer shows how many stars the Pukaar repository has. Our server asks GitHub for that number. Your browser does not call GitHub. GitHub sees a request from our server and learns nothing about you.
-      </p>
-
       <h2>Links to other sites</h2>
       <p>
         The website links to GitHub, Logos and other sites. When you follow a link, that site sees your visit and applies its own policy. See the{" "}

@@ -2,7 +2,7 @@
 // `logos` below stands in for the host bridge: Main.qml's unqualified `logos` resolves to it
 // through the Loader's context, and it answers with fixture JSON shaped like pukaar_core's
 // (logic/src/node.rs identity_json, site_info_json, issues_json, timeline_json, checkpoint_json).
-// Args after "--": <Main.qml> <out dir>.
+// Args after "--": <Main.qml> <out dir> [scale: the PNGs are scale x the window size, re-rendered, default 1].
 import QtQuick
 
 Window {
@@ -10,17 +10,18 @@ Window {
     width: 1280; height: 900; visible: true
     readonly property var args: Qt.application.arguments.slice(Qt.application.arguments.indexOf("--") + 1)
     readonly property var widths: [800, 1280, 1400]
-    // "admin" is a regular admin (Kiran is the super admin); "superadmin" is Asha as the only one.
+    readonly property real shotScale: Number(args[2] || 1)
+    // "admin" is a regular admin (Daniel is the super admin); "superadmin" is Asha as the only one.
     readonly property var states: ["none", "pending", "resident", "steward", "admin", "superadmin"]
     readonly property var pages: ["home", "board", "history", "report", "people", "places", "proof", "profile", "issue", "issue-new"]
     // The last-anchor states other than the default recent one: Integrity's block, Board's banner, History's strip.
     readonly property var anchorStates: ["never", "stale", "mismatch"]
-    // Revoked roles: a removed device ("removed", as Ravi Das), and the admin's view once r2 was removed ("former").
+    // Revoked roles: a removed device ("removed", as Yuki Tanaka), and the admin's view once r2 was removed ("former").
     // Places as the admin with retired places shown and the retire step open on a row (its objectName, the panel).
     readonly property var confirmJobs: [["placeRow-W2", "retire_location"]]
     // The last item: rows whose panel opens before the shot (People's revoke step on Meera's row).
-    // Super admins: two of them; Kiran on notice, as Asha sees it and on Kiran's own Board; Kiran demoted
-    // after the deadline (sealed by Suresh, one late action rejected); Asha's change and transfer steps open.
+    // Super admins: two of them; Daniel on notice, as Asha sees it and on Daniel's own Board; Daniel demoted
+    // after the deadline (sealed by Carlos, one late action rejected); Asha's change and transfer steps open.
     readonly property var superJobs: [["superadmin2", "people"], ["superadmin2", "profile"], ["notice", "people"], ["noticed", "board"],
                                       ["noticed", "people"], ["demoted", "people"],
                                       ["superadmin", "people", [["memberRow-adadad", "change"], ["memberRow-a1a1a1", "transfer"]], "panels"]]
@@ -41,13 +42,13 @@ Window {
         readonly property int now: Math.floor(Date.now() / 1800000) * 1800
         readonly property string site: "5173".repeat(16)
         readonly property var keys: ({ admin: "a1".repeat(32), admin2: "ad".repeat(32), steward: "5e".repeat(32), resident: "7e".repeat(32), r2: "72".repeat(32), pending: "9e".repeat(32), gone: "6a".repeat(32) })
-        readonly property var names: ({ admin: "Asha Verma", admin2: "Kiran Shah", steward: "Suresh Kumar", resident: "Meera", r2: null, pending: null, gone: "Ravi Das" })
+        readonly property var names: ({ admin: "Asha Verma", admin2: "Daniel Okafor", steward: "Carlos Mendes", resident: "Meera Iyer", r2: null, pending: null, gone: "Yuki Tanaka" })
         readonly property var roles: ({ admin: "Admin", admin2: state === "demoted" ? "Steward" : "Admin", steward: "Steward", resident: "Resident", r2: "Resident" })
         function h(n) { return now - n * 3600 }
         // Who is looking (most states are a role's own key), and who the super admins are.
         readonly property string viewer: ({ removed: "gone", noticed: "admin2", superadmin: "admin", superadmin2: "admin", notice: "admin", demoted: "admin" })[state] || state
         readonly property var supers: state === "admin" ? ["admin2"] : state === "superadmin2" ? ["admin", "admin2"] : ["admin"]
-        // Asha's notice to Kiran: running (a week to go), or ended and sealed by Suresh (`demoted`).
+        // Asha's notice to Daniel: running (a week to go), or ended and sealed by Carlos (`demoted`).
         function notice(sealed) {
             return { subject: keys.admin2, subject_name: names.admin2, by: keys.admin, by_name: names.admin, ts: h(20), outcome: "steward",
                      deadline: sealed ? h(10) : now + 7 * 86400, reason: "Missed two audits, and shared a key with a helper.", sealed: sealed,
@@ -69,11 +70,11 @@ Window {
                 removal_reason: "", removes_at: 0, renamed_from: null, ever_used: true, open_issues: 0 }, extra || {})
         }
         readonly property var locations: [
-            loc("W1", "Hand pump by the temple", "Water points", { open_issues: 2 }),
+            loc("W1", "Water tap by the community hall", "Water points", { open_issues: 2 }),
             loc("W2", "Tank by the school", "Water points", { renamed_from: "Old school tank" }),
             loc("B1", "Bin at the market gate", "Bins", { open_issues: 1 }),
-            loc("P1", "Drain in lane 4", "Paths", { open_issues: 1 }),
-            loc("P2", "Lane behind the clinic", "Paths", { state: "retired", retired: true, retired_reason: "Lane closed for construction" }),
+            loc("P1", "Drain on Street 4", "Paths", { open_issues: 1 }),
+            loc("P2", "Path behind the clinic", "Paths", { state: "retired", retired: true, retired_reason: "Path closed for construction" }),
             loc("L1", "Streetlight pole 17", "Paths", { ever_used: false })
         ]
         // site_info place_log: every kind, newest first, one over the 20 shown before "+N older".
@@ -83,21 +84,21 @@ Window {
                                    label: l ? l.label : "Old toilet block", kind: kind, reason: reason }, extra || {})
         }
         readonly property var placeLog: [
-            pc("retired", "P2", 150, "Lane closed for construction"),
+            pc("retired", "P2", 150, "Path closed for construction"),
             pc("removed", "T9", 280, "Demolished", { since: h(1000) }),
             pc("removal_started", "L1", 432, "Duplicate of P1: the same pole was entered twice when the camp map was first set up, so this copy goes.",
                { ends_at: now + 12 * 86400 }),
             pc("renamed", "W2", 500, "", { from: "Old school tank", to: "Tank by the school" }),
             pc("removal_undone", "L1", 650, "The pole is staying after all."),
             pc("removal_started", "L1", 700, "Not needed", { ends_at: h(700) + 720 * 3600 }),
-            pc("restored", "P2", 900, "Lane reopened"),
+            pc("restored", "P2", 900, "Path reopened"),
             pc("retired", "P2", 950, "Waterlogged"),
             pc("removal_started", "T9", 1000, "Demolished", { ends_at: h(280) }),
-            pc("renamed", "P1", 1020, "", { from: "Drain, lane 4", to: "Drain in lane 4" }),
+            pc("renamed", "P1", 1020, "", { from: "Drain, Street 4", to: "Drain on Street 4" }),
             pc("edited", "P1", 1050, ""),
             pc("edited", "B1", 1100, ""),
-            pc("restored", "W1", 1150, "Pump repaired"),
-            pc("retired", "W1", 1200, "Pump dry"),
+            pc("restored", "W1", 1150, "Tap repaired"),
+            pc("retired", "W1", 1200, "Tap dry"),
         ].concat(["W1", "W2", "B1", "P1", "P2", "L1", "T9"].map(function (c, n) { return pc("added", c, 1400 + n, "") }))
         function progress(by, ts, note, next, eta) {
             return { by: keys[by], by_name: names[by], ts: h(ts), note: note, next_step: next, eta_h: eta, due_ts: eta ? h(ts) + eta * 3600 : 0 }
@@ -110,18 +111,18 @@ Window {
                 reopen_count: 0, reported_ts: h(o.age), acked_ts: null, claimed_ts: null, ack_overdue: false, fix_overdue: false, awaiting_48h: false }, o)
         }
         readonly property var issues: [
-            issue(1, "Open", "Reported", "W1", "Water", "The hand pump gives no water. It has been dry for two days.", "resident", { age: 30, ack_overdue: true }),
+            issue(1, "Open", "Reported", "W1", "Water", "The water tap gives no water. It has been dry for two days.", "resident", { age: 30, ack_overdue: true }),
             issue(2, "Acknowledged", "Reported", "B1", "Garbage", "Bin overflowing onto the road since Monday.", "r2",
                   { age: 60, acked_ts: h(50), fix_overdue: true, progress: progress("steward", 50, "Seen, truck booked.", "", 24) }),
             issue(3, "InProgress", "In progress", "P1", "Drainage", "The drain is blocked. When it rains, water runs into the houses.", "resident",
                   { age: 20, acked_ts: h(18), progress: progress("steward", 6, "Crew cleared half the drain.", "Finish the rest tomorrow", 48) }),
-            issue(4, "AwaitingConfirmation", "Fix claimed, awaiting confirmation", "W1", "Water", "Tap at the temple pump leaks all night.", "resident",
+            issue(4, "AwaitingConfirmation", "Fix claimed, awaiting confirmation", "W1", "Water", "Tap at the community hall leaks all night.", "resident",
                   { age: 120, acked_ts: h(110), claimed_ts: h(60), claimant: keys.steward, awaiting_48h: true, reopen_count: 1,
                     progress: progress("steward", 60, "Washer replaced.", "", 0) }),
             issue(5, "ConfirmedResolved", "Resolved", "W2", "Water", "Tank lid missing.", "r2",
                   { age: 100, acked_ts: h(98), claimed_ts: h(70), confirms: 1, progress: progress("steward", 48, "Confirmed by reporter.", "", 0) }),
             issue(6, "ClosedWontfix", "Closed: won't fix", "P2", "Streetlight", "Light out behind the clinic.", "resident",
-                  { age: 200, acked_ts: h(190), progress: progress("admin", 100, "Lane is closed for construction.", "", 0) }),
+                  { age: 200, acked_ts: h(190), progress: progress("admin", 100, "Path is closed for construction.", "", 0) }),
             issue(7, "Duplicate", "Closed: duplicate", "other", "Garbage", "Bin at the market gate is full.", "r2",
                   { age: 58, landmark: "Opposite the market gate", progress: progress("steward", 55, "Same as the B1 report.", "", 0) }),
             issue(8, "ConfirmedResolved", "Resolved", "B1", "Garbage", "Old bin broken.", "resident",
@@ -155,10 +156,10 @@ Window {
                      bio: who === "admin" ? bio : "", experience: who === "admin" ? experience : "",
                      socials: who === "admin" ? links : [], private: who === "r2" }
         }
-        readonly property string bio: "I live near the water tank and help with the pump."
+        readonly property string bio: "I live near the water tank and help with the taps."
         readonly property string experience: "Ten years as a plumber. I keep the camp's spare washers and tank lids."
         readonly property var links: [["github", "github.com/asha"], ["linkedin", "linkedin.com/in/asha"], ["telegram", "t.me/asha_verma"],
-                                      ["website", "ashaverma.in"], ["working", "github.com/asha/pump-log"]]
+                                      ["website", "ashaverma.dev"], ["working", "github.com/asha/tap-log"]]
         // member_profile of one key, as node.rs member_profile_json shapes it.
         function memberPage(who) {
             var gone = who === "gone", role = gone ? null : roles[who], full = !gone && role !== "Steward"
@@ -172,7 +173,7 @@ Window {
                      socials: full && who === "admin" ? links : [] }
         }
         function siteInfo() {
-            return { site: site, name: "Dhun Camp", categories: ["Water", "Garbage", "Drainage", "Streetlight"],
+            return { site: site, name: "Riverside Camp", categories: ["Water", "Garbage", "Drainage", "Streetlight"],
                 locations: locations,
                 removed_locations: [{ code: "T9", label: "Old toilet block", group: "Rooms", by: keys.admin, by_name: names.admin,
                                       reason: "Demolished", since: h(1000), removed_at: h(280) }],
@@ -195,8 +196,8 @@ Window {
         }
         function meetList() {
             return { share: true, lead_min: 10, meetings: [
-                meet("m1", "proposed", "admin2", false, 24, 30, "Ward walk: Lane 4 drain"),
-                meet("m2", "confirmed", "steward", true, 48, 30, "Pump check at W1"),
+                meet("m1", "proposed", "admin2", false, 24, 30, "Site walk: Street 4 drain"),
+                meet("m2", "confirmed", "steward", true, 48, 30, "Tap check at W1"),
                 meet("m3", "confirmed", "resident", true, -30, 15, "", { my_answer: "accepted" }),
                 meet("m4", "cancelled", "steward", true, -60, 30, "Cancelled: tank visit", { cancelled_by_you: true })],
                 backup: { cid: "zDvZRwzmAkX7cUbqZ4qL2pSn9Tjw", at_ms: h(2) * 1000, pointer: { state: "included" } } }
@@ -208,9 +209,9 @@ Window {
         }
         readonly property string group: "c0".repeat(32)
         readonly property var chats: ({
-            [keys.resident]: [msg(140, false, "Hi Asha, the tap at the temple pump is dripping again."),
+            [keys.resident]: [msg(140, false, "Hi Asha, the tap at the community hall is dripping again."),
                               msg(139, false, "It started after the rain last night."),
-                              msg(120, true, "Thanks, Meera. Suresh replaced the washer last week, so I will ask him to look again."),
+                              msg(120, true, "Thanks, Meera. Carlos replaced the washer last week, so I will ask him to look again."),
                               msg(119, true, "Can you check if the drain next to it is clear?"),
                               msg(25, false, "The drain is clear. I will look at the tap again tonight.")],
             [group]: [msg(300, false, "The new washer is in at W1.", "steward"),
@@ -239,19 +240,19 @@ Window {
                     account: "acct", own: who === viewer }, extra || {})
             }
             var gh = function (r) { return ["code", "https://github.com/" + r] }
-            return { site: "Dhun Camp", mine: 2, max: 6, can_add: state !== "pending", saving: false, error: null,
+            return { site: "Riverside Camp", mine: 2, max: 6, can_add: state !== "pending", saving: false, error: null,
                      why: state === "pending" ? "Only approved members can add projects. An admin has not approved you yet." : null,
                      projects: state === "pending" ? [] : [
                 p("a", "Pukaar", "A community accountability fixer where residents confirm the fix.", "admin", [["live", "https://pukaar.app"], gh("adysingh5711/pukaar")],
                   { repo: "adysingh5711/pukaar", image_url: Qt.resolvedUrl("../public/brand/pukaar-logo-color.png"), image_cid: "zb1", fetched_ms: (now - 3600) * 1000,
                     description: "Residents report what is broken and where. A steward picks it up, and the fix counts only when the person who reported it confirms it.\n\nEvery report is signed and kept on every device, so nothing goes missing." }),
-                p("b", "Pump log", "", "admin", [gh("asha/pump-log")], { repo: "asha/pump-log", about: "A log of every pump repair in the camp, with the parts used.",
+                p("b", "Tap log", "", "admin", [gh("asha/tap-log")], { repo: "asha/tap-log", about: "A log of every tap repair in the camp, with the parts used.",
                   fetched_ms: (now - 7200) * 1000, fetch_error: "README: 404 Not Found" }),
-                p("c", "Persona-Guard", "", "steward", [["live", "https://persona-guard.app"], gh("disha/persona-guard"), ["paper", "https://arxiv.org/abs/2604.26360"]]),
+                p("c", "Persona-Guard", "", "steward", [["live", "https://persona-guard.app"], gh("carlos/persona-guard"), ["paper", "https://arxiv.org/abs/2604.26360"]]),
                 p("d", "Bosphorus", "Lending market on the Logos Execution Zone: isolated markets, private owners, zero-knowledge proofs on your own GPU.", "resident",
                   [gh("meera/bosphorus"), ["files", "https://drive.example.org/bosphorus"]]),
                 p("e", "Desci Collaboration", "Data collection for open research, part of unblock research.", "admin2",
-                  [gh("kiran/desci"), ["code", "https://github.com/kiran/desci-ui"], ["files", "https://f.example.org/1"], ["files", "https://f.example.org/2"], ["slides", "https://s.example.org"], ["paper", "https://p.example.org"]]),
+                  [gh("daniel/desci"), ["code", "https://github.com/daniel/desci-ui"], ["files", "https://f.example.org/1"], ["files", "https://f.example.org/2"], ["slides", "https://s.example.org"], ["paper", "https://p.example.org"]]),
                 p("f", "Awaaz", "Anonymous voice speak-up rooms on Logos Messaging. No accounts, no servers.", "resident", [["slides", "https://slides.example.org/awaaz"]])] }
         }
         function sized(l, n) {
@@ -269,7 +270,7 @@ Window {
                 members: [{ key: keys.admin, name: names.admin, me: true, pending: false }, { key: keys.steward, name: names.steward, me: false, pending: false },
                           { key: keys.admin2, name: names.admin2, me: false, pending: false }] }
             case "meet_list": return meetList()
-            case "meet_slots": return { shared: true, slots: [], theirs: a[0] === keys.steward ? [{ start_ms: h(3) * 1000, end_ms: h(2) * 1000 }] : [] }   // Suresh: busy earlier today
+            case "meet_slots": return { shared: true, slots: [], theirs: a[0] === keys.steward ? [{ start_ms: h(3) * 1000, end_ms: h(2) * 1000 }] : [] }   // Carlos: busy earlier today
             case "meet_check": return { mine: [], theirs: [] }
             case "my_identity": return me()
             case "site_info": return siteInfo()
@@ -391,7 +392,7 @@ Window {
             view.grabToImage(function (r) {
                 r.saveToFile(win.args[1] + "/" + j.state + "-" + j.page + (j.anchor ? "-anchor-" + j.anchor : "") + (j.former ? "-former" : "") + (j.rows ? "-rows" : "") + (j.tag ? "-" + j.tag : "") + "-" + j.width + ".png")
                 win.next()
-            })
+            }, Qt.size(view.width * win.shotScale, view.height * win.shotScale))
         }
     }
     Component.onCompleted: {

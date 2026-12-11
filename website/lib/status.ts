@@ -1,25 +1,23 @@
 // What works now and what is planned. One source for the home page.
 // Wording follows docs/idea-docs/Pukaar-Website-Communications-Program.md, section 2.
 
-export type StatusState = "works" | "shipped" | "limited" | "planned" | "none";
+export type StatusState = "shipped" | "limited" | "planned";
 
 export const statusLabels: Record<StatusState, string> = {
-  works: "Works now",
   shipped: "Shipped",
   limited: "Limited",
   planned: "Planned",
-  none: "None yet",
 };
 
 export const status: { item: string; state: StatusState; note: string }[] = [
   {
     item: "Report, claim, confirm, reopen",
-    state: "works",
+    state: "shipped",
     note: "Covered by automated tests.",
   },
   {
     item: "Sync over Logos Delivery",
-    state: "works",
+    state: "shipped",
     note: "Runs on the logos.dev development network. Needs an internet link.",
   },
   {
@@ -40,17 +38,7 @@ export const status: { item: string; state: StatusState; note: string }[] = [
   {
     item: "Checkpoint anchored on LEZ",
     state: "limited",
-    note: "Runs on a local test chain only. A testnet anchor is planned. A public anchor will cost a small fee in the LEZ token. The app does not read LEZ and never says an anchor is verified.",
-  },
-  {
-    item: "Sites with no internet",
-    state: "planned",
-    note: "Not supported yet. A LAN relay is planned in level 2.",
-  },
-  {
-    item: "Security audit",
-    state: "none",
-    note: "No audit yet.",
+    note: "Runs on a local LEZ v0.4.1 test chain only. The program is not deployed on the public testnet yet, so a testnet anchor is planned. A public anchor will cost a small fee in the LEZ token. The app does not read LEZ and never says an anchor is verified.",
   },
   {
     item: "Phone path",

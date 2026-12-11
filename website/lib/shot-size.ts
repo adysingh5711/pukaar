@@ -1,1 +1,1 @@
-export const shotSize = { w: 2800, h: 1800 } as const;
+export const shotSize = { w: 4200, h: 2700 } as const;

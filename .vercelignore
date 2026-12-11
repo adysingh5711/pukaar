@@ -1,0 +1,7 @@
+# Deploy only the website. The Vercel project root directory is website.
+/*
+!/website
+website/node_modules
+website/.next
+website/.env*
+!website/.env.example
