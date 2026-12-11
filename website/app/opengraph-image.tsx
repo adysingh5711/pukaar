@@ -1,10 +1,12 @@
-import { hero, site } from "@/lib/content";
+import { site } from "@/lib/content";
 import { card } from "@/lib/og-card";
 
-export const alt = `${site.name}. ${site.liner}`;
+// The share card line. The site liner in lib/content.ts still says "a community".
+const headline = "Where the community speaks up and follows through.";
+export const alt = `${site.name}. ${headline}`;
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
 export default function Image() {
-  return card(site.liner, hero.proof);
+  return card(headline);
 }
