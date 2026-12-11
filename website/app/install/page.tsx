@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Breadcrumb } from "@/components/Breadcrumb";
 import { Button } from "@/components/Button";
 import { Reveal } from "@/components/Reveal";
 import { Section } from "@/components/Section";
@@ -29,16 +30,7 @@ export default function InstallPage() {
     <>
       <JsonLd data={installGraph} />
       <section className="mx-auto max-w-7xl px-5 pt-32 pb-16 sm:px-8 md:pt-40 md:pb-24">
-        {/* Matches the BreadcrumbList in lib/seo.ts. */}
-        <nav aria-label="Breadcrumb" className="load mb-6 font-mono text-xs text-bronze" style={{ "--i": 0 } as React.CSSProperties}>
-          <ol className="flex gap-2">
-            <li>
-              <Link href="/" className="underline-offset-4 hover:text-signal hover:underline">Home</Link>
-            </li>
-            <li aria-hidden>/</li>
-            <li aria-current="page">Install</li>
-          </ol>
-        </nav>
+        <Breadcrumb label="Install" />
         <p className="load font-mono text-xs text-bronze" style={{ "--i": 0 } as React.CSSProperties}>
           {installHero.label}
         </p>

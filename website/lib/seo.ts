@@ -1,7 +1,7 @@
 // Single source for SEO values: absolute URLs, last-modified date, shared metadata and JSON-LD nodes.
 // Every JSON-LD text value is built from the same data modules the pages render, so they cannot drift.
 import type { Metadata } from "next";
-import { faq, links, site } from "./content";
+import { faq, links, maker, routes, site } from "./content";
 import { installPage, installWays, plain, type InstallStep } from "./install";
 import { siteUrl } from "./site-url";
 
@@ -17,6 +17,7 @@ const id = {
   org: `${origin}/#organization`,
   website: `${origin}/#website`,
   app: `${origin}/#software`,
+  maker: `${origin}/#maker`,
 };
 const ref = (key: keyof typeof id) => ({ "@id": id[key] });
 
@@ -50,6 +51,21 @@ export const siteGraph = {
       url: abs("/"),
       logo: abs("/brand/pukaar-logo-color.svg"),
       sameAs: [links.repo],
+      founder: ref("maker"),
+      contactPoint: {
+        "@type": "ContactPoint",
+        contactType: "customer support",
+        url: abs(routes.contact),
+        availableLanguage: "en",
+      },
+    },
+    // Named on the About page and in the repo's trusted-signer entry.
+    {
+      "@type": "Person",
+      "@id": id.maker,
+      name: maker.name,
+      url: maker.github,
+      sameAs: [maker.github],
     },
     {
       "@type": "WebSite",
@@ -75,13 +91,14 @@ export const siteGraph = {
       license: ["https://opensource.org/license/mit", "https://www.apache.org/licenses/LICENSE-2.0"],
       offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
       sameAs: [links.repo],
+      author: ref("maker"),
       publisher: ref("org"),
     },
   ],
 };
 
-const webPage = (path: string, name: string, description: string) => ({
-  "@type": "WebPage",
+const webPage = (path: string, name: string, description: string, type = "WebPage") => ({
+  "@type": type,
   "@id": `${abs(path)}#webpage`,
   url: abs(path),
   name,
@@ -147,3 +164,11 @@ export const installGraph = graph(
   ...installWays.ways.map(howTo),
   breadcrumb(installPage.path, "Install"),
 );
+
+const withCrumb = (page: object, path: string) => ({ ...page, breadcrumb: { "@id": `${abs(path)}#breadcrumb` } });
+
+export const aboutGraph = (title: string, description: string) =>
+  graph(withCrumb(webPage(routes.about, title, description, "AboutPage"), routes.about), breadcrumb(routes.about, "About"));
+
+export const contactGraph = (title: string, description: string) =>
+  graph(withCrumb(webPage(routes.contact, title, description, "ContactPage"), routes.contact), breadcrumb(routes.contact, "Contact"));

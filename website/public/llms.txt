@@ -1,0 +1,27 @@
+# Pukaar
+
+> Pukaar is a community app for a shared place: reports, chat, meetings and a showcase of what members built. A fix counts only when the reporter, or two other residents, confirm it.
+
+Pukaar is an independent app built on Logos Basecamp for the Field Station brief. It is open source under MIT or Apache-2.0. Version 0.4.2 is an unaudited pilot. It runs on a Mac with Apple silicon and on 64-bit Linux laptops, and it needs an internet link. A phone path is planned with no date. The Dhun residency ran with residents only, and no figures are shared.
+
+## Docs and install
+
+- [Install](https://pukaar-logos.vercel.app/install): steps for a Mac or a Linux laptop
+- [Package source for Logos Basecamp](https://pukaar-logos.vercel.app/basecamp): the source file to add in Basecamp
+- [Release v0.4.2](https://github.com/adysingh5711/pukaar/releases/tag/v0.4.2): the package files
+
+## About and contact
+
+- [About](https://pukaar-logos.vercel.app/about): what Pukaar is, who made it and its limits
+- [Contact](https://pukaar-logos.vercel.app/contact): GitHub issues and private security reports
+
+## Source
+
+- [GitHub repository](https://github.com/adysingh5711/pukaar)
+- [Documentation](https://github.com/adysingh5711/pukaar/tree/main/docs)
+- [Security document](https://github.com/adysingh5711/pukaar/blob/main/docs/security.md)
+
+## Optional
+
+- [Privacy policy](https://pukaar-logos.vercel.app/privacy)
+- [Terms of use](https://pukaar-logos.vercel.app/terms)

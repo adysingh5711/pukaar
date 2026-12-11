@@ -10,12 +10,19 @@ export const links = {
   basecamp: "https://github.com/logos-co/logos-basecamp",
   logos: "https://logos.co",
   repoSource: "https://pukaar-logos.vercel.app/basecamp",
+  advisory: "https://github.com/adysingh5711/pukaar/security/advisories/new",
+  signerEntry: "https://github.com/adysingh5711/pukaar/blob/main/public/install/logos-repo.json",
 } as const;
+
+// The maker is named in the repo's trusted-signer entry and is the GitHub owner of the repo.
+export const maker = { name: "Aditya Singh", github: "https://github.com/adysingh5711", handle: "adysingh5711" } as const;
 
 // Pages inside this site.
 export const routes = {
   home: "/",
   install: "/install",
+  about: "/about",
+  contact: "/contact",
   privacy: "/privacy",
   terms: "/terms",
   security: "/security",

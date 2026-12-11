@@ -9,6 +9,8 @@ import { Button } from "./Button";
 const updated = new Date(lastModified).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 
 const legal = [
+  { href: "/about", label: "About" },
+  { href: "/contact", label: "Contact" },
   { href: "/privacy", label: "Privacy" },
   { href: "/terms", label: "Terms" },
   { href: "/security", label: "Security" },
@@ -35,7 +37,7 @@ export function Footer() {
               </Button>
             ))}
           </div>
-          <nav aria-label="Legal" className="flex gap-5 font-mono text-xs text-dim">
+          <nav aria-label="Legal" className="flex flex-wrap gap-x-5 gap-y-2 font-mono text-xs text-dim">
             {legal.map((l) => (
               <Link key={l.href} href={l.href} className="rounded-sm underline-offset-4 transition-colors hover:text-ink hover:underline">
                 {l.label}

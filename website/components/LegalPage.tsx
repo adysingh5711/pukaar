@@ -11,11 +11,15 @@ const body = [
   "[&_a]:text-ink [&_a]:underline [&_a]:underline-offset-4 [&_a:hover]:text-signal",
 ].join(" ");
 
-export function LegalPage({ title, children }: { title: string; children: React.ReactNode }) {
+import { Breadcrumb } from "./Breadcrumb";
+
+export function LegalPage({ title, crumb, byline, children }: { title: string; crumb?: string; byline?: React.ReactNode; children: React.ReactNode }) {
   return (
     <article className="mx-auto max-w-7xl px-5 pt-32 pb-24 sm:px-8 md:pt-40 md:pb-32">
+      {crumb && <Breadcrumb label={crumb} />}
       <h1 className="font-serif text-[clamp(2.75rem,7vw,5.5rem)] leading-[0.95] tracking-[-0.025em] text-balance">{title}</h1>
       <p className="mt-6 font-mono text-xs text-bronze">Last updated {legalUpdated}</p>
+      {byline && <p className="mt-2 font-mono text-xs text-bronze">{byline}</p>}
       <div className={body}>{children}</div>
     </article>
   );
