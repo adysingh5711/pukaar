@@ -9,6 +9,7 @@ export const metadata: Metadata = pageMeta({
   description:
     "How to report a security problem in Pukaar. Report it privately on GitHub, test only your own setup and learn what to expect from the maintainers.",
   path: routes.security,
+  ownImage: true,
 });
 
 const advisory = "https://github.com/adysingh5711/pukaar/security/advisories/new";

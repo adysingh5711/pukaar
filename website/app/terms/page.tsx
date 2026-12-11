@@ -9,6 +9,7 @@ export const metadata: Metadata = pageMeta({
   description:
     "The terms for using the Pukaar website and app. Pukaar is open source under MIT or Apache-2.0, comes with no warranty and is an unaudited pilot.",
   path: routes.terms,
+  ownImage: true,
 });
 
 export default function TermsPage() {

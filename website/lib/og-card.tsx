@@ -5,7 +5,7 @@ import { logoDataUri } from "./og-logo";
 export const cardSize = { width: 1200, height: 630 };
 
 // The 1200x630 share card: dark ink, the bell, the liner. Orange only in the bell and one rule.
-export async function card(headline: string = site.liner) {
+export async function card(headline: string = site.liner, subline?: string) {
   const logo = await logoDataUri();
   return new ImageResponse(
     (
@@ -16,6 +16,7 @@ export async function card(headline: string = site.liner) {
           <div style={{ fontSize: 40, letterSpacing: 6, textTransform: "uppercase", color: "#a3a49c" }}>{site.name}</div>
           <div style={{ width: 96, height: 4, background: "#ff6700", margin: "28px 0 36px" }} />
           <div style={{ fontSize: headline.length > 48 ? 64 : 76, lineHeight: 1.08, letterSpacing: -1.5 }}>{headline}</div>
+          {subline && <div style={{ fontSize: 34, lineHeight: 1.3, marginTop: 28, color: "#a3a49c" }}>{subline}</div>}
         </div>
       </div>
     ),

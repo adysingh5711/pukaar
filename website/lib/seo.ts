@@ -30,7 +30,7 @@ export function pageMeta({ title, description, path, ownImage = false }: { title
     alternates: { canonical: path },
     // Explicit and snippet-eligible: no nosnippet, no max-snippet:0.
     robots: { index: true, follow: true, "max-image-preview": "large", "max-snippet": -1 },
-    openGraph: { type: "website", url: path, siteName: site.name, locale: "en_US", title, description, ...(!ownImage && { images: [{ url: "/opengraph-image", width: 1200, height: 630, alt: title }] }) },
+    openGraph: { type: "website", url: path, siteName: site.name, locale: "en_US", title, description, ...(!ownImage && { images: [{ url: "/opengraph-image", type: "image/png", width: 1200, height: 630, alt: title }] }) },
     twitter: { card: "summary_large_image", title, description, ...(!ownImage && { images: ["/twitter-image"] }) },
   };
 }
