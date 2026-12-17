@@ -16,7 +16,7 @@ pub const LEZ_RPC: &str = "https://testnet.lez.logos.co";
 /// The `pukaar_communities` program (base58 account id of its header), once it is deployed on the v0.4.1 testnet:
 /// paste the id that `program-loader deploy` prints. Empty means "not deployed yet": the chain is neither read nor
 /// written and the UI shows `NOT_DEPLOYED`. `PUKAAR_PROGRAM_ID` overrides it (a local sequencer has its own).
-pub const PROGRAM_ID: &str = "";
+pub const PROGRAM_ID: &str = "pHvbf2mowBszAttFPcQ618cyooCG6UDmTfUAtpHoy96";
 
 /// The zone of the LEZ v0.4.1 testnet: every signature is bound to it, so this build must not talk to any other
 /// chain. `PUKAAR_ZONE_ID` (64 hex characters) overrides it, which a local sequencer needs: its zone is its own.
