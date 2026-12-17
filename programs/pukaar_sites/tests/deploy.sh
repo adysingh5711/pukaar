@@ -4,7 +4,7 @@
 #   PAYER_T  the test member that pays (default t9, funded at genesis by scripts/lez-local.sh); PAYER is its account id
 # Sets RUNNER (the debug runner), PAYER, and after `deploy_program`, HEADER = the program id.
 
-export LEE_WALLET_HOME_DIR="${LEE_WALLET_HOME_DIR:-/Users/aditya/Dev/Hackathons/logos-works/wallet-homes/local-v0.4}"   # what scripts/lez-local.sh start creates
+export LEE_WALLET_HOME_DIR="${LEE_WALLET_HOME_DIR:-/Users/aditya.s/Dev/Hackathons/logos-works/wallet-homes/local-v0.4}"   # what scripts/lez-local.sh start creates
 case "$LEE_WALLET_HOME_DIR" in *testnet*) echo "refusing the testnet wallet home" >&2; exit 1;; esac
 # the home's own sequencer must be loopback too: a local-named home can point at the testnet
 case "$(jq -r .sequencer.sequencer_addr "$LEE_WALLET_HOME_DIR/wallet_config.json")" in

@@ -6,7 +6,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BASE="${PUKAAR_BASECAMP_DIR:-$HOME/.local/share/pukaar-basecamp}"
-SPR_FILE=/Users/aditya/Dev/Hackathons/logos-works/storage-direct-spr-a.txt
+SPR_FILE=/Users/aditya.s/Dev/Hackathons/logos-works/storage-direct-spr-a.txt
 PORT_A=18211 PORT_B=18212
 
 pid_of() { pgrep -f -- "--user-dir $BASE/$1\$" | head -1 || true; }

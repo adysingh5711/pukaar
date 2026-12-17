@@ -16,7 +16,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 [ "${I_APPROVE_TESTNET_WRITE:-}" = 1 ] || { echo "set I_APPROVE_TESTNET_WRITE=1: this sends paid txs to the public testnet" >&2; exit 2; }
-export LEE_WALLET_HOME_DIR="${LEE_WALLET_HOME_DIR:-/Users/aditya/Dev/Hackathons/logos-works/wallet-homes/testnet}"
+export LEE_WALLET_HOME_DIR="${LEE_WALLET_HOME_DIR:-/Users/aditya.s/Dev/Hackathons/logos-works/wallet-homes/testnet}"
 case "$LEE_WALLET_HOME_DIR" in *testnet*) ;; *) echo "not the testnet wallet home" >&2; exit 1;; esac
 : "${PUKAAR_PROGRAM_ID:?set PUKAAR_PROGRAM_ID to the header account id of the deployed program}"
 : "${LEE_WALLET_PASSWORD:?set LEE_WALLET_PASSWORD}"

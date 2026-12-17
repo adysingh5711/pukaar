@@ -10,8 +10,8 @@
 # Testnet wallet: scripts/lez-testnet.sh (never mix the two)
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LEZ=${LEZ:-/Users/aditya/Dev/Hackathons/logos-works/logos-execution-zone-v0.4}
-export LEZ_HOMES=${LEZ_HOMES:-/Users/aditya/Dev/Hackathons/logos-works/wallet-homes}
+LEZ=${LEZ:-/Users/aditya.s/Dev/Hackathons/logos-works/logos-execution-zone-v0.4}
+export LEZ_HOMES=${LEZ_HOMES:-/Users/aditya.s/Dev/Hackathons/logos-works/wallet-homes}
 LOG=${LEZ_LOG:-/tmp/lez-sequencer.log}
 BIN=${LEZ_BIN:-$LEZ/target/release}
 SEQ_HOME=$LEZ_HOMES/sequencer-local

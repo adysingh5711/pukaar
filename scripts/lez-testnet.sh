@@ -3,7 +3,7 @@
 # and even then it runs only if the sequencer's `getZoneId` is the pinned testnet zone (PUKAAR_ZONE_ID).
 # The wallet storage is encrypted: export LEE_WALLET_PASSWORD (the password is never stored here), or the wallet prompts on the TTY.
 # Use a wallet home created by the v0.4.1 wallet; the zone of the v0.3.1 testnet was another one.
-export LEE_WALLET_HOME_DIR=${LEE_WALLET_HOME_DIR:-/Users/aditya/Dev/Hackathons/logos-works/wallet-homes/testnet}
+export LEE_WALLET_HOME_DIR=${LEE_WALLET_HOME_DIR:-/Users/aditya.s/Dev/Hackathons/logos-works/wallet-homes/testnet}
 ZONE=${PUKAAR_ZONE_ID:-52a0e23142834d7fd34215a14622015982d3c0b2e5c0252a74addf9bb6671bcb}
 ok=0
 # help/version only as the first argument or the sole argument after a subcommand (`wallet account --help`)
