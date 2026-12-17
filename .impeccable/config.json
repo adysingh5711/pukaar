@@ -32,6 +32,21 @@
         "value": "instrument sans",
         "createdAt": "2026-10-29T02:11:47.732Z",
         "reason": "orchestrator: font chosen in design/BRIEF.md direction 2; real app uses system font fallback"
+      },
+      {
+        "rule": "overused-font",
+        "value": "instrument serif",
+        "createdAt": "2026-12-11T15:07:27.188Z",
+        "reason": "user asked to match the website; website/DESIGN-NOTES.md pins Instrument Serif as the display face"
+      },
+      {
+        "rule": "oversized-h1",
+        "value": "*",
+        "files": [
+          "design/mockup-explorations/09-welcome-variants/*.html"
+        ],
+        "createdAt": "2026-12-11T15:27:41.897Z",
+        "reason": "Instrument Serif is condensed: the 72-96px welcome headline sets on two or three lines; checked in every 1400x900 render"
       }
     ]
   }
