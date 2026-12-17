@@ -32,6 +32,8 @@
           cp ${./src/demo.js} $out/lib/src/demo.js
           cp ${./src/tour.js} $out/lib/src/tour.js
           cp ${./src/images/courtyard-dusk-young.jpg} $out/lib/src/images/courtyard-dusk-young.jpg
+          cp ${./src/images/home-tap-morning.jpg} $out/lib/src/images/home-tap-morning.jpg
+          cp ${./src/images/home-tap-dusk.jpg} $out/lib/src/images/home-tap-dusk.jpg
           cp ${./src/fonts/InstrumentSerif-Regular.ttf} $out/lib/src/fonts/InstrumentSerif-Regular.ttf
         '';
       })) // { inherit (c) src version lgxAssets; };

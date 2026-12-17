@@ -1454,18 +1454,18 @@ Item {
         color: root.wash(tint, root.t.well, strength)
         Icon { anchors.centerIn: parent; name: tile.glyph; size: tile.size < 32 ? 16 : 18; color: tile.tint }
     }
-    // A Home row that opens a page (the whole row is one button). `flat` is Harbor's .nrow: one 56 px line, the target page
-    // muted on the right with a chevron. Otherwise Harbor's `.all a`: icon tile, a bold line and a muted line under it.
+    // A Home row that opens a page (the whole row is one button), on a hairline. `flat` (Needs you): the icon in the row's tone, a
+    // medium line, and at the right the target page in small capitals with an accent arrow. Otherwise (Everything in): a muted icon,
+    // the label with an accent arrow, and the muted `detail` under it.
     component HomeRow: AbstractButton {
         id: row
         property string glyph
         property string detail
-        property color tint: root.t.accent
+        property color tint: root.t.muted
         property bool flat: false
         Layout.fillWidth: true
-        Layout.leftMargin: -12; Layout.rightMargin: -12
-        implicitHeight: flat ? 56 : implicitContentHeight + topPadding + bottomPadding
-        padding: 12
+        implicitHeight: implicitContentHeight + topPadding + bottomPadding
+        topPadding: flat ? 16 : 18; bottomPadding: topPadding; leftPadding: 4; rightPadding: 4
         hoverEnabled: true
         focusPolicy: Qt.StrongFocus
         Accessible.role: Accessible.Button
@@ -1473,22 +1473,85 @@ Item {
         HoverHandler { cursorShape: Qt.PointingHandCursor }
         Keys.onReturnPressed: clicked()
         Keys.onEnterPressed: clicked()
-        background: Rectangle {
-            radius: root.radii.card; color: row.hovered ? root.t.card : "transparent"
-            border.width: row.visualFocus ? 2 : 0; border.color: root.t.focus
-            Behavior on color { EasedColor {} }
+        background: Item {
+            Rectangle {
+                anchors.fill: parent; radius: root.radii.box; color: row.hovered ? root.t.hoverSoft : "transparent"
+                border.width: row.visualFocus ? 2 : 0; border.color: root.t.focus
+                Behavior on color { EasedColor {} }
+            }
+            Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: 1; color: root.t.bd }
         }
         contentItem: RowLayout {
-            spacing: 14
-            IconTile { Layout.alignment: row.flat ? Qt.AlignVCenter : Qt.AlignTop; glyph: row.glyph; tint: row.tint; strength: row.flat ? 0.16 : 0.12 }
+            spacing: 16
+            Icon { Layout.alignment: row.flat ? Qt.AlignVCenter : Qt.AlignTop; Layout.topMargin: row.flat ? 0 : 2; name: row.glyph; size: 18; color: row.flat ? row.tint : root.t.muted }
             ColumnLayout {
                 Layout.fillWidth: true; Layout.alignment: Qt.AlignVCenter
-                spacing: 1
-                Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: row.text; font.weight: row.flat ? Font.Medium : Font.DemiBold; font.pointSize: row.flat ? root.sizes.lead : root.sizes.body }
+                spacing: 3
+                RowLayout {
+                    Layout.fillWidth: true; spacing: 6
+                    Label { Layout.fillWidth: row.flat; wrapMode: Text.Wrap; text: row.text; font.weight: Font.Medium; font.pointSize: root.sizes.lead }
+                    Label { visible: !row.flat; text: "→"; color: root.t.accent; font.pointSize: root.sizes.lead }
+                    Item { visible: !row.flat; Layout.fillWidth: true }
+                }
                 Label { visible: !row.flat && row.detail !== ""; Layout.fillWidth: true; wrapMode: Text.Wrap; text: row.detail; color: root.t.muted; font.pointSize: root.sizes.small }
             }
-            Label { visible: row.flat && row.detail !== ""; text: row.detail; color: root.t.muted; font.pointSize: root.sizes.small }
-            Icon { visible: row.flat; name: "chev"; size: 16; color: root.t.muted }
+            Label {
+                visible: row.flat && row.detail !== ""; text: row.detail.toUpperCase(); color: root.t.muted
+                font.family: "monospace"; font.pointSize: root.px(11); font.letterSpacing: 1.2
+            }
+            Label { visible: row.flat; text: "→"; color: root.t.accent; font.pointSize: root.sizes.lead }
+        }
+    }
+    // One of Home's four steps: a hairline with a short accent segment at its left end, "01" in monospace, a medium title, then the step's own text.
+    component HomeStep: ColumnLayout {
+        id: hs
+        property int n
+        property string title
+        default property alias content: hsBody.data
+        Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.alignment: Qt.AlignTop
+        spacing: 0
+        Item {
+            Layout.fillWidth: true; implicitHeight: 1
+            Rectangle { anchors.fill: parent; color: root.t.bd }
+            Rectangle { width: 28; height: parent.height; color: root.t.accent }
+        }
+        Label { Layout.topMargin: 16; text: (hs.n < 10 ? "0" : "") + hs.n; color: root.t.muted; font.family: "monospace"; font.pointSize: root.px(13); font.letterSpacing: 1 }
+        ColumnLayout {
+            id: hsBody
+            Layout.fillWidth: true; Layout.topMargin: 14
+            spacing: 6
+            Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: hs.title; font.weight: Font.Medium; font.pointSize: root.sizes.lead }
+        }
+    }
+    // Home's pill buttons, fully rounded: `fill` (the accent, the one main action), `line` (a hairline over the photo) or `text` (no frame, muted).
+    // `tall` is the height in px: 44 on the banner, 36 inside the tour row.
+    component HomePill: Button {
+        id: pill
+        property string kind: "line"
+        property int tall: 44
+        readonly property bool hot: hovered || down
+        implicitHeight: tall
+        leftPadding: tall > 40 ? 22 : 16; rightPadding: leftPadding; topPadding: 0; bottomPadding: 0
+        hoverEnabled: true
+        focusPolicy: Qt.StrongFocus
+        font.weight: Font.Medium; font.pointSize: tall > 40 ? root.baseSize : root.smallSize
+        scale: down ? 0.97 : 1
+        Behavior on scale { Eased { duration: 100 } }
+        HoverHandler { cursorShape: Qt.PointingHandCursor }
+        Keys.onReturnPressed: clicked()
+        Keys.onEnterPressed: clicked()
+        contentItem: Label {
+            text: pill.text; font: pill.font; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+            color: pill.kind === "fill" ? (root.dark ? root.t.onPrimary : "#ffffff") : pill.kind === "text" && !pill.hot ? root.t.muted : root.t.fg
+            Behavior on color { EasedColor {} }
+        }
+        background: Rectangle {
+            radius: height / 2
+            color: pill.kind === "fill" ? (pill.hot ? Qt.tint(root.t.accent, root.fade("#ffffff", 0.12)) : root.t.accent)
+                : pill.hot ? root.t.hover : pill.kind === "line" ? root.fade(root.t.page, 0.6) : "transparent"
+            border.width: pill.visualFocus ? 2 : pill.kind === "text" ? 0 : 1
+            border.color: pill.visualFocus ? root.t.focus : pill.kind === "fill" ? color : root.t.bd
+            Behavior on color { EasedColor {} }
         }
     }
     // A place code that opens that place in History. A button of its own, so a click on it never
@@ -2255,8 +2318,12 @@ Item {
         font.weight: Font.DemiBold
         font.pointSize: root.sizes.h3
     }
-    // Harbor's .hsec h2: a Home section's title (20 px) with the section gap above it.
-    component HomeHead: Heading { Layout.topMargin: 36; font.pointSize: root.sizes.h2 }
+    // A Home section's title with the section gap above it: the serif, 36 px, regular.
+    component HomeHead: Heading {
+        Layout.topMargin: 56; Layout.bottomMargin: 10
+        font.family: serifFont.font.family; font.weight: Font.Normal; font.pointSize: root.px(36); font.letterSpacing: -0.5
+        lineHeight: 1.1; lineHeightMode: Text.ProportionalHeight
+    }
 
     // A box the reader opens on demand: a 52 px header (chevron, title, a muted aside such as a count)
     // that is one button (Space or Enter toggles it), then a bordered body. `inner` is the flat version
@@ -3802,7 +3869,7 @@ Item {
                 // waits for you, how a report moves here, and every page with one line on what it is for.
                 TabPage {
                     id: homePage
-                    maxWidth: 880
+                    maxWidth: 100000   // the banner runs edge to edge; the content below caps itself (measure)
                     readonly property string site: root.info.name || "this site"
                     // The four live stages (Closed is left out): open work, and fixes still in the Issue Tracker. Every issue
                     // counts here, whatever "Only my reports" says.
@@ -3818,8 +3885,13 @@ Item {
                     }
                     readonly property var stages: Object.keys(stageWords).filter(function (g) { return homePage.tally[g] > 0 })
                     readonly property int open: tally.reported + tally.progress + tally.awaiting
-                    readonly property string today: (open ? root.plural(open, "issue") + (open === 1 ? " is" : " are") + " open" : "No issue is open")
-                        + (tally.resolved ? ", " + tally.resolved + (tally.resolved === 1 ? " was" : " were") + " fixed in the last 14 days."
+                    readonly property int padX: root.compactRows ? 24 : 56   // the banner's text and the content below share one left edge
+                    readonly property int measure: 1180                      // the widest the content column grows; the photo still runs edge to edge
+                    function numWord(n) { return n < 10 ? ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"][n] : String(n) }   // 1 to 9 in words: the serif's "1" reads as "l"
+                    // The sentence under "The site today", split so its count phrase can wear the accent colour.
+                    readonly property string todayLead: open ? numWord(open).charAt(0).toUpperCase() + numWord(open).slice(1) + (open === 1 ? " issue" : " issues") : "No issue"
+                    readonly property string todayRest: (open === 1 ? " is" : open ? " are" : " is") + " open"
+                        + (tally.resolved ? ", and " + numWord(tally.resolved) + (tally.resolved === 1 ? " was" : " were") + " fixed in the last 14 days."
                                           : ", and nothing was fixed in the last 14 days.")
                     // What waits for this viewer, one row each, only when there is some (late issues: for the staff, who can act on them).
                     // `mine` sets the Issue Tracker's switch.
@@ -3838,182 +3910,244 @@ Item {
 
                     function openBoard() { root.onlyMine = false; root.openPage("board") }
 
-                    ColumnLayout {   // greeting, the site's name, what Pukaar is for, who you are here, the two ways in
-                        Layout.fillWidth: true; Layout.topMargin: 10
-                        spacing: 0
-                        Label {
-                            readonly property int hour: new Date(root.now * 1000).getHours()
-                            Layout.fillWidth: true; wrapMode: Text.Wrap
-                            text: (hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening") + (root.me.name ? ", " + root.me.name : "") + "."
-                            color: root.t.muted; font.pointSize: root.sizes.lead
+                    Item {   // the photo banner, edge to edge: the people stay at the right, the page colour washes over the left and the foot
+                        id: homeHero
+                        Layout.fillWidth: true
+                        readonly property real titlePx: Math.max(52, Math.min(96, width * 0.082))   // the site's name: 96 px on a wide window
+                        readonly property real textX:Math.max(0, (width - homePage.measure) / 2) + homePage.padX
+                        Layout.preferredHeight: Math.max(heroText.implicitHeight + 120, Math.round(Math.min(470, width * 0.4)))
+                        clip: true
+                        Image {
+                            anchors.fill: parent
+                            source: root.dark ? "src/images/home-tap-dusk.jpg" : "src/images/home-tap-morning.jpg"
+                            fillMode: Image.PreserveAspectCrop; horizontalAlignment: Image.AlignRight
+                            asynchronous: true
                         }
-                        Label {
-                            Layout.fillWidth: true; Layout.topMargin: 4; wrapMode: Text.Wrap
-                            text: root.info.name || "Waiting for site data…"
-                            font.pointSize: root.sizes.hero; font.weight: Font.DemiBold; font.letterSpacing: -0.8
+                        Rectangle {   // left wash, so the text reads
+                            anchors.fill: parent
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: 0; color: root.fade(root.t.page, 0.9) }
+                                GradientStop { position: 0.38; color: root.fade(root.t.page, 0.7) }
+                                GradientStop { position: 0.64; color: root.fade(root.t.page, 0) }
+                            }
                         }
-                        Label {
-                            Layout.fillWidth: true; Layout.maximumWidth: root.px(560); Layout.topMargin: 12; wrapMode: Text.Wrap
-                            text: "Report what is broken, follow it until it is fixed, and keep the record honest."
-                            font.pointSize: root.px(17)
+                        Rectangle {   // foot wash, so the banner melts into the page
+                            anchors.fill: parent
+                            gradient: Gradient {
+                                GradientStop { position: 0; color: root.fade(root.t.page, 0) }
+                                GradientStop { position: 0.7; color: root.fade(root.t.page, 0) }
+                                GradientStop { position: 1; color: root.t.page }
+                            }
                         }
-                        Label {
-                            Layout.fillWidth: true; Layout.topMargin: 6; wrapMode: Text.Wrap; color: root.t.muted
-                            text: root.approved ? "You are " + (/^[AEIOU]/.test(root.roleName) ? "an " : "a ") + root.roleName.toLowerCase() + " here."
-                                : root.removed ? "Your role here was removed. You can still read the record."
-                                : root.awaitingApproval ? "Waiting for approval. Once an admin approves you, you can report, meet and send messages."
-                                : "You do not have a role here yet."
-                        }
-                        Flow {
-                            Layout.fillWidth: true; Layout.topMargin: 22
-                            spacing: 10
-                            FramedButton { visible: root.approved; kind: "primary"; text: "Report an issue"; onClicked: root.openPage("report") }
-                            FramedButton { text: "Open Issue Tracker"; onClicked: root.openPage("board") }
-                        }
-                    }
-                    Rectangle {   // the one invitation to the guided tour; "Later" ends it for good, nothing starts the tour by itself
-                        objectName: "tourInvite"
-                        visible: root.inSite && !prefs.tourDone && !root.touring
-                        Layout.fillWidth: true; Layout.topMargin: 12
-                        implicitHeight: inviteRow.implicitHeight + 28
-                        radius: root.radii.card; color: root.t.accentBg; border.color: root.t.accentBd
-                        RowLayout {
-                            id: inviteRow
-                            anchors { fill: parent; leftMargin: 18; rightMargin: 18; topMargin: 14; bottomMargin: 14 }
-                            spacing: 14
-                            Icon { Layout.alignment: Qt.AlignVCenter; name: "info"; size: 16; color: root.t.accent }
-                            Label { Layout.fillWidth: true; Layout.alignment: Qt.AlignVCenter; wrapMode: Text.Wrap; text: "Take a one-minute tour. It uses sample data, so nothing real is touched." }
+                        ColumnLayout {   // greeting, the site's name, what Pukaar is for, who you are here, the two ways in
+                            id: heroText
+                            anchors { left: parent.left; leftMargin: homeHero.textX; bottom: parent.bottom; bottomMargin: root.compactRows ? 32 : 48 }
+                            width: Math.min(homeHero.width - homeHero.textX - homePage.padX, 720)
+                            spacing: 0
+                            Label {
+                                readonly property int hour: new Date(root.now * 1000).getHours()
+                                Layout.fillWidth: true; wrapMode: Text.Wrap
+                                text: (hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening") + (root.me.name ? ", " + root.me.name : "") + "."
+                                color: root.t.muted; font.pointSize: root.px(17)
+                            }
+                            Label {
+                                Layout.fillWidth: true; Layout.topMargin: 6; wrapMode: Text.Wrap
+                                text: root.info.name || "Waiting for site data…"
+                                font.family: serifFont.font.family; font.weight: Font.Normal
+                                font.pointSize: root.px(homeHero.titlePx)
+                                font.letterSpacing: -homeHero.titlePx * 0.015
+                                lineHeight: 0.95; lineHeightMode: Text.ProportionalHeight
+                            }
+                            Label {
+                                Layout.fillWidth: true; Layout.maximumWidth: 480; Layout.topMargin: 18; wrapMode: Text.Wrap
+                                text: "Report what is broken, follow it until it is fixed, and keep the record honest."
+                                font.pointSize: root.px(18)
+                            }
+                            Label {
+                                Layout.fillWidth: true; Layout.maximumWidth: 480; Layout.topMargin: 4; wrapMode: Text.Wrap; color: root.t.muted
+                                text: root.approved ? "You are " + (/^[AEIOU]/.test(root.roleName) ? "an " : "a ") + root.roleName.toLowerCase() + " here."
+                                    : root.removed ? "Your role here was removed. You can still read the record."
+                                    : root.awaitingApproval ? "Waiting for approval. Once an admin approves you, you can report, meet and send messages."
+                                    : "You do not have a role here yet."
+                            }
                             Flow {
-                                Layout.alignment: Qt.AlignVCenter; spacing: 8
-                                FramedButton { text: "Take the tour"; kind: "primary"; onClicked: root.startTour() }
-                                FramedButton { text: "Later"; onClicked: prefs.tourDone = true }
+                                Layout.fillWidth: true; Layout.topMargin: 24
+                                spacing: 10
+                                HomePill { visible: root.approved; kind: "fill"; text: "Report an issue"; onClicked: root.openPage("report") }
+                                HomePill { text: "Open Issue Tracker"; onClicked: root.openPage("board") }
                             }
                         }
                     }
 
-                    HomeHead { text: "The site today" }
-                    Note { Layout.bottomMargin: 6; font.pointSize: root.sizes.lead; text: root.issues.length ? homePage.today : "No reports yet. When someone reports a fault, it shows here and in the Issue Tracker." }
-                    Item {   // one bar in the stage colours, as long as the counts are big; the legend under it says the numbers
-                        id: stageBar
-                        objectName: "stageBar"
-                        visible: homePage.stages.length > 0
-                        Layout.fillWidth: true
-                        implicitHeight: 14
-                        Accessible.ignored: true
-                        readonly property int total: homePage.open + homePage.tally.resolved
-                        Row {
-                            spacing: 3
+                    ColumnLayout {   // everything under the banner: one column, capped and centred, on the banner's left edge
+                        Layout.fillWidth: true; Layout.maximumWidth: homePage.measure; Layout.alignment: Qt.AlignHCenter
+                        Layout.leftMargin: homePage.padX; Layout.rightMargin: homePage.padX; Layout.bottomMargin: 56
+                        spacing: 8
+
+                        Rectangle {   // the one invitation to the guided tour; "Later" ends it for good, nothing starts the tour by itself
+                            objectName: "tourInvite"
+                            visible: root.inSite && !prefs.tourDone && !root.touring
+                            Layout.fillWidth: true; Layout.topMargin: 20
+                            implicitHeight: inviteRow.implicitHeight + 28
+                            radius: Math.min(height / 2, 32); color: "transparent"; border.color: root.t.bd
+                            RowLayout {
+                                id: inviteRow
+                                anchors { fill: parent; leftMargin: 20; rightMargin: 8; topMargin: 14; bottomMargin: 14 }
+                                spacing: 14
+                                Icon { Layout.alignment: Qt.AlignVCenter; name: "info"; size: 16; color: root.t.accent }
+                                Label { Layout.fillWidth: true; Layout.alignment: Qt.AlignVCenter; wrapMode: Text.Wrap; text: "Take a one-minute tour. It uses sample data, so nothing real is touched." }
+                                HomePill { Layout.alignment: Qt.AlignVCenter; tall: 36; text: "Take the tour"; onClicked: root.startTour() }
+                                HomePill { Layout.alignment: Qt.AlignVCenter; tall: 36; kind: "text"; text: "Later"; onClicked: prefs.tourDone = true }
+                            }
+                        }
+
+                        HomeHead { text: "The site today" }
+                        Label {
+                            Layout.fillWidth: true; Layout.maximumWidth: 780; wrapMode: Text.Wrap
+                            textFormat: root.issues.length ? Text.StyledText : Text.PlainText
+                            text: root.issues.length ? "<font color='" + root.t.accent + "'>" + homePage.todayLead + "</font>" + homePage.todayRest
+                                : "No reports yet. When someone reports a fault, it shows here and in the Issue Tracker."
+                            font.family: root.issues.length ? serifFont.font.family : systemFont.font.family
+                            font.pointSize: root.issues.length ? root.px(34) : root.sizes.lead
+                            lineHeight: root.issues.length ? 1.2 : 1; lineHeightMode: Text.ProportionalHeight
+                        }
+                        Item {   // one bar in the stage colours, as long as the counts are big; the legend under it says the numbers
+                            id: stageBar
+                            objectName: "stageBar"
+                            visible: homePage.stages.length > 0
+                            Layout.fillWidth: true; Layout.topMargin: 18
+                            implicitHeight: 6
+                            Accessible.ignored: true
+                            readonly property int total: homePage.open + homePage.tally.resolved
+                            Row {
+                                spacing: 3
+                                Repeater {
+                                    model: homePage.stages
+                                    delegate: Rectangle {
+                                        required property string modelData
+                                        width: (stageBar.width - 3 * (homePage.stages.length - 1)) * homePage.tally[modelData] / stageBar.total
+                                        height: 6; radius: 3; color: root.t[modelData].edge
+                                        opacity: segHover.hovered ? 0.8 : 1
+                                        Behavior on opacity { Eased { duration: root.motion.fast } }
+                                        HoverHandler { id: segHover; cursorShape: Qt.PointingHandCursor }
+                                        TapHandler { onTapped: homePage.openBoard() }   // like the legend under it
+                                    }
+                                }
+                            }
+                        }
+                        Flow {   // the legend: each count opens the Issue Tracker
+                            Layout.fillWidth: true; Layout.topMargin: 6
+                            spacing: 24
                             Repeater {
                                 model: homePage.stages
-                                delegate: Rectangle {
+                                delegate: AbstractButton {
+                                    id: key
                                     required property string modelData
-                                    width: (stageBar.width - 3 * (homePage.stages.length - 1)) * homePage.tally[modelData] / stageBar.total
-                                    height: 14; radius: root.radii.box; color: root.t[modelData].edge
-                                    opacity: segHover.hovered ? 0.8 : 1
-                                    Behavior on opacity { Eased { duration: root.motion.fast } }
-                                    HoverHandler { id: segHover; cursorShape: Qt.PointingHandCursor }
-                                    TapHandler { onTapped: homePage.openBoard() }   // like the legend under it
+                                    readonly property string words: homePage.tally[modelData] + " " + homePage.stageWords[modelData]
+                                    padding: 2
+                                    hoverEnabled: true
+                                    focusPolicy: Qt.StrongFocus
+                                    Accessible.role: Accessible.Link
+                                    Accessible.name: words + ". Open the Issue Tracker"
+                                    HoverHandler { cursorShape: Qt.PointingHandCursor }
+                                    Keys.onReturnPressed: clicked()
+                                    Keys.onEnterPressed: clicked()
+                                    onClicked: homePage.openBoard()
+                                    contentItem: Row {
+                                        spacing: 8
+                                        Rectangle { anchors.verticalCenter: parent.verticalCenter; width: 7; height: 7; radius: 3.5; color: root.t[key.modelData].edge }
+                                        Label {   // the number in the text colour, the words muted (all of it in the text colour while hovered)
+                                            textFormat: Text.StyledText
+                                            text: "<font color='" + root.t.fg + "'>" + homePage.tally[key.modelData] + "</font> " + homePage.stageWords[key.modelData]
+                                            color: key.hovered ? root.t.fg : root.t.muted
+                                            font.family: "monospace"; font.pointSize: root.px(12)
+                                            Behavior on color { EasedColor {} }
+                                        }
+                                    }
+                                    background: Rectangle { radius: root.radii.box; color: "transparent"; border.width: key.visualFocus ? 2 : 0; border.color: root.t.focus }
                                 }
                             }
                         }
-                    }
-                    Flow {   // the legend: each count opens the Issue Tracker
-                        Layout.fillWidth: true; Layout.topMargin: 4
-                        spacing: 18
-                        Repeater {
-                            model: homePage.stages
-                            delegate: AbstractButton {
-                                id: key
-                                required property string modelData
-                                readonly property string words: homePage.tally[modelData] + " " + homePage.stageWords[modelData]
-                                padding: 2
-                                hoverEnabled: true
-                                focusPolicy: Qt.StrongFocus
-                                Accessible.role: Accessible.Link
-                                Accessible.name: words + ". Open the Issue Tracker"
-                                HoverHandler { cursorShape: Qt.PointingHandCursor }
-                                Keys.onReturnPressed: clicked()
-                                Keys.onEnterPressed: clicked()
-                                onClicked: homePage.openBoard()
-                                contentItem: Row {
-                                    spacing: 8
-                                    Rectangle { anchors.verticalCenter: parent.verticalCenter; width: 8; height: 8; radius: 4; color: root.t[key.modelData].edge }
-                                    Label { text: key.words; color: key.hovered ? root.t.fg : root.t.muted; font.pointSize: root.sizes.small; Behavior on color { EasedColor {} } }
+
+                        HomeHead { text: "Needs you" }
+                        ColumnLayout {   // a box of its own, so the tour can light the rows together
+                            objectName: "needsList"
+                            Layout.fillWidth: true; spacing: 0
+                            Rule { visible: homePage.needs.length > 0 }
+                            Note { visible: homePage.needs.length === 0; text: "Nothing waits for you."; color: root.t.muted }
+                            Repeater {
+                                model: homePage.needs
+                                delegate: HomeRow {
+                                    required property var modelData
+                                    flat: true; tint: modelData.tone
+                                    glyph: modelData.glyph; detail: modelData.to
+                                    text: modelData.n + " " + (modelData.n === 1 ? modelData.one : modelData.many)
+                                    onClicked: { if (modelData.mine !== undefined) root.onlyMine = modelData.mine; root.openPage(modelData.page) }
                                 }
-                                background: Rectangle { radius: root.radii.box; color: "transparent"; border.width: key.visualFocus ? 2 : 0; border.color: root.t.focus }
                             }
                         }
-                    }
 
-                    HomeHead { text: "Needs you" }
-                    ColumnLayout {   // a box of its own, so the tour can light the rows together
-                        objectName: "needsList"
-                        Layout.fillWidth: true; spacing: homePage.gap
-                        Note { visible: homePage.needs.length === 0; text: "Nothing waits for you."; color: root.t.muted }
-                        Repeater {
-                            model: homePage.needs
-                            delegate: HomeRow {
-                                required property var modelData
-                                flat: true; tint: modelData.tone
-                                glyph: modelData.glyph; detail: modelData.to
-                                text: modelData.n + " " + (modelData.n === 1 ? modelData.one : modelData.many)
-                                onClicked: { if (modelData.mine !== undefined) root.onlyMine = modelData.mine; root.openPage(modelData.page) }
+                        // The core's rule (logic/src/reducer.rs) in this site's own hours; a line shows only when the site has that value.
+                        HomeHead { text: "How reports move here" }
+                        GridLayout {
+                            Layout.fillWidth: true; Layout.topMargin: 8
+                            columns: root.compactRows ? 2 : 4; columnSpacing: 28; rowSpacing: 28
+                            uniformCellWidths: true
+                            HomeStep { n: 1; title: "Someone reports a fault"; Help { text: "A member says what is broken, and where." } }
+                            HomeStep {
+                                n: 2; title: "A steward acknowledges it"
+                                Help { visible: root.info.sla_ack_h !== undefined; text: "Within " + root.info.sla_ack_h + " h of the report." }
                             }
-                        }
-                    }
-
-                    // The core's rule (logic/src/reducer.rs) in this site's own hours; a line shows only when the site has that value.
-                    HomeHead { text: "How reports move here" }
-                    GridLayout {
-                        Layout.fillWidth: true; Layout.topMargin: 8
-                        columns: root.compactRows ? 2 : 4; columnSpacing: 24; rowSpacing: 20
-                        uniformCellWidths: true
-                        Step { across: true; n: 1; title: "Someone reports a fault"; Help { text: "A member says what is broken, and where." } }
-                        Step {
-                            across: true; n: 2; title: "A steward acknowledges it"
-                            Help { visible: root.info.sla_ack_h !== undefined; text: "Within " + root.info.sla_ack_h + " h of the report." }
-                        }
-                        Step {
-                            across: true; n: 3; title: "A steward fixes it"
-                            Help { text: (root.info.sla_fix_h !== undefined ? "Within " + root.info.sla_fix_h + " h of the report, and says" : "And says") + " what was done." }
-                        }
-                        Step { across: true; last: true; n: 4; title: "The fix is confirmed"; Help { text: "The reporter confirms it, or two other residents do. Until then it stays open." } }
-                    }
-                    Help {
-                        visible: root.info.max_open_per_author !== undefined; Layout.topMargin: 10
-                        text: "Each person can have " + root.info.max_open_per_author + " open reports at a time."
-                    }
-
-                    HomeHead { Layout.fillWidth: true; wrapMode: Text.Wrap; text: "Everything in " + homePage.site }
-                    GridLayout {
-                        Layout.fillWidth: true
-                        columns: root.compactRows ? 1 : 2; columnSpacing: 28; rowSpacing: 2
-                        uniformCellWidths: true
-                        Repeater {
-                            model: root.sections.filter(function (e) { return e.page !== "home" })
-                            delegate: HomeRow {
-                                required property var modelData
-                                Layout.alignment: Qt.AlignTop
-                                glyph: modelData.icon; text: modelData.label; detail: modelData.about
-                                onClicked: root.openPage(modelData.page)
+                            HomeStep {
+                                n: 3; title: "A steward fixes it"
+                                Help { text: (root.info.sla_fix_h !== undefined ? "Within " + root.info.sla_fix_h + " h of the report, and says" : "And says") + " what was done." }
                             }
+                            HomeStep { n: 4; title: "The fix is confirmed"; Help { text: "The reporter confirms it, or two other residents do. Until then it stays open." } }
                         }
-                    }
-
-                    Rule { Layout.topMargin: 32 }
-                    Help { visible: root.categories.length > 0; Layout.topMargin: 6; text: "Kinds of fault reported here: " + root.andList(root.categories) + "." }
-                    RowLayout {   // the record's state in words, and the page that explains it
-                        Layout.fillWidth: true; Layout.bottomMargin: 24
-                        spacing: 6
                         Help {
-                            Layout.fillWidth: false
-                            color: root.anchorState === "mismatch" ? root.t.danger : root.t.muted
-                            text: root.anchorState === "mismatch" ? "The record does not match its last anchor."
-                                : root.lastAnchor ? "The record was last anchored " + root.age(root.lastAnchor.ts) + "."
-                                : "The record has not been anchored yet."
+                            visible: root.info.max_open_per_author !== undefined; Layout.topMargin: 10
+                            text: "Each person can have " + root.info.max_open_per_author + " open reports at a time."
                         }
-                        LinkButton { text: "Integrity  ›"; Accessible.name: "Open Integrity"; onClicked: root.openPage("proof") }
-                        Item { Layout.fillWidth: true }
+
+                        HomeHead { Layout.fillWidth: true; wrapMode: Text.Wrap; text: "Everything in " + homePage.site }
+                        ColumnLayout {
+                            Layout.fillWidth: true; spacing: 0
+                            Rule {}
+                            GridLayout {
+                                Layout.fillWidth: true
+                                columns: root.compactRows ? 1 : 2; columnSpacing: 40; rowSpacing: 0
+                                uniformCellWidths: true
+                                Repeater {
+                                    model: root.sections.filter(function (e) { return e.page !== "home" })
+                                    delegate: HomeRow {
+                                        required property var modelData
+                                        Layout.alignment: Qt.AlignTop
+                                        glyph: modelData.icon; text: modelData.label; detail: modelData.about
+                                        onClicked: root.openPage(modelData.page)
+                                    }
+                                }
+                            }
+                        }
+
+                        Rule { Layout.topMargin: 48 }
+                        RowLayout {   // what is reported here on the left; the record's state in words, and the page that explains it, on the right
+                            Layout.fillWidth: true; Layout.topMargin: 10
+                            spacing: 24
+                            Help { visible: root.categories.length > 0; Layout.fillWidth: true; text: "Kinds of fault reported here: " + root.andList(root.categories) + "." }
+                            Item { visible: root.categories.length === 0; Layout.fillWidth: true }
+                            RowLayout {
+                                spacing: 8
+                                Help {
+                                    Layout.fillWidth: false
+                                    color: root.anchorState === "mismatch" ? root.t.danger : root.t.muted
+                                    text: root.anchorState === "mismatch" ? "The record does not match its last anchor."
+                                        : root.lastAnchor ? "The record was last anchored " + root.age(root.lastAnchor.ts) + "."
+                                        : "The record has not been anchored yet."
+                                }
+                                LinkButton { text: "Integrity →"; Accessible.name: "Open Integrity"; onClicked: root.openPage("proof") }
+                            }
+                        }
                     }
                 }
 
