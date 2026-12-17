@@ -30,7 +30,7 @@ In plain terms: someone files a report and a steward works on it. The people who
 
 Picture a tap that drips in the shared washroom of a camp.
 
-1. A resident files a report with a category, a line of description and a place from the site's list. It lands on the Issue Tracker as open.
+1. A resident files a report with a category, a line of description and a place from the community's list. It lands on the Issue Tracker as open.
 2. A steward acknowledges it and posts an update with the next step and an ETA. A card that misses its target turns red, so a stalled report is visible to everyone.
 3. The steward replaces the washer and claims the fix. The claim must say what was done. The card moves to "Fix claimed, awaiting confirmation". A claim that nobody confirms for 48 hours is flagged for follow-up.
 4. The reporter checks the tap. If it is dry, the reporter confirms and the report is resolved. If it is still dripping, the reporter reopens it with a reason. Two other residents can also confirm. The steward who claimed the fix never can.
@@ -64,7 +64,7 @@ This diagram follows one fault from the report to a checkpoint on LEZ. Every arr
 ```mermaid
 sequenceDiagram
     participant R as Reporter
-    participant D as Delivery site channel
+    participant D as Delivery community channel
     participant S as Steward
     participant L as LEZ
     R->>D: report, a signed event
@@ -78,7 +78,7 @@ sequenceDiagram
     D->>S: confirm
     Note over R,S: Every device now shows Resolved
     R->>L: anchor, one root over all log heads
-    Note over L: One checkpoint record for this site and root
+    Note over L: One checkpoint record for this community and root
 ```
 
 Three details matter here.
@@ -94,7 +94,7 @@ Each member signs their own actions into a log that only grows. The logs sync pe
 <details>
 <summary>What is an event?</summary>
 
-Each action is an ed25519-signed, postcard-encoded envelope under the domain `logos:pukaar:2\0`. The bytes are the 64-byte signature, then the domain, then the fields. The fields come in this order: `v` (always 2), `site`, `author`, `seq`, `prev`, `lamport`, `ts`, `chain_block`, `author_account` and `body`. The `prev` field is the id of the author's last event. The event id is the SHA-256 of everything after the signature.
+Each action is an ed25519-signed, postcard-encoded envelope under the domain `logos:pukaar:2\0`. The bytes are the 64-byte signature, then the domain, then the fields. The fields come in this order: `v` (always 2), `community`, `author`, `seq`, `prev`, `lamport`, `ts`, `chain_block`, `author_account` and `body`. The `prev` field is the id of the author's last event. The event id is the SHA-256 of everything after the signature.
 
 The body is one of ten kinds: Report, Acknowledge, Update, ClaimResolved, Confirm, Reopen, CloseWontfix, MarkDuplicate, Comment and Checkpoint.
 
@@ -114,7 +114,7 @@ Events apply in `(lamport, author, id)` order, so every replica computes the sam
 <details>
 <summary>How do events travel?</summary>
 
-Live events go over `delivery_module` Reliable Channels. The channel id is the site id in hex. The content topic is `/pukaar/2/site-<site_hex>/proto`. Pukaar starts Delivery in Edge mode on the `logos.dev` preset. The same channel also carries heads, join requests, profile announces, chat addresses, meeting messages and file chunks.
+Live events go over `delivery_module` Reliable Channels. The channel id is the community id in hex. The content topic is `/pukaar/2/community-<community_hex>/proto`. Pukaar starts Delivery in Edge mode on the `logos.dev` preset. The same channel also carries heads, join requests, profile announces, chat addresses, meeting messages and file chunks.
 
 Catch-up is heads-based anti-entropy. It does not rely on Delivery store queries, which are best effort. Every 60 s, each node sends its heads: the newest seq of each author. A node that holds newer events sends them again. Every node resends its own missing events. Admins and three elected members also resend other people's events. A node answers at most one heads message every 10 s, and one resend carries at most 200 events. If Delivery is down, the messages wait in an outbox and go out when it returns.
 
@@ -130,7 +130,7 @@ If one identity ever signs two different events at the same position (one person
 <details>
 <summary>How do checkpoints fix the history?</summary>
 
-A checkpoint is a Merkle root (RFC 6962 style) over every author's chain head. A leaf holds the author, the seq and the event id. An odd node is promoted, not copied. Any approved member can anchor the root with one `anchor` call on LEZ. The program stores the site id, the root, the event count and the signer's Pukaar key, in one record for each site and root. Anyone can recompute the root from their own replica and compare. To see how, read the [on-chain component](#on-chain-component-pukaar_sites) and [Verifying an anchor yourself](security.md#verifying-an-anchor-yourself).
+A checkpoint is a Merkle root (RFC 6962 style) over every author's chain head. A leaf holds the author, the seq and the event id. An odd node is promoted, not copied. Any approved member can anchor the root with one `anchor` call on LEZ. The program stores the community id, the root, the event count and the signer's Pukaar key, in one record for each community and root. Anyone can recompute the root from their own replica and compare. To see how, read the [on-chain component](#on-chain-component-pukaar_communities) and [Verifying an anchor yourself](security.md#verifying-an-anchor-yourself).
 
 The core can also sign a checkpoint under `logos:pukaar:cp:1\0`, but the app does not put that signature on the chain. The signature fields of the record are zero. A Checkpoint event can also carry a LEZ reference in the log. In v0.4.2 the Anchor now button writes to LEZ only and publishes no Checkpoint event.
 
@@ -139,7 +139,7 @@ The core can also sign a checkpoint under `logos:pukaar:cp:1\0`, but the app doe
 <details>
 <summary>Where do roles live?</summary>
 
-Since v0.4.0, members and roles are not events. They are records on LEZ: one Site record for each site, and one Member record for each member. The log holds only the ten event kinds above.
+Since v0.4.0, members and roles are not events. They are records on LEZ: one Community record for each community, and one Member record for each member. The log holds only the ten event kinds above.
 
 To judge an event, a device finds the Member record at the event's `author_account`. That record must hold the same Pukaar key as `author`. If it does not, the author has no role. The newest role on LEZ counts for every event, old and new. So a promotion also changes how old events count.
 
@@ -163,9 +163,9 @@ flowchart LR
         core --> logic
     end
     peers["Other members' devices"]
-    storage["Logos Storage<br/>site files, profiles, backups"]
+    storage["Logos Storage<br/>community files, profiles, backups"]
     chat["chat_module<br/>private chat"]
-    lez["LEZ<br/>pukaar_sites program"]
+    lez["LEZ<br/>pukaar_communities program"]
     core <-- "Delivery: signed events" --> peers
     core <-- "files by CID" --> storage
     core --> chat
@@ -180,9 +180,9 @@ All the logic lives in `pukaar_logic`, a plain Rust crate that you can test with
 
 | Data | Where it lives | How a reader checks it |
 |---|---|---|
-| Reports, steps, comments | Each member's device, sent over the Delivery site channel | The signature and the hash chain of each author |
-| Members, roles, super admins | Site and Member records on LEZ | The program rules |
-| Site settings and places | `details.json` and `places.json` in Storage. LEZ holds the CID and the SHA-256 | The SHA-256 on LEZ |
+| Reports, steps, comments | Each member's device, sent over the Delivery community channel | The signature and the hash chain of each author |
+| Members, roles, super admins | Community and Member records on LEZ | The program rules |
+| Community settings and places | `details.json` and `places.json` in Storage. LEZ holds the CID and the SHA-256 | The SHA-256 on LEZ |
 | Profiles, showcase and keyring | Storage, encrypted. LEZ holds a pointer to each profile and to the keyring | The SHA-256 on LEZ, or the author's signature |
 | Meeting backup | Storage, encrypted. LEZ holds one pointer for each member | The SHA-256 on LEZ |
 | Private chat | `chat_module` | Not checked by Pukaar |
@@ -202,9 +202,9 @@ All the logic lives in `pukaar_logic`, a plain Rust crate that you can test with
 | `modules/pukaar_core/rust-lib/logic/src/fetch.rs`, `profile.rs`, `showcase.rs` | Storage fetches, and the encrypted profile, keyring and showcase files |
 | `modules/pukaar_core/rust-lib/logic/src/meet.rs`, `chatbook.rs`, `joinreq.rs`, `lezkey.rs` | Meetings, chat addresses, the join request, and the LEZ key and sealed boxes |
 | `modules/pukaar_core/rust-lib/logic/tests/` and `fuzz/` | Integration tests, and the `cargo-fuzz` target for the decoder |
-| `programs/pukaar_sites/rules/` | The program rules as plain Rust. The program and the app share this crate |
-| `programs/pukaar_sites/guest/` | A thin adapter that runs the rules as a program on LEZ |
-| `programs/pukaar_sites/runner/` and `tests/` | A command-line client for the program, and the local and testnet test scripts |
+| `programs/pukaar_communities/rules/` | The program rules as plain Rust. The program and the app share this crate |
+| `programs/pukaar_communities/guest/` | A thin adapter that runs the rules as a program on LEZ |
+| `programs/pukaar_communities/runner/` and `tests/` | A command-line client for the program, and the local and testnet test scripts |
 | `programs/pukaar_registry/` | The first program, with one anchor instruction. The app does not call it |
 
 > Why it is built this way
@@ -215,22 +215,22 @@ All the logic lives in `pukaar_logic`, a plain Rust crate that you can test with
 > - Roles live on LEZ so that every device gets one shared answer to "who is a member". The cost is that a device needs chain reads, and that a revoke changes how old events count.
 > - Larger files go to Storage. LEZ keeps the SHA-256 of each file, so a reader can check that a file is the right one.
 
-## On-chain component: `pukaar_sites`
+## On-chain component: `pukaar_communities`
 
 In plain terms: the chain stores who is a member and what role they hold. It also stores pointers to files, and one small record for each checkpoint. It never stores reports.
 
-`pukaar_sites` is a program on LEZ. The rules are plain Rust in [`programs/pukaar_sites/rules/`](../programs/pukaar_sites/rules/src). A thin [guest adapter](../programs/pukaar_sites/guest/src/main.rs) runs them.
+`pukaar_communities` is a program on LEZ. The rules are plain Rust in [`programs/pukaar_communities/rules/`](../programs/pukaar_communities/rules/src). A thin [guest adapter](../programs/pukaar_communities/guest/src/main.rs) runs them.
 
 | Item | Value |
 |---|---|
-| Instructions | `anchor`, `create_site`, `set_details`, `set_places`, `set_keyring`, `approve_batch`, `set_role_batch`, `revoke_batch`, `set_profile_batch`, `super_admin_add`, `super_admin_remove`, `super_admin_transfer` and `set_backup` |
-| Records (Borsh) | `Site`, `Member`, `CheckpointRecord` and `BackupPointer` |
-| `Site` | The site id, the creator, at most two super admins, the CID and SHA-256 of `details.json`, `places.json` and the keyring, the key epoch and the member count |
+| Instructions | `anchor`, `create_community`, `set_details`, `set_places`, `set_keyring`, `approve_batch`, `set_role_batch`, `revoke_batch`, `set_profile_batch`, `super_admin_add`, `super_admin_remove`, `super_admin_transfer` and `set_backup` |
+| Records (Borsh) | `Community`, `Member`, `CheckpointRecord` and `BackupPointer` |
+| `Community` | The community id, the creator, at most two super admins, the CID and SHA-256 of `details.json`, `places.json` and the keyring, the key epoch and the member count |
 | `Member` | The user's LEZ account, the Pukaar key, the role, the status, who granted it and when, the revocation with the SHA-256 of its reason, and the profile CID, SHA-256 and version |
-| `CheckpointRecord` | `site_id`, `heads_root`, `n_events`, `signer_pk`, `sig_r` and `sig_s` (168 bytes) |
-| PDA seeds | Each seed is `sha256(domain ‖ parts)`. Site: `pukaar/site/v1` and the site id. Member: `pukaar/member/v1`, the site id and the user account. Checkpoint: `pukaar/cp/v1`, the site id and the root. Backup: `pukaar/backup/v1`, the site id and the user account |
-| Site id | `sha256("pukaar/site-id/v1" ‖ creator ‖ salt)` |
-| Anchor rule | The signer must be an active member of the site. `signer_pk` must be that member's Pukaar key. The two signature fields stay zero in anchors that the app writes |
+| `CheckpointRecord` | `community_id`, `heads_root`, `n_events`, `signer_pk`, `sig_r` and `sig_s` (168 bytes) |
+| PDA seeds | Each seed is `sha256(domain ‖ parts)`. Community: `pukaar/site/v1` and the community id. Member: `pukaar/member/v1`, the community id and the user account. Checkpoint: `pukaar/cp/v1`, the community id and the root. Backup: `pukaar/backup/v1`, the community id and the user account |
+| Community id | `sha256("pukaar/site-id/v1" ‖ creator ‖ salt)` |
+| Anchor rule | The signer must be an active member of the community. `signer_pk` must be that member's Pukaar key. The two signature fields stay zero in anchors that the app writes |
 | Replay and DoS | Anchoring the same root again fails. Each root has its own account, so a junk anchor cannot block an honest one |
 | Time | Each call claims a time. The program checks it against the chain clock: not ahead, and at most 15 minutes behind |
 | Chained calls | The program refuses a call from another program |
@@ -245,9 +245,9 @@ The older program `pukaar_registry` is legacy. It runs on a localnet only, it is
 
 | Network | Program | Program ID | Status |
 |---|---|---|---|
-| LEZ testnet (v0.4.1) | `pukaar_sites` | None yet | **Not deployed on LEZ v0.4.1 yet.** The app targets `https://testnet.lez.logos.co` by default and has no program ID set. `PUKAAR_PROGRAM_ID` and `PUKAAR_LEZ_RPC` override them. The program passes its 36 checks on a local v0.4.1 sequencer (`programs/pukaar_sites/tests/local.sh --fast`). See [Migrating to LEZ v0.4.1](developing.md#migrating-to-lez-v041) |
-| LEZ testnet (v0.3.1, gone) | `pukaar_sites` | `Gs1EWbwJKSBGRBiR7xasYtkrfCyUGJ52Vx4ASsDLooVK` | History only. The testnet was upgraded and reset, and this program no longer exists on chain. The old site, members and balances are gone. A run of `programs/pukaar_sites/tests/testnet.sh` on 26 Oct 2026 passed all 12 steps on v0.3.1, including an anchor |
+| LEZ testnet (v0.4.1) | `pukaar_communities` | None yet | **Not deployed on LEZ v0.4.1 yet.** The app targets `https://testnet.lez.logos.co` by default and has no program ID set. `PUKAAR_PROGRAM_ID` and `PUKAAR_LEZ_RPC` override them. The program passes its 36 checks on a local v0.4.1 sequencer (`programs/pukaar_communities/tests/local.sh --fast`). See [Migrating to LEZ v0.4.1](developing.md#migrating-to-lez-v041) |
+| LEZ testnet (v0.3.1, gone) | `pukaar_communities` | `Gs1EWbwJKSBGRBiR7xasYtkrfCyUGJ52Vx4ASsDLooVK` | History only. The testnet was upgraded and reset, and this program no longer exists on chain. The old community, members and balances are gone. A run of `programs/pukaar_communities/tests/testnet.sh` on 26 Oct 2026 passed all 12 steps on v0.3.1, including an anchor |
 | LEZ localnet (`logos-scaffold`, `RISC0_DEV_MODE=1`, LEZ v0.1.2) | `pukaar_registry` (legacy) | `23365d872303f303c7ca56cdfbca1356e38911facd08b37bdefe5e9eb9490890` | Deployed once. First anchor tx `9cca68dd…d5b6`, record PDA `Fy4ehfAjFJvrZgWnPu5fGC2bLRgbbpp3at4CjL9e35Yu` ([full record and `spel inspect` output](../programs/pukaar_registry/ANCHOR.md)). The app does not call it |
-| Mainnet | `pukaar_sites` | To be added in later version | To be added in later version |
+| Mainnet | `pukaar_communities` | To be added in later version | To be added in later version |
 
 > Localnet is not permanent. Its chain state is discarded when the local sequencer stops. The hosted LEZ testnet was reset around 8 Sept 2026 and again in its upgrade to v0.4. So a testnet anchor is only as permanent as the testnet.

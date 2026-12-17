@@ -1,8 +1,8 @@
 # Pukaar
 
-> Pukaar is a community issue tracker where residents confirm the fix. It is a Logos Basecamp app for a shared site such as a camp, a building or a neighborhood. A steward claims a fix, and the reporter or two other residents confirm it. Nothing is deleted, and there is no server to run. Private chat and meetings for up to eight people are built in.
+> Pukaar is a community issue tracker where residents confirm the fix. It is a Logos Basecamp app for a shared community such as a camp, a building or a neighborhood. A steward claims a fix, and the reporter or two other residents confirm it. Nothing is deleted, and there is no server to run. Private chat and meetings for up to eight people are built in.
 
-Current version: 0.4.2. It needs Logos Basecamp 0.3.1 or higher on a Mac with Apple silicon or on 64-bit Linux. Intel Macs and Windows are not supported. A site pays nothing to run it today. License: MIT or Apache-2.0.
+Current version: 0.4.2. It needs Logos Basecamp 0.3.1 or higher on a Mac with Apple silicon or on 64-bit Linux. Intel Macs and Windows are not supported. A community pays nothing to run it today. License: MIT or Apache-2.0.
 
 ## Install
 

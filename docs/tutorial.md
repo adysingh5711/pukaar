@@ -1,8 +1,8 @@
 # Tutorial
 
-Learn Pukaar by doing: join or create a site, take the guided tour, report a fault and close it with two keys. [Back to the README](../README.md).
+Learn Pukaar by doing: join or create a community, take the guided tour, report a fault and close it with two keys. [Back to the README](../README.md).
 
-This tutorial is for a first-time resident, steward or admin. You will start a site, report a fault, work it as staff, close it, and keep your identity safe. Each part has a goal and numbered steps. After a key step, a line that starts with "Expected" says what you see.
+This tutorial is for a first-time resident, steward or admin. You will start a community, report a fault, work it as staff, close it, and keep your identity safe. Each part has a goal and numbered steps. After a key step, a line that starts with "Expected" says what you see.
 
 ## What you need
 
@@ -10,7 +10,7 @@ This tutorial is for a first-time resident, steward or admin. You will start a s
 - The Pukaar core package and the Pukaar UI package, installed in that order. See [Install and run](install-and-run.md).
 - A second person, or a second Basecamp profile, for Parts 4 to 7. See [Install and run](install-and-run.md#if-something-goes-wrong) for how to run two profiles on one machine.
 
-Some parts need a role. A role is the set of actions the site gives you. An admin grants it. The role table is in [Features and roles](features.md#who-does-what).
+Some parts need a role. A role is the set of actions the community gives you. An admin grants it. The role table is in [Features and roles](features.md#who-does-what).
 
 ## The whole path of one fault
 
@@ -20,35 +20,35 @@ Parts 3 to 5 follow this path. Part 8 covers the last step.
 sequenceDiagram
     participant R as Resident
     participant S as Steward
-    participant Site as Every member's copy
+    participant Community as Every member's copy
     participant L as LEZ
-    R->>Site: Report
-    S->>Site: Acknowledge, Post update
-    S->>Site: Claim fixed (with a note)
-    R->>Site: Confirm it's fixed
-    Note over Site: Resolved. Never deleted.
+    R->>Community: Report
+    S->>Community: Acknowledge, Post update
+    S->>Community: Claim fixed (with a note)
+    R->>Community: Confirm it's fixed
+    Note over Community: Resolved. Never deleted.
     R->>L: Anchor now, after Compute checkpoint
 ```
 
 A steward cannot confirm their own claim. For the rules behind this, see [How it works](how-it-works.md#a-faults-life).
 
-## Part 1: Start or join a site
+## Part 1: Start or join a community
 
-Goal: be inside a site, or be waiting for approval to enter one.
+Goal: be inside a community, or be waiting for approval to enter one.
 
-To start a site as the admin:
+To start a community as the admin:
 
-1. Open Pukaar and find **Create a site**.
-2. Type a site name and your own name.
+1. Open Pukaar and find **Start a new community**.
+2. Type a community name and your own name.
 3. Edit the categories, or keep the ones given.
 4. Add places with **Add a place**, or click **Start from the Dhun sample**.
-5. Click **Create site**.
-   Expected: the site goes to the chain. This can take a minute or two.
-6. Open your profile and click **Copy** next to the site id. Send it to the people you invite.
+5. Click **Create community**.
+   Expected: the community goes to the chain. This can take a minute or two.
+6. Open your profile and click **Copy** next to the community id. Send it to the people you invite.
 
-To join a site as a resident:
+To join a community as a resident:
 
-1. Paste the site id under **Join a site**.
+1. Paste the community id under **Join**.
 2. Click **Join**. This sends a request to the admin and costs no fee.
 3. Open your Profile page. Read "Your code" aloud to the admin. This code is your fingerprint, a short code made from your key.
 4. Wait for the admin to approve you.
@@ -64,9 +64,9 @@ If something goes wrong: the sidebar dots show Delivery, Chain and Storage. A do
 
 Goal: see the whole app in about one minute, with no risk.
 
-The tour uses a sample site called Dhun Camp (sample). A **Sample site** pill shows while it runs. Nothing is real, nothing is sent, and nothing is written to your site.
+The tour uses a sample community called Dhun Camp (sample). A **Sample community** pill shows while it runs. Nothing is real, nothing is sent, and nothing is written to your community.
 
-1. After you are in a site, open Home.
+1. After you are in a community, open Home.
 2. Find the card "Take a one-minute tour". Do not click **Later**, because that hides the card for good.
 3. Click **Take the tour**.
    Expected: the screen dims. One real part of the app shows through at a time.
@@ -77,7 +77,7 @@ A member who waits for approval sees a shorter tour. It skips Report, History, M
 
 To take the tour again, open your Profile, find the Guided tour section and click **Take the tour**.
 
-Expected at the end: a step count such as "3 of 12" on each card, then you return to your own site.
+Expected at the end: a step count such as "3 of 12" on each card, then you return to your own community.
 
 ## Part 3: Report a fault
 
@@ -138,7 +138,7 @@ Goal: approve people, grant roles, keep places up to date and send the changes.
 1. Open **People**.
 2. Under "Waiting for approval", ask the new person to read their code aloud.
 3. If the code matches, click **Grant resident**. For a steward, type a name and click **Grant steward**.
-4. Type a reason for the role and confirm. Everyone in the site can see the reason.
+4. Type a reason for the role and confirm. Everyone in the community can see the reason.
 5. Open **Places** to add a place, or to edit, retire, remove or restore one. Each of these asks for a reason.
 6. Click the button that reads "Send" and a count of changes, such as "Send 2 changes".
    Expected: the person moves into the member list with their role, and the waiting count drops. This can take a minute or two.
@@ -147,7 +147,7 @@ Granting only queues the change. You must send it for it to go to the chain.
 
 If something goes wrong: a place with open issues cannot be retired, and only a place that nobody ever reported can be removed. A duplicate place code is refused.
 
-Only a super admin can grant or change admins. A site has at most two super admins. See [Features and roles](features.md#who-does-what).
+Only a super admin can grant or change admins. A community has at most two super admins. See [Features and roles](features.md#who-does-what).
 
 ![People page](../public/images/07-people.png)
 
@@ -182,7 +182,7 @@ Goal: be able to return as the same person, and trust the record.
    Expected: the page names the time of the last anchor and the events it covers.
 6. Click **Compute checkpoint**.
    Expected: the page lists the event count and the start of the root.
-7. Click **Anchor now** and confirm. This writes one record to the chain and costs about 0.0007 LEZ from your network account. This step works only when the `pukaar_sites` program is deployed on the chain that your app uses.
+7. Click **Anchor now** and confirm. This writes one record to the chain and costs about 0.0007 LEZ from your network account. This step works only when the `pukaar_communities` program is deployed on the chain that your app uses.
    Expected: the page says the anchor is on its way, which takes a minute or two.
 
 If something goes wrong: if your network account balance is too low, the page says so before you anchor. If this record is already anchored, nothing is sent.

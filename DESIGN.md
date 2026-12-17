@@ -497,7 +497,7 @@ Text uses the application's default system font (read through `FontMetrics`), wr
 
 Sizes are the mockup pixel sizes. At run time each one is scaled by `system font size / 14`, so the 14 px body always matches the user's system font size. Weights in use are 400, 500 (`Font.Medium`), 600 (`Font.DemiBold`) and 700 (only for cover monograms, not a token here).
 
-- **hero**: the site name on Home. **h1**: page titles. **brand**: the "Pukaar" wordmark in the sidebar. **h2**: Home section titles. **title**: the Notifications and chat headers. **h3**: section titles and project card names.
+- **hero**: the community name on Home. **h1**: page titles. **brand**: the "Pukaar" wordmark in the sidebar. **h2**: Home section titles. **title**: the Notifications and chat headers. **h3**: section titles and project card names.
 - **fingerprint**: the large key that a person reads aloud. **mono-caption**: a small key in a row.
 - **lead**: the Home greeting. **body**: default text and field input. **body-medium**: default buttons and sidebar labels. **body-strong**: primary buttons and issue card text.
 - **small**: help text and ledes. **small-medium**: chips, segmented options and tooltips. **small-strong**: links.

@@ -75,7 +75,7 @@
             "dependencies": [
               "pukaar_core"
             ],
-            "description": "Issue tracker, private chat and meetings for your site",
+            "description": "Issue tracker, private chat and meetings for your community",
             "display_name": "Pukaar",
             "hashes": {
               "assets": "b4e68f879e8f4734e43bec7098af10349b6241e6a5419a1402daefa35af1bf1a",

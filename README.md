@@ -2,11 +2,11 @@
 
 <h1 align="center">Pukaar</h1>
 
-**A community issue tracker where residents confirm the fix.**
+**Where the community speaks up and follows through.**
 
-*Pukaar* means a call, a cry out. Here, a call stays on the record until the people who made it agree it was answered. A steward can say the streetlight is fixed, but only the person who reported it, or two other residents, can make that true. Nobody can quietly rewrite the history afterward, and no server holds the only copy.
+*Pukaar* (पुकार) means a call. Pukaar is a community app and tool for any shared place, such as a pop-up city, a camp, a building or a neighborhood. It holds reports, chat, meetings and a showcase of what members built. A steward can claim a fix, but it shows as done only after the reporter, or two other residents, confirm it. Every action is signed and synced between members, and no company server holds the only copy.
 
-Pukaar is a [Logos Basecamp](https://github.com/logos-co/logos-basecamp) app for a shared site such as a camp, a building or a neighborhood. Members report faults, follow each one on an Issue Tracker, and talk it through in the same app. Built for the Field Station civic reporting brief.
+Pukaar is a [Logos Basecamp](https://github.com/logos-co/logos-basecamp) app. Members report faults and follow each one on an Issue Tracker. They also chat, meet and show what they built, all in the same app. Built for the Field Station civic reporting brief.
 
 [![ci](https://github.com/adysingh5711/pukaar/actions/workflows/ci.yml/badge.svg)](https://github.com/adysingh5711/pukaar/actions/workflows/ci.yml)
 ![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)
@@ -17,12 +17,13 @@ Pukaar is a [Logos Basecamp](https://github.com/logos-co/logos-basecamp) app for
 
 | At a glance | |
 |---|---|
-| Who it is for | Residents, stewards and admins of a small shared site. The sample site is Dhun Camp |
+| Who it is for | Residents, stewards and admins of a small shared community. The sample community is Dhun Camp |
 | What it replaces | The spreadsheet, group chat or paper log where whoever runs it decides what "resolved" means |
 | What you can rely on | Nothing is ever deleted, and there is no server to run |
 | How it syncs | Peer to peer over Logos Delivery. Every member holds a full copy. Anchors on the Logos Execution Zone (LEZ) fix the history |
 | What it costs today | Nothing to run. See [What it costs](docs/install-and-run.md#what-it-costs) |
-| Runs on | Logos Basecamp 0.3.1 or higher |
+| Runs on | Logos Basecamp 0.3.1 or higher, on a Mac with Apple silicon or 64-bit Linux. A phone path is coming soon |
+| What ran so far | The Dhun residency ran Pukaar with residents only. The step where a steward claims a fix was not tested with real staff |
 | Latest release | [v0.4.2](https://github.com/adysingh5711/pukaar/releases/tag/v0.4.2): `.lgx` packages for Logos Basecamp 0.3.1 |
 | Demo video | To be added |
 | Presentation | [Pukaar pitch deck](https://docs.google.com/presentation/d/19eebWEUhVANoAD_MzOCBRh8Z33pJQrkYNy-2ZQiAiXE/edit?usp=sharing) |
@@ -40,28 +41,29 @@ You need a Mac with Apple silicon, or 64-bit Linux (Intel, AMD or ARM), and Logo
    ```
 
 2. Install the Pukaar core package first, then the Pukaar UI package. You can also download both `.lgx` files from the [latest release](https://github.com/adysingh5711/pukaar/releases/latest).
-3. Open Pukaar. To start a site, click **Create a site**. To join one, paste the site id under **Join a site** and read your fingerprint aloud so the admin can approve you.
+3. Open Pukaar. To start a community, click **Start a new community**. To join one, paste the community id under **Join** and read your fingerprint aloud so the admin can approve you.
 4. Report a fault, and follow it on the Issue Tracker.
 
 After you install a new version, quit Basecamp fully and start it again. The [install page](https://pukaar-logos.vercel.app/) has an overview, and the [v0.4.2 release page](https://github.com/adysingh5711/pukaar/releases/tag/v0.4.2) has the release notes. [Install and run](docs/install-and-run.md#run-pukaar-in-basecamp) has the network notes and the steps to run several profiles on one machine. The [Tutorial](docs/tutorial.md) walks through a whole fault.
 
 ### What to expect after install
 
-- A new site opens on an empty Issue Tracker. It has no reports until someone files one.
-- A joining member first sees **Waiting for site data**, which can take a minute. Then the member sees **Waiting for the admin to approve you** and the fingerprint.
+- A new community opens on an empty Issue Tracker. It has no reports until someone files one.
+- A joining member first sees **Waiting for community data**, which can take a minute. Then the member sees **Waiting for the admin to approve you** and the fingerprint.
 - Members report, meet and message only after an admin approves them.
-- Creating a site sends it to the chain. This can take a minute or two.
+- Creating a community sends it to the chain. This can take a minute or two.
 - If the sidebar says **offline**, check Basecamp's log for `Failed to send message`.
 
 More notes are in [What to expect](docs/install-and-run.md#what-to-expect) and [If something goes wrong](docs/install-and-run.md#if-something-goes-wrong).
 
 ## In short
 
+- One app for a shared place: reports, chat, meetings and a showcase of what members built.
 - Residents report faults. Stewards and admins work on them.
 - The reporter, or two other residents, must confirm a fix before the fault is resolved. The steward who claims the fix can never confirm it.
 - Each member signs their own actions into a log that only grows. Nothing is deleted, and every device computes the same board from the same logs.
 - Messages travel peer to peer over Logos Delivery. There is no server to run.
-- A small program on LEZ records a checkpoint of the whole history. If someone rewrites the past, the checkpoint no longer matches.
+- A small program on LEZ records a checkpoint of the whole history. A rewrite shows as a fork, and the checkpoint no longer matches. Today this runs on a test chain only.
 - Pukaar is a pilot. Read [Known limits](#known-limits) before you rely on it.
 
 ## See it
@@ -183,7 +185,7 @@ The full story and the state diagram are in [How it works](docs/how-it-works.md#
 | Resident | Reports faults, confirms or reopens a fix, chats and meets | Can be named by the admin, or stay pseudonymous |
 | Steward | Acknowledges, updates, claims a fix with a note, closes without a fix, marks duplicates | Always named. Never confirms their own claim |
 | Admin | Does what a steward does. Approves people, grants roles with a reason everyone can see, manages places | Cannot grant or change admins |
-| Super admin | Grants and changes admins. At most two per site | Nobody can revoke a super admin |
+| Super admin | Grants and changes admins. At most two per community | Nobody can revoke a super admin |
 
 The full table is in [Features and roles](docs/features.md#who-does-what).
 
@@ -191,30 +193,30 @@ The full table is in [Features and roles](docs/features.md#who-does-what).
 
 | Data | Who can read it | Who can change it |
 |---|---|---|
-| Reports, updates, claims and confirms | Every member, and anyone who joins the site channel. Events are signed, not encrypted | Only the author, with a new signed event. Nobody can edit or delete one |
+| Reports, updates, claims and confirms | Every member, and anyone who joins the community channel. Events are signed, not encrypted | Only the author, with a new signed event. Nobody can edit or delete one |
 | Members and roles | Anyone. They sit in records on LEZ, and LEZ is public | An admin, with a write to LEZ. A super admin changes admins |
 | Staff names, and resident names the admin gave | Every member | The admin grants a name with a reason. A resident can replace or clear a name |
 | Private chat | The people in the chat. It is end to end encrypted by `chat_module` | The people in the chat |
 | Meeting proposals and answers | The sender and the receiver. Pukaar seals each one for the receiver | The sender and the receiver |
 | Meeting backup | You. It is encrypted on Logos Storage with a key from your Pukaar key | You |
-| Checkpoint on LEZ | Anyone who can read the chain. It holds the site id, a root, an event count and the signer's Pukaar key. It never holds reports | Any active member, once for each site and root |
+| Checkpoint on LEZ | Anyone who can read the chain. It holds the community id, a root, an event count and the signer's Pukaar key. It never holds reports | Any active member, once for each community and root |
 | Key file on disk | Your device. The file is not encrypted | You. The Profile page exports a password-protected backup |
 
 What still leaks:
 
-- Anyone who joins the site channel can read the site's events. The site id picks the channel, and the site id is public on LEZ.
+- Anyone who joins the community channel can read the community's events. The community id picks the channel, and the community id is public on LEZ.
 - The roster is public on LEZ. It shows each member's LEZ account, Pukaar key and role.
-- The site name and places sit in plain files in Storage.
+- The community name and places sit in plain files in Storage.
 - Your network address is not hidden.
-- Pukaar does not hide who you are from someone who knows the site.
+- Pukaar does not hide who you are from someone who knows the community.
 - Free or busy times go to every member while you share them.
-- The chain shows that a site exists, how many members it has and how many events it had at each checkpoint.
+- The chain shows that a community exists, how many members it has and how many events it had at each checkpoint.
 
 The full tables and the full list are in [Security](docs/security.md#who-can-see-and-change-what) and [What still leaks](docs/security.md#what-still-leaks).
 
 ## Talk it through
 
-The tap is still dripping, and the reporter wants to ask the steward a question. Pukaar has private chat (one to one and in groups) and meetings for up to eight people built in. The talk about a fault stays with the site, and nobody runs a server.
+The tap is still dripping, and the reporter wants to ask the steward a question. Pukaar has private chat (one to one and in groups) and meetings for up to eight people built in. The talk about a fault stays with the community, and nobody runs a server.
 
 <p align="center"><img src="public/images/anatomy-logos-stack.svg" alt="The Logos modules under Pukaar: Delivery, Chat, Storage and LEZ." width="720"></p>
 <p align="center"><em>Each part of Pukaar sits on a Logos module.</em></p>
@@ -223,7 +225,7 @@ Chat uses `chat_module` 0.3.0, meeting backup uses `storage_module` 3.0.2, and e
 
 ## How it fits together
 
-Pukaar has two Logos modules and one on-chain program, `pukaar_sites`. The UI holds no rules. It asks the core for the board every 2 seconds and shows the answer. The core reads roles from LEZ and writes records to it.
+Pukaar has two Logos modules and one on-chain program, `pukaar_communities`. The UI holds no rules. It asks the core for the board every 2 seconds and shows the answer. The core reads roles from LEZ and writes records to it.
 
 ```mermaid
 flowchart LR
@@ -237,9 +239,9 @@ flowchart LR
         logic --- disk
     end
     peers["Other members' devices"]
-    storage["Logos Storage<br/>site files, profiles, backups"]
+    storage["Logos Storage<br/>community files, profiles, backups"]
     chat["chat_module<br/>private chat"]
-    lez["LEZ<br/>pukaar_sites program"]
+    lez["LEZ<br/>pukaar_communities program"]
     core <-- "Delivery: signed events" --> peers
     core <-- "files by CID" --> storage
     core --> chat
@@ -251,12 +253,12 @@ flowchart LR
 | `modules/pukaar_core/rust-lib/logic/` | `pukaar_logic`: events, chains, the reducer, sync, checkpoints, saving to disk and the identity backup. You test it with plain `cargo test` |
 | `modules/pukaar_core/` | The Logos module. It moves bytes between the rules, the disk, Delivery, Storage, `chat_module` and the LEZ wallet |
 | `modules/pukaar_ui/` | The QML pages: Home, Issue Tracker, Report, History, People, Messages, Meetings, Showcase, Places, Profile and Integrity |
-| `programs/pukaar_sites/` | The program on LEZ. It holds the members, the roles, pointers to files and one checkpoint record for each site and root. The app calls it |
+| `programs/pukaar_communities/` | The program on LEZ. It holds the members, the roles, pointers to files and one checkpoint record for each community and root. The app calls it |
 | `programs/pukaar_registry/` | The first program, with one anchor instruction. The app does not call it |
 | `scripts/` | Demo windows, package builds, releases and the scripts that take screenshots |
 | `docs/` | The long guides listed under [Go deeper](#go-deeper) |
 
-The full diagram, the event format and the on-chain program are in [How it works](docs/how-it-works.md#architecture) and [On-chain component](docs/how-it-works.md#on-chain-component-pukaar_sites).
+The full diagram, the event format and the on-chain program are in [How it works](docs/how-it-works.md#architecture) and [On-chain component](docs/how-it-works.md#on-chain-component-pukaar_communities).
 
 ## Known limits
 
@@ -265,16 +267,17 @@ Pukaar is a pilot. These are the limits you meet first. The Roadmap uses the lev
 | Limit | What is planned |
 |---|---|
 | Pukaar records who said a fault was fixed. It cannot know whether the fault was fixed in the real world | Nothing. No app can know this |
-| Pukaar does not hide who you are from someone who knows the site, or your network address | An anonymous reporting lane with a rate limit is in L3 of the [Roadmap](docs/roadmap.md) |
+| Pukaar does not hide who you are from someone who knows the community, or your network address | An anonymous reporting lane with a rate limit is in L3 of the [Roadmap](docs/roadmap.md) |
 | The app anchors on the LEZ testnet by default, and a testnet can be reset. A scripted run of the testnet test, with an anchor, passed on 26 Oct 2026. There is no mainnet program yet | No plan yet. See [Deployments](docs/how-it-works.md#deployments) |
 | The Integrity page does not compare the on-chain root with your device, so it never says an anchor is verified. See [Verifying an anchor yourself](docs/security.md#verifying-an-anchor-yourself) | No plan yet |
-| Events are signed, not encrypted. Anyone who joins the site channel can read them | No plan yet |
+| Events are signed, not encrypted. Anyone who joins the community channel can read them | No plan yet |
 | Roles live on LEZ, so a device needs chain reads. A revoke also changes how old events count | No plan yet |
 | Packages are signed, but Basecamp does not enforce signatures yet | No plan yet. It depends on Basecamp |
 | The key file on disk is not encrypted. The Profile page exports a password-protected backup | A password-sealed key file is in L2 of the [Roadmap](docs/roadmap.md) |
 | There is no security audit yet | No plan yet |
-| A site with no internet cannot sync | A LAN relay is in L2 of the [Roadmap](docs/roadmap.md) |
+| A community with no internet cannot sync | A LAN relay is in L2 of the [Roadmap](docs/roadmap.md) |
 | Intel Macs and Windows are not supported | No plan yet |
+| Pukaar runs on laptops only. It does not run on a phone | A phone path is coming soon. There is no date yet |
 
 Each limit has a matching line in [Known limits and their roadmap items](docs/roadmap.md#known-limits-and-their-roadmap-items). The threat model is in [Security](docs/security.md#threat-model-and-claims).
 
@@ -314,7 +317,7 @@ The other scripts, such as `scripts/window.sh`, `scripts/basecamp.sh` and `scrip
 |---|---|
 | [How it works](docs/how-it-works.md) | See how events, sync, checkpoints and the on-chain program fit together |
 | [Features and roles](docs/features.md) | Know every feature, every role and the chat and meeting details |
-| [Tutorial](docs/tutorial.md) | Learn Pukaar by doing: join or create a site, report a fault and close it |
+| [Tutorial](docs/tutorial.md) | Learn Pukaar by doing: join or create a community, report a fault and close it |
 | [Screenshots](docs/screenshots.md) | Read what each of the eighteen screens shows |
 | [Install and run](docs/install-and-run.md) | Install Pukaar, run several profiles, upgrade or see the cost |
 | [Security](docs/security.md) | Study the threat model, or confirm a signature or an anchor |
