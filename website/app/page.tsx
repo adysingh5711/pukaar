@@ -9,6 +9,7 @@ import { Section } from "@/components/Section";
 import { Shot } from "@/components/Shot";
 import { JsonLd } from "@/components/JsonLd";
 import { homeGraph, pageMeta } from "@/lib/seo";
+import { Linked } from "@/components/Linked";
 import { closure, faq, hero, images, install, links, pilot, pillars, problem, record, roles, routes, site, together } from "@/lib/content";
 import { status, statusLabels, type StatusState } from "@/lib/status";
 
@@ -117,7 +118,7 @@ export default function Home() {
             <Reveal key={t.shot} i={n % 2}>
               <Shot name={t.shot} alt={t.alt} sizes="(min-width: 1280px) 600px, (min-width: 768px) 50vw, 100vw" />
               <h3 className="mt-6 font-serif text-3xl">{t.title}</h3>
-              <p className="mt-2 max-w-lg leading-relaxed text-dim">{t.body}</p>
+              <p className="mt-2 max-w-lg leading-relaxed text-dim"><Linked text={t.body} /></p>
             </Reveal>
           ))}
         </div>
@@ -188,7 +189,7 @@ export default function Home() {
             {record.facts.map((f, n) => (
               <Reveal key={f.k} i={n} className="border-t border-line py-7">
                 <dt className="font-serif text-3xl">{f.k}</dt>
-                <dd className="mt-2 leading-relaxed text-dim">{f.v}</dd>
+                <dd className="mt-2 leading-relaxed text-dim"><Linked text={f.v} /></dd>
               </Reveal>
             ))}
           </dl>
@@ -284,7 +285,7 @@ export default function Home() {
                     <span aria-hidden className="plus font-sans text-2xl font-light text-dim">+</span>
                   </summary>
                   <p className="max-w-2xl pb-7 text-lg leading-relaxed text-dim">
-                    {f.a}
+                    <Linked text={f.a} />
                   </p>
                 </details>
               </Reveal>
