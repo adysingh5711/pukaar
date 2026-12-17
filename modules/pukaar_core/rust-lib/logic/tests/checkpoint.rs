@@ -14,26 +14,26 @@ fn odd_promotion_differs_from_duplication() {
 
 #[test]
 fn checkpoint_signs_and_reproduces() {
-    let mut full = Store::new(SITE);
-    for e in chain(&new_key(), SITE, 3) {
+    let mut full = Store::new(COMMUNITY);
+    for e in chain(&new_key(), COMMUNITY, 3) {
         full.insert(e);
     }
     let me = new_key();
     let cp = checkpoint_now(&full, &me);
     assert_eq!(cp.n_events, 3);
     assert!(verify_anchor(
-        &SITE,
+        &COMMUNITY,
         &cp.heads_root,
         cp.n_events,
         &cp.signer,
         &cp.sig
     ));
     assert!(
-        !verify_anchor(&SITE, &[9; 32], cp.n_events, &cp.signer, &cp.sig),
+        !verify_anchor(&COMMUNITY, &[9; 32], cp.n_events, &cp.signer, &cp.sig),
         "wrong root"
     );
     assert_eq!(root_for(&full, &cp.heads), Some(cp.heads_root));
-    let partial = Store::new(SITE);
+    let partial = Store::new(COMMUNITY);
     assert_eq!(
         root_for(&partial, &cp.heads),
         None,

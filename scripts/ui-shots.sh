@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Offscreen screenshots of the Pukaar view against fixture data (scripts/ui-shots.qml), in light
-# and dark, for every state (not in a site, pending, resident, steward, admin, super admin), page and the issue
+# and dark, for every state (not in a community, pending, resident, steward, admin, super admin), page and the issue
 # pane, at 800, 1280 and 1400 px. Prints QML warnings; exits non-zero on any.
 #   scripts/ui-shots.sh [out dir]      default: $TMPDIR/pukaar-shots/<git short hash>
 #   SHOT_SCALE=3 scripts/ui-shots.sh   PNGs at 3x the window size (re-rendered, not upscaled); default 1

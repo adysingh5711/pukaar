@@ -3,20 +3,20 @@ mod util;
 use common::*;
 use pukaar_logic::node::action_body;
 use pukaar_logic::node::Node;
-use pukaar_logic::persist::{account_b58, join_site, leave, load, load_or_create_key, save};
+use pukaar_logic::persist::{account_b58, join_community, leave, load, load_or_create_key, save};
 
 #[test]
 fn save_then_load_gives_the_same_state() {
-    let s = Site::new();
+    let s = Community::new();
     let dir = std::env::temp_dir().join(format!("pukaar-test-{}", std::process::id()));
     save(&s.asha, &dir).unwrap();
     let back = equip(load(&dir).unwrap().unwrap(), &s.roles);
     assert_eq!(back.me(), s.asha.me());
     assert_eq!(back.state(), s.asha.state());
     assert_eq!(
-        back.store.site,
-        util::SITE,
-        "the site id is the one the caller gave"
+        back.store.community,
+        util::COMMUNITY,
+        "the community id is the one the caller gave"
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -32,18 +32,18 @@ fn action_parsing() {
 
 #[test]
 fn leaving_drops_the_replica_but_keeps_the_key() {
-    let s = Site::new();
-    let site = s.asha.store.site;
+    let s = Community::new();
+    let community = s.asha.store.community;
     let dir = std::env::temp_dir().join(format!("pukaar-leave-{}", std::process::id()));
     save(&s.asha, &dir).unwrap();
-    leave(&dir, &site).unwrap();
-    assert!(load(&dir).unwrap().is_none(), "no site, no events");
+    leave(&dir, &community).unwrap();
+    assert!(load(&dir).unwrap().is_none(), "no community, no events");
     let key = load_or_create_key(&dir).unwrap();
     assert_eq!(key.to_bytes(), s.asha.key.to_bytes(), "same person");
-    // our chain in that site lives on: rejoining waits for it instead of re-signing seq 0
-    let back = join_site(&dir, key.clone(), site, 7);
+    // our chain in that community lives on: rejoining waits for it instead of re-signing seq 0
+    let back = join_community(&dir, key.clone(), community, 7);
     assert!(back.restore.is_some() && back.store.events.is_empty());
-    let other = join_site(&dir, key, [9; 32], 7);
+    let other = join_community(&dir, key, [9; 32], 7);
     assert!(other.restore.is_none());
     assert!(other.store.events.is_empty(), "joining signs nothing");
     std::fs::remove_dir_all(dir).unwrap();
@@ -64,7 +64,7 @@ fn view(
 
 #[test]
 fn fork_evidence_survives_a_restart_whatever_the_file_order() {
-    let mut s = Site::new();
+    let mut s = Community::new();
     let mut laptop = second_device(&s.asha, &s.roles);
     s.asha.publish(comment("phone"), 5).unwrap();
     laptop.publish(comment("laptop"), 5).unwrap();
@@ -95,7 +95,7 @@ fn fork_evidence_survives_a_restart_whatever_the_file_order() {
 }
 
 #[test]
-fn the_account_shows_before_any_site_and_stays_the_same() {
+fn the_account_shows_before_any_community_and_stays_the_same() {
     let dir = std::env::temp_dir().join(format!("pukaar-account-{}", std::process::id()));
     let first = account_b58(&dir).unwrap();
     assert_eq!(first, account_b58(&dir).unwrap());
@@ -111,38 +111,38 @@ fn announces_survive_a_restart() {
     use pukaar_logic::fetch::Fetched;
     use pukaar_logic::profile::Announce;
     let dir = std::env::temp_dir().join(format!("pukaar-announces-{}", std::process::id()));
-    let site = [7; 32];
+    let community = [7; 32];
     let k = |n: u8| SigningKey::from_bytes(&[n; 32]);
     let (a, b) = (
-        Announce::sign(&k(1), site, 2, "zA", [1; 32]),
-        Announce::sign(&k(2), site, 1, "zB", [2; 32]),
+        Announce::sign(&k(1), community, 2, "zA", [1; 32]),
+        Announce::sign(&k(2), community, 1, "zB", [2; 32]),
     );
     let mut f = Fetched::default();
-    f.persist_in(&dir, &site);
+    f.persist_in(&dir, &community);
     assert!(f.note_announce(a.clone()) && f.note_announce(b.clone()));
     assert!(
-        !f.note_announce(Announce::sign(&k(1), site, 1, "zOld", [3; 32])),
+        !f.note_announce(Announce::sign(&k(1), community, 1, "zOld", [3; 32])),
         "an older one is not kept, so not saved"
     );
     let mut g = Fetched::default();
-    g.persist_in(&dir, &site);
+    g.persist_in(&dir, &community);
     assert_eq!(
         (g.announces().len(), g.announces()),
         (2, f.announces()),
         "a restart keeps them"
     );
     assert!(g.announces().contains(&a) && g.announces().contains(&b));
-    // Another site reads nothing. A damaged file reads nothing and does not stop the node.
+    // Another community reads nothing. A damaged file reads nothing and does not stop the node.
     let mut other = Fetched::default();
     other.persist_in(&dir, &[8; 32]);
     assert!(other.announces().is_empty());
     std::fs::write(
-        dir.join(format!("announces-{}", hex::encode(site))),
+        dir.join(format!("announces-{}", hex::encode(community))),
         b"junk",
     )
     .unwrap();
     let mut h = Fetched::default();
-    h.persist_in(&dir, &site);
+    h.persist_in(&dir, &community);
     assert!(h.announces().is_empty());
     std::fs::remove_dir_all(dir).unwrap();
 }

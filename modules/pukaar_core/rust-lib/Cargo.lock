@@ -6214,6 +6214,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pukaar_communities_rules"
+version = "0.1.0"
+dependencies = [
+ "borsh",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "pukaar_core"
 version = "0.1.0"
 dependencies = [
@@ -6243,20 +6251,12 @@ dependencies = [
  "hkdf 0.12.4",
  "k256",
  "postcard",
- "pukaar_sites_rules",
+ "pukaar_communities_rules",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "ureq",
  "zeroize",
-]
-
-[[package]]
-name = "pukaar_sites_rules"
-version = "0.1.0"
-dependencies = [
- "borsh",
- "sha2 0.10.9",
 ]
 
 [[package]]

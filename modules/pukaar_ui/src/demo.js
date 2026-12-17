@@ -1,11 +1,11 @@
 .pragma library
-// Sample site for the guided tour (Main.qml `demo`): answers every core call with fixture JSON shaped like
+// Sample community for the guided tour (Main.qml `demo`): answers every core call with fixture JSON shaped like
 // pukaar_core's replies (the same shapes scripts/ui-shots.qml uses). Reads get data; EVERY other method is a
 // write and is refused, because Pukaar has no delete and a real write would be permanent and replicated.
 // `real` is the user's own my_identity: their key, name and role stay, so "your reports" and "waits for you" light up.
 
-var REFUSED = "error: This is a sample site. Nothing was sent."
-var SITE = "5173".repeat(16)
+var REFUSED = "error: This is a sample community. Nothing was sent."
+var COMMUNITY = "5173".repeat(16)
 
 function rep(c) { return c.repeat(32) }
 var keys = { admin: rep("a1"), admin2: rep("ad"), steward: rep("5e"), resident: rep("7e"), r2: rep("72"), gone: rep("6a"), p1: rep("9e"), p2: rep("9f") }
@@ -24,7 +24,7 @@ function build(real) {
     var isAdmin = real.role === "Admin", resident = real.role === "Resident"
     var supers = real.super_admin ? ["me"] : ["admin"]
     function member(w) { return { key: K[w], fingerprint: K[w].substr(0, 6), name: N[w], super_admin: supers.indexOf(w) >= 0, demotions: [] } }
-    function inSite(w) { return w !== "me" || !!real.role }
+    function inCommunity(w) { return w !== "me" || !!real.role }
 
     function loc(code, label, group, extra) {
         return Object.assign({ code: code, label: label, group: group, state: "active", retired: false, retired_reason: "",
@@ -86,7 +86,7 @@ function build(real) {
     function memberOut(w) { return Object.assign(member(w), { role: R[w] }) }
     var revoked = [Object.assign(member("gone"), { by: K.admin, by_name: N.admin, ts: h(30), reason: "Left the camp." })]
     var info = {
-        site: SITE, name: "Dhun Camp (sample)", categories: ["Water", "Garbage", "Drainage", "Streetlight"],
+        community: COMMUNITY, name: "Dhun Camp (sample)", categories: ["Water", "Garbage", "Drainage", "Streetlight"],
         locations: locations, retired_locations: [retiredP2], removed_locations: [],
         place_log: ["W1", "W2", "B1", "P1", "P2"].map(function (c, n) {
             return { ts: h(1400 + n), by: K.admin, by_name: N.admin, code: c, label: labelOf(c), kind: "added", reason: "" }
@@ -141,7 +141,7 @@ function build(real) {
         return Object.assign({ id: id.repeat(32), name: name, tagline: tag, description: "", repo: "", links: links, about: "", readme: "",
             image: null, image_url: null, image_cid: null, fetched_ms: 0, fetch_error: null, author: K[w], author_name: N[w], account: "acct", own: false }, extra || {})
     }
-    var showcase = { site: "Dhun Camp (sample)", mine: 0, max: 6, can_add: !!real.role, saving: false, error: null, why: null, projects: [
+    var showcase = { community: "Dhun Camp (sample)", mine: 0, max: 6, can_add: !!real.role, saving: false, error: null, why: null, projects: [
         project("a", "Pump log", "A log of every pump repair in the camp, with the parts used.", "admin", [["code", "https://github.com/asha/pump-log"]]),
         project("b", "Bosphorus", "Lending market with isolated markets and private owners.", "resident", [["code", "https://github.com/meera/bosphorus"]]),
         project("c", "Awaaz", "Anonymous voice speak-up rooms. No accounts, no servers.", "resident", [["slides", "https://slides.example.org/awaaz"]])] }
@@ -162,7 +162,7 @@ function build(real) {
 function reply(method, args, real) {
     var d = build(real || {}), a = args || []
     switch (method) {
-    case "site_info": return d.info
+    case "community_info": return d.info
     case "list_issues": return d.issues
     case "issue_timeline": return d.timeline(a[0])
     case "meet_list": return d.meets
@@ -177,7 +177,7 @@ function reply(method, args, real) {
     case "member_profile": return d.profile(a[0])
     case "showcase_list": return d.showcase
     case "checkpoint_now": return { heads: [[d.K.admin, 12]], heads_root: "c0ffee".repeat(10) + "abcd", n_events: 42, signer: d.K.admin,
-        sig: "5a".repeat(64), spel: "spel anchor --site-id " + SITE + " --heads-root … --payer <YOUR_PUBLIC_ACCOUNT>" }
+        sig: "5a".repeat(64), spel: "spel anchor --site-id " + COMMUNITY + " --heads-root … --payer <YOUR_PUBLIC_ACCOUNT>" }
     }
-    return REFUSED   // every other method writes (or exports a secret): never succeeds on the sample site
+    return REFUSED   // every other method writes (or exports a secret): never succeeds on the sample community
 }

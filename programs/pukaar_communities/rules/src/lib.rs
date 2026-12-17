@@ -1,6 +1,6 @@
-//! Pukaar site rules as plain functions. No zkVM, no wallet: the guest and the app share this crate.
+//! Pukaar community rules as plain functions. No zkVM, no wallet: the guest and the app share this crate.
 //!
-//! `anchor` stores one `CheckpointRecord` per (site, root) in the program's own shard of a PDA.
+//! `anchor` stores one `CheckpointRecord` per (community, root) in the program's own shard of a PDA.
 //! Clients check the signature and the root off-chain.
 
 use borsh::{BorshDeserialize, BorshSerialize};
@@ -20,7 +20,7 @@ const CP_SEED_PREFIX: &[u8] = b"pukaar/cp/v1";
 
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub struct CheckpointRecord {
-    pub site_id: [u8; 32],
+    pub community_id: [u8; 32],
     pub heads_root: [u8; 32],
     pub n_events: u64,
     pub signer_pk: [u8; 32],
@@ -33,7 +33,7 @@ pub struct CheckpointRecord {
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub enum Instruction {
-    /// The signer must be an active member of the checkpoint's site.
+    /// The signer must be an active member of the checkpoint's community.
     Anchor(AnchorIx),
     /// Test-only gas probe (P0), built only with the `probe` feature.
     #[cfg(feature = "probe")]
@@ -41,7 +41,7 @@ pub enum Instruction {
     /// Index 1 stays taken so the other indices never move. The default build refuses it.
     #[cfg(not(feature = "probe"))]
     Reserved(Probe),
-    CreateSite(CreateSiteIx),
+    CreateCommunity(CreateCommunityIx),
     SetDetails(SetPointerIx),
     SetPlaces(SetPointerIx),
     SetKeyring(SetPointerIx),
@@ -65,9 +65,9 @@ pub enum Effect {
     BalanceAtLeast(u128),
     /// Write one 64-byte test member record.
     Member([u8; 64]),
-    // Site and Member effects (P1), see `wire.rs`. Append only.
+    // Community and Member effects (P1), see `wire.rs`. Append only.
     Signer {
-        site_id: [u8; 32],
+        community_id: [u8; 32],
         actor: Actor,
         now_ms: u64,
     },
@@ -76,36 +76,36 @@ pub enum Effect {
         signer: AccountId,
         now_ms: u64,
     },
-    SiteGuard {
-        site_id: [u8; 32],
+    CommunityGuard {
+        community_id: [u8; 32],
         actor: Actor,
         not_super: Vec<AccountId>,
     },
-    CreateSite {
-        args: CreateSite,
+    CreateCommunity {
+        args: CreateCommunity,
         now_ms: u64,
     },
     CreateMember {
-        args: CreateSite,
+        args: CreateCommunity,
         now_ms: u64,
     },
     SetPointer {
         kind: Pointer,
-        site_id: [u8; 32],
+        community_id: [u8; 32],
         actor: Actor,
         cid: String,
         sha256: [u8; 32],
         now_ms: u64,
     },
     Approve {
-        site_id: [u8; 32],
+        community_id: [u8; 32],
         actor: Actor,
         item: ApproveItem,
         is_new: bool,
         now_ms: u64,
     },
-    ApproveSite {
-        site_id: [u8; 32],
+    ApproveCommunity {
+        community_id: [u8; 32],
         actor: Actor,
         roster_len: u32,
         new_members: u32,
@@ -123,8 +123,8 @@ pub enum Effect {
         reason_sha256: [u8; 32],
         now_ms: u64,
     },
-    RevokeSite {
-        site_id: [u8; 32],
+    RevokeCommunity {
+        community_id: [u8; 32],
         actor: Actor,
         targets: Vec<AccountId>,
         keyring_cid: String,
@@ -139,19 +139,19 @@ pub enum Effect {
         now_ms: u64,
     },
     SuperAdd {
-        site_id: [u8; 32],
+        community_id: [u8; 32],
         actor: Actor,
         target: AccountId,
         now_ms: u64,
     },
     SuperRemove {
-        site_id: [u8; 32],
+        community_id: [u8; 32],
         actor: Actor,
         target: AccountId,
         now_ms: u64,
     },
     SuperTransfer {
-        site_id: [u8; 32],
+        community_id: [u8; 32],
         actor: Actor,
         target: AccountId,
         now_ms: u64,
@@ -160,15 +160,15 @@ pub enum Effect {
         actor: Actor,
         now_ms: u64,
     },
-    /// Guard on the signer's `Member`: active in the site, and the signer's own record.
+    /// Guard on the signer's `Member`: active in the community, and the signer's own record.
     BackupSigner {
-        site_id: [u8; 32],
+        community_id: [u8; 32],
         signer: AccountId,
         now_ms: u64,
     },
     /// Make or overwrite the backup pointer of `user`.
     SetBackup {
-        site_id: [u8; 32],
+        community_id: [u8; 32],
         user: AccountId,
         cid: String,
         sha256: [u8; 32],
@@ -188,8 +188,8 @@ pub enum RuleError {
     BadMerkle,
     BadSignature,
     MemberExists,
-    // Site and Member rules (P1). Append only.
-    WrongSiteId,
+    // Community and Member rules (P1). Append only.
+    WrongCommunityId,
     BadCid,
     GatesNotInP1,
     ExpiryNotInP1,
@@ -209,7 +209,7 @@ pub enum RuleError {
     SelfTarget,
     StaleProfile,
     BadJoinRequest,
-    JoinWrongSite,
+    JoinWrongCommunity,
     KeyBinding,
     StaleNonce,
     JoinExpired,
@@ -226,7 +226,7 @@ impl core::fmt::Display for RuleError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(match self {
             Self::EmptyRoot => "heads_root is empty",
-            Self::AlreadyAnchored => "this (site, root) is already anchored",
+            Self::AlreadyAnchored => "this (community, root) is already anchored",
             Self::ClockNotSet => "the clock account is not written yet",
             Self::ClockBehind => "claimed time is ahead of the clock",
             Self::ClockStale => "claimed time is too far behind the clock",
@@ -235,11 +235,11 @@ impl core::fmt::Display for RuleError {
             Self::BadMerkle => "merkle proof does not fold to the root",
             Self::BadSignature => "ed25519 signature is not valid",
             Self::MemberExists => "member account is already written",
-            Self::WrongSiteId => "site_id is not sha256(domain || creator || salt)",
+            Self::WrongCommunityId => "community_id is not sha256(domain || creator || salt)",
             Self::BadCid => "a CID is 1 to 128 ASCII letters and digits",
             Self::GatesNotInP1 => "gates stay off in P1",
             Self::ExpiryNotInP1 => "access_duration_ms stays 0 in P1",
-            Self::WrongRecord => "the member record is not the one of this site and account",
+            Self::WrongRecord => "the member record is not the one of this community and account",
             Self::NotActive => "the member is not active",
             Self::ClaimMismatch => "the claimed role is not the stored one",
             Self::Forbidden => "the role of the signer does not allow this",
@@ -255,7 +255,7 @@ impl core::fmt::Display for RuleError {
             Self::SelfTarget => "a super admin never removes or transfers to self",
             Self::StaleProfile => "the profile version does not grow",
             Self::BadJoinRequest => "the join request is not a pukaar/joinreq/v1 body",
-            Self::JoinWrongSite => "the join request is for another site",
+            Self::JoinWrongCommunity => "the join request is for another community",
             Self::KeyBinding => "user_account is not the account id of user_schnorr_pk",
             Self::StaleNonce => "the join request nonce does not grow",
             Self::JoinExpired => "the join request is past valid_until_ms",
@@ -279,9 +279,9 @@ impl CheckpointRecord {
     }
 }
 
-/// PDA seed of a checkpoint: sha256("pukaar/cp/v1" || site_id || heads_root).
-pub fn checkpoint_seed(site_id: &[u8; 32], heads_root: &[u8; 32]) -> [u8; 32] {
-    Sha256::new().chain_update(CP_SEED_PREFIX).chain_update(site_id).chain_update(heads_root).finalize().into()
+/// PDA seed of a checkpoint: sha256("pukaar/cp/v1" || community_id || heads_root).
+pub fn checkpoint_seed(community_id: &[u8; 32], heads_root: &[u8; 32]) -> [u8; 32] {
+    Sha256::new().chain_update(CP_SEED_PREFIX).chain_update(community_id).chain_update(heads_root).finalize().into()
 }
 
 /// Plan step: checks that need no chain state.
@@ -490,7 +490,7 @@ pub fn apply_effect(effect: &Effect, pre: &[u8]) -> Result<Option<Vec<u8>>, Rule
         Effect::BalanceAtLeast(min) => check_balance(pre, *min).map(|()| None),
         Effect::Member(rec) if pre.is_empty() => Ok(Some(rec.to_vec())),
         Effect::Member(_) => Err(RuleError::MemberExists),
-        other => apply_site_effect(other, pre),
+        other => apply_community_effect(other, pre),
     }
 }
 
@@ -499,7 +499,7 @@ mod tests {
     use super::*;
 
     fn rec(root: u8) -> CheckpointRecord {
-        CheckpointRecord { site_id: [1; 32], heads_root: [root; 32], n_events: 7, signer_pk: [3; 32], sig_r: [4; 32], sig_s: [5; 32] }
+        CheckpointRecord { community_id: [1; 32], heads_root: [root; 32], n_events: 7, signer_pk: [3; 32], sig_r: [4; 32], sig_s: [5; 32] }
     }
 
     #[test]

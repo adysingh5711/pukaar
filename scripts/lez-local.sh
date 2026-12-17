@@ -28,8 +28,8 @@ start() {
     (cd "$LEZ" && cargo build --release --features standalone -p sequencer_service -p wallet)
   r0vm --version | grep -q ' 3\.1\.' || { echo "needs r0vm 3.1 (rzup install r0vm 3.1.0, then R0VM_DIR=<its dir>): $(r0vm --version)" >&2; exit 1; }
   [ ! -f "$PID" ] || stop
-  local runner="$HERE/../programs/pukaar_sites/runner/target/debug/runner"
-  (cd "$HERE/../programs/pukaar_sites/runner" && cargo build -q)   # from its own dir: the pinned toolchain
+  local runner="$HERE/../programs/pukaar_communities/runner/target/debug/runner"
+  (cd "$HERE/../programs/pukaar_communities/runner" && cargo build -q)   # from its own dir: the pinned toolchain
   # The network config with the test payer as the only public genesis account, a faster block time, and no gossip (one node;
   # gossip also parses the DNS config, which fails on some hosts).
   rm -rf "$SEQ_HOME" "$LEE_WALLET_HOME_DIR"; mkdir -p "$SEQ_HOME" "$LEE_WALLET_HOME_DIR"

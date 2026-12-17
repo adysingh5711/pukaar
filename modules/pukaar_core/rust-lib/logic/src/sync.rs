@@ -7,10 +7,10 @@ use crate::fetch::MAX_ANNOUNCES;
 use crate::meet::{BusyBody, Signed, MAX_MEET_BYTES, MAX_RANGES};
 use crate::profile::{self, MAX_CID, MAX_INLINE_PROFILE};
 use crate::store::Store;
-use pukaar_sites_rules::JOIN_REQ_LEN;
+use pukaar_communities_rules::JOIN_REQ_LEN;
 use serde::{Deserialize, Serialize};
 
-// ponytail: fixed batch; a ~300-event site catches up in 2 pulls. Page by author if logs grow past ~10k.
+// ponytail: fixed batch; a ~300-event community catches up in 2 pulls. Page by author if logs grow past ~10k.
 pub const MAX_RESEND: usize = 200;
 /// How many peers answer each Heads message (besides the admin's kiosk, which always does).
 pub const ANSWERERS: usize = 3;
@@ -27,7 +27,7 @@ pub const DELIVERY_CFG: &str =
 /// The kind of a chain write that a `Wire::ChainPending` names. APPEND-ONLY, like `Wire`.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WriteKind {
-    CreateSite,
+    CreateCommunity,
     Approve,
     SetRole,
     Revoke,
@@ -35,7 +35,7 @@ pub enum WriteKind {
     SuperAdmin,
     Anchor,
     /// `set_details`, `set_places` or `set_keyring`.
-    SetSite,
+    SetCommunity,
 }
 
 /// A wire message is an event (at most `MAX_EVENT_BYTES`) or a `ProfileBlob` (an announce of at most
@@ -43,14 +43,14 @@ pub enum WriteKind {
 pub const MAX_WIRE_BYTES: usize = MAX_INLINE_PROFILE + 512;
 const _: () = assert!(MAX_EVENT_BYTES + 16 <= MAX_WIRE_BYTES);
 
-/// A site file that travels over Delivery when Storage cannot connect (`BlobReq`, `BlobChunk`): the
+/// A community file that travels over Delivery when Storage cannot connect (`BlobReq`, `BlobChunk`): the
 /// bytes of one chunk, the largest file and so the most chunks. A chunk with its CID and framing is
 /// about 3.2 KB, under `MAX_WIRE_BYTES`. The same size as a profile file, which Delivery already carries.
 pub const BLOB_CHUNK: usize = 3000;
 pub const MAX_FALLBACK: usize = 256 * 1024;
 pub const MAX_CHUNKS: usize = MAX_FALLBACK.div_ceil(BLOB_CHUNK);
 
-/// What goes on the site channel. Only `Event` is signed as a log entry. `Heads` is unsigned:
+/// What goes on the community channel. Only `Event` is signed as a log entry. `Heads` is unsigned:
 /// lying about heads only changes what gets re-sent, and re-sends are capped. APPEND-ONLY: postcard
 /// encodes the variant index.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
@@ -73,7 +73,7 @@ pub enum Wire {
         announce: profile::Announce,
         file: Vec<u8>,
     },
-    /// "Who holds this file?" for a site file whose Storage download failed. Not trusted: the answer
+    /// "Who holds this file?" for a community file whose Storage download failed. Not trusted: the answer
     /// is checked against `sha256`, the value that the chain holds.
     BlobReq {
         cid: String,
@@ -88,10 +88,10 @@ pub enum Wire {
         bytes: Vec<u8>,
     },
     /// An admin turned a join request down. `sig` (64 bytes) is the ed25519 signature of `admin` over the
-    /// site and the request id (`joinreq::sign_decline`). The joiner accepts it only for a request that it
+    /// community and the request id (`joinreq::sign_decline`). The joiner accepts it only for a request that it
     /// sent, from an active admin.
     JoinDecline {
-        site: Key,
+        community: Key,
         request_id: Key,
         admin: Key,
         sig: Vec<u8>,

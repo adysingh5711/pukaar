@@ -3,7 +3,7 @@
 //! One place for the three constants that a deploy changes, and the gate that every chain call goes through:
 //! `Gate` asks the node for its zone (`getZoneId`) once and refuses every read and every write when it is not
 //! the zone this build was made for, or when no program is deployed yet. The refusal is an ordinary `Err`
-//! string, so it shows up where the UI already shows a chain error (`site_info.chain.error`, the `reason` of a
+//! string, so it shows up where the UI already shows a chain error (`community_info.chain.error`, the `reason` of a
 //! queued write, `chain_status.key`).
 
 use pukaar_logic::rpc::{check_zone, HttpRpc, Rpc};
@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 /// The JSON-RPC node of the LEZ v0.4.1 testnet. `PUKAAR_LEZ_RPC` overrides it.
 pub const LEZ_RPC: &str = "https://testnet.lez.logos.co";
 
-/// The `pukaar_sites` program (base58 account id of its header), once it is deployed on the v0.4.1 testnet:
+/// The `pukaar_communities` program (base58 account id of its header), once it is deployed on the v0.4.1 testnet:
 /// paste the id that `program-loader deploy` prints. Empty means "not deployed yet": the chain is neither read nor
 /// written and the UI shows `NOT_DEPLOYED`. `PUKAAR_PROGRAM_ID` overrides it (a local sequencer has its own).
 pub const PROGRAM_ID: &str = "";

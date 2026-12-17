@@ -1,10 +1,10 @@
-//! The member profile file and the site keyring (port-plan "Cross-cutting work", Encryption).
+//! The member profile file and the community keyring (port-plan "Cross-cutting work", Encryption).
 //!
 //! `profile.json` holds {display_name, bio, experience, socials} encrypted with XChaCha20-Poly1305 under a
 //! random content key. The author signs the header with ed25519. The content key is wrapped in
-//! `wraps`, which the signature does not cover: a symmetric wrap under the site key of `key_epoch`
+//! `wraps`, which the signature does not cover: a symmetric wrap under the community key of `key_epoch`
 //! (`to` = "site"), or a sealed box to the X25519 key of one admin (`to` = hex Pukaar key).
-//! `keyring.json` holds the site key of the newest epoch sealed to each member, and every older
+//! `keyring.json` holds the community key of the newest epoch sealed to each member, and every older
 //! key encrypted under the newest. A revoke makes a new epoch and leaves the removed member out.
 //! Each entry names the LEZ account and the Pukaar key of the member. The program has no member
 //! list, so this is how an app learns which accounts to read. The chain stays the truth: an entry
@@ -37,7 +37,7 @@ pub struct Body {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub socials: Vec<Social>,
     /// The member keeps the bio, the experience and the links from other members. The file is sealed under the
-    /// site key, so this is a promise that this app keeps (it shows the name and the role only), not a lock.
+    /// community key, so this is a promise that this app keeps (it shows the name and the role only), not a lock.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub private: bool,
 }
@@ -114,7 +114,7 @@ pub struct Wrap {
     pub ct: String,
 }
 
-/// One member of the keyring: the LEZ account, the Pukaar key (`to`) and the site key sealed to it.
+/// One member of the keyring: the LEZ account, the Pukaar key (`to`) and the community key sealed to it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Seat {
     pub user: String,
@@ -125,7 +125,9 @@ pub struct Seat {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope {
     pub schema: String,
-    pub site_id: String,
+    /// `site_id` is the key of the frozen /2 test vector (an old-shape file still reads).
+    #[serde(alias = "site_id")]
+    pub community_id: String,
     /// The LEZ account of the author.
     pub user: String,
     pub pukaar_key: String,
@@ -172,7 +174,7 @@ fn sig_message(e: &Envelope) -> Result<Vec<u8>, String> {
     Ok([
         e.schema.as_bytes(),
         &[0],
-        &unhex::<32>(&e.site_id)?,
+        &unhex::<32>(&e.community_id)?,
         &unhex::<32>(&e.user)?,
         &e.version.to_be_bytes(),
         &e.key_epoch.to_be_bytes(),
@@ -185,17 +187,17 @@ fn sig_message(e: &Envelope) -> Result<Vec<u8>, String> {
 #[allow(clippy::too_many_arguments)] // one arg per wire-format envelope field
 pub fn build(
     author: &SigningKey,
-    site_id: &Key,
+    community_id: &Key,
     user: &Key,
     version: u64,
     key_epoch: u64,
     body: &Body,
-    site_key: Option<&Key>,
+    community_key: Option<&Key>,
     admins: &[Key],
 ) -> Result<Envelope, String> {
     let content_key = rand::<32>();
     let mut wraps = Vec::new();
-    if let Some(k) = site_key {
+    if let Some(k) = community_key {
         wraps.push(Wrap {
             to: SITE.into(),
             ct: hex::encode(encrypt(k, &content_key)),
@@ -209,12 +211,12 @@ pub fn build(
         });
     }
     if wraps.is_empty() {
-        return Err("no reader: give a site key or an admin".into());
+        return Err("no reader: give a community key or an admin".into());
     }
     let boxed = encrypt(&content_key, &serde_json::to_vec(body).expect("json"));
     let mut e = Envelope {
         schema: SCHEMA.into(),
-        site_id: hex::encode(site_id),
+        community_id: hex::encode(community_id),
         user: hex::encode(user),
         pukaar_key: hex::encode(author.verifying_key().to_bytes()),
         version,
@@ -256,24 +258,28 @@ pub fn verify(e: &Envelope) -> Result<(), String> {
         .map_err(|_| "bad profile signature".to_string())
 }
 
-/// The newest valid profile of one author in one site. The version rule: the highest version with a
+/// The newest valid profile of one author in one community. The version rule: the highest version with a
 /// valid signature wins, from the chain pointer or from Delivery alike.
 pub fn newest<'a>(
     all: &'a [Envelope],
-    site_id: &Key,
+    community_id: &Key,
     user: &Key,
     author: &Key,
 ) -> Option<&'a Envelope> {
-    let (s, u, a) = (hex::encode(site_id), hex::encode(user), hex::encode(author));
+    let (s, u, a) = (
+        hex::encode(community_id),
+        hex::encode(user),
+        hex::encode(author),
+    );
     all.iter()
-        .filter(|e| e.site_id == s && e.user == u && e.pukaar_key == a && verify(e).is_ok())
+        .filter(|e| e.community_id == s && e.user == u && e.pukaar_key == a && verify(e).is_ok())
         .max_by_key(|e| e.version)
 }
 
 fn content_key(
     e: &Envelope,
     me: &SigningKey,
-    site_keys: &BTreeMap<u64, Key>,
+    community_keys: &BTreeMap<u64, Key>,
 ) -> Result<Key, String> {
     let mine = hex::encode(me.verifying_key().to_bytes());
     let key = if let Some(w) = e.wraps.iter().find(|w| w.to == mine) {
@@ -285,19 +291,23 @@ fn content_key(
             .iter()
             .find(|w| w.to == SITE)
             .ok_or("no wrap for this reader")?;
-        let sk = site_keys
+        let sk = community_keys
             .get(&e.key_epoch)
-            .ok_or_else(|| format!("no site key for epoch {}", e.key_epoch))?;
+            .ok_or_else(|| format!("no community key for epoch {}", e.key_epoch))?;
         decrypt(sk, &hex::decode(&w.ct).map_err(|_| "bad wrap hex")?)?
     };
     key.try_into()
         .map_err(|_| "content key has the wrong length".to_string())
 }
 
-/// Check the signature, then read the body with the admin wrap of `me` or the site key.
-pub fn open(e: &Envelope, me: &SigningKey, site_keys: &BTreeMap<u64, Key>) -> Result<Body, String> {
+/// Check the signature, then read the body with the admin wrap of `me` or the community key.
+pub fn open(
+    e: &Envelope,
+    me: &SigningKey,
+    community_keys: &BTreeMap<u64, Key>,
+) -> Result<Body, String> {
     verify(e)?;
-    let key = content_key(e, me, site_keys)?;
+    let key = content_key(e, me, community_keys)?;
     let boxed = [
         hex::decode(&e.nonce).map_err(|_| "bad nonce hex")?,
         hex::decode(&e.ciphertext).map_err(|_| "bad ciphertext hex")?,
@@ -306,18 +316,18 @@ pub fn open(e: &Envelope, me: &SigningKey, site_keys: &BTreeMap<u64, Key>) -> Re
     serde_json::from_slice(&decrypt(&key, &boxed)?).map_err(|e| format!("bad profile body: {e}"))
 }
 
-/// At approval: an admin opens the first profile and adds the wrap under the site key of its epoch.
+/// At approval: an admin opens the first profile and adds the wrap under the community key of its epoch.
 /// The signature does not cover `wraps`, so it stays valid.
-pub fn add_site_wrap(
+pub fn add_community_wrap(
     e: &mut Envelope,
     admin: &SigningKey,
-    site_keys: &BTreeMap<u64, Key>,
+    community_keys: &BTreeMap<u64, Key>,
 ) -> Result<(), String> {
     verify(e)?;
-    let sk = *site_keys
+    let sk = *community_keys
         .get(&e.key_epoch)
-        .ok_or_else(|| format!("no site key for epoch {}", e.key_epoch))?;
-    let ck = content_key(e, admin, site_keys)?;
+        .ok_or_else(|| format!("no community key for epoch {}", e.key_epoch))?;
+    let ck = content_key(e, admin, community_keys)?;
     e.wraps.retain(|w| w.to != SITE);
     e.wraps.push(Wrap {
         to: SITE.into(),
@@ -335,18 +345,18 @@ pub struct OldKey {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Keyring {
     pub schema: String,
-    pub site_id: String,
+    pub community_id: String,
     /// The newest epoch. `members` hold its key.
     pub epoch: u64,
     pub members: Vec<Seat>,
     pub old: Vec<OldKey>,
 }
 
-/// Make the next epoch (1 for a new site), add its random key to `keys` and seal it to `members`
-/// as (LEZ account, Pukaar key). Use it for `create_site` and for each revoke: pass only the members
+/// Make the next epoch (1 for a new community), add its random key to `keys` and seal it to `members`
+/// as (LEZ account, Pukaar key). Use it for `create_community` and for each revoke: pass only the members
 /// that stay.
 pub fn rotate(
-    site_id: &Key,
+    community_id: &Key,
     keys: &mut BTreeMap<u64, Key>,
     members: &[(Key, Key)],
 ) -> Result<Keyring, String> {
@@ -372,14 +382,14 @@ pub fn rotate(
         .collect();
     Ok(Keyring {
         schema: KEYRING_SCHEMA.into(),
-        site_id: hex::encode(site_id),
+        community_id: hex::encode(community_id),
         epoch,
         members: wraps,
         old,
     })
 }
 
-/// At approval: seal the newest site key (`newest`, the key of `k.epoch`) to each new member, given as
+/// At approval: seal the newest community key (`newest`, the key of `k.epoch`) to each new member, given as
 /// (LEZ account, Pukaar key). The epoch does not change. A member that is in the ring already gets a new
 /// Seat for its new key.
 pub fn add_seats(k: &mut Keyring, newest: &Key, members: &[(Key, Key)]) -> Result<(), String> {
@@ -408,7 +418,7 @@ pub fn keyring_from_bytes(b: &[u8]) -> Result<Keyring, String> {
 }
 
 /// The (LEZ account, Pukaar key) of every member in the ring. A node reads these accounts from the
-/// chain. The keyring file is already checked against `Site.keyring_sha256`, but each pair is still
+/// chain. The keyring file is already checked against `Community.keyring_sha256`, but each pair is still
 /// only a hint: the chain `Member` record decides.
 pub fn entries(k: &Keyring) -> Result<Vec<(Key, Key)>, String> {
     k.members
@@ -417,16 +427,18 @@ pub fn entries(k: &Keyring) -> Result<Vec<(Key, Key)>, String> {
         .collect()
 }
 
-/// The error of a reader that holds no site key: not in the newest keyring (a joiner that waits, or a
+/// The error of a reader that holds no community key: not in the newest keyring (a joiner that waits, or a
 /// member that was removed), or a profile that needs a key it lacks. The chain role explains it, so
 /// it is not a storage fault.
 pub const NOT_IN_KEYRING: &str = "not in this keyring";
 
 pub fn is_no_access(e: &str) -> bool {
-    e == NOT_IN_KEYRING || e.starts_with("no site key for epoch") || e == "no wrap for this reader"
+    e == NOT_IN_KEYRING
+        || e.starts_with("no community key for epoch")
+        || e == "no wrap for this reader"
 }
 
-/// Every site key this member can read, by epoch. A member who is not in `members` gets an error.
+/// Every community key this member can read, by epoch. A member who is not in `members` gets an error.
 pub fn open_keyring(k: &Keyring, me: &SigningKey) -> Result<BTreeMap<u64, Key>, String> {
     let mine = hex::encode(me.verifying_key().to_bytes());
     let w = k
@@ -437,25 +449,25 @@ pub fn open_keyring(k: &Keyring, me: &SigningKey) -> Result<BTreeMap<u64, Key>, 
     let newest: Key = unseal(me, &hex::decode(&w.ct).map_err(|_| "bad wrap hex")?)
         .ok_or("keyring wrap does not open")?
         .try_into()
-        .map_err(|_| "site key has the wrong length")?;
+        .map_err(|_| "community key has the wrong length")?;
     let mut keys = BTreeMap::from([(k.epoch, newest)]);
     for o in &k.old {
         let key = decrypt(&newest, &hex::decode(&o.ct).map_err(|_| "bad old key hex")?)?;
         keys.insert(
             o.epoch,
             key.try_into()
-                .map_err(|_| "old site key has the wrong length")?,
+                .map_err(|_| "old community key has the wrong length")?,
         );
     }
     Ok(keys)
 }
 
-/// The signed message that `Wire::ProfileAnnounce` carries: a member tells the site that a new profile
+/// The signed message that `Wire::ProfileAnnounce` carries: a member tells the community that a new profile
 /// file is in Storage, before the chain pointer moves. Readers keep the highest version with a valid
 /// signature (the version rule).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Announce {
-    pub site: Key,
+    pub community: Key,
     /// The Pukaar key of the author.
     pub author: Key,
     pub version: u64,
@@ -476,7 +488,7 @@ impl Announce {
     fn message(&self, domain: &[u8]) -> Vec<u8> {
         [
             domain,
-            &self.site,
+            &self.community,
             &self.author,
             &self.version.to_be_bytes(),
             &self.sha256,
@@ -487,25 +499,25 @@ impl Announce {
 
     pub fn sign(
         author: &SigningKey,
-        site: Key,
+        community: Key,
         version: u64,
         cid: &str,
         sha256: [u8; 32],
     ) -> Announce {
-        Announce::sign_in(ANNOUNCE_DOMAIN, author, site, version, cid, sha256)
+        Announce::sign_in(ANNOUNCE_DOMAIN, author, community, version, cid, sha256)
     }
 
     /// `sign` under another domain: the showcase announce (`showcase::ANNOUNCE_DOMAIN`) uses the same shape.
     pub fn sign_in(
         domain: &[u8],
         author: &SigningKey,
-        site: Key,
+        community: Key,
         version: u64,
         cid: &str,
         sha256: [u8; 32],
     ) -> Announce {
         let mut a = Announce {
-            site,
+            community,
             author: author.verifying_key().to_bytes(),
             version,
             cid: cid.into(),
@@ -546,7 +558,7 @@ mod tests {
     fn pk(n: u8) -> Key {
         sk(n).verifying_key().to_bytes()
     }
-    const SITE_ID: Key = [0xAA; 32];
+    const COMMUNITY_ID: Key = [0xAA; 32];
     const USER: Key = [0xBB; 32];
 
     fn body() -> Body {
@@ -558,10 +570,10 @@ mod tests {
         }
     }
 
-    /// Site with an admin (seed 1), members 2 and 3 in epoch 1.
-    fn site() -> (BTreeMap<u64, Key>, Keyring) {
+    /// Community with an admin (seed 1), members 2 and 3 in epoch 1.
+    fn community() -> (BTreeMap<u64, Key>, Keyring) {
         let mut keys = BTreeMap::new();
-        let ring = rotate(&SITE_ID, &mut keys, &[seat(1), seat(2), seat(3)]).unwrap();
+        let ring = rotate(&COMMUNITY_ID, &mut keys, &[seat(1), seat(2), seat(3)]).unwrap();
         (keys, ring)
     }
 
@@ -571,11 +583,11 @@ mod tests {
     }
 
     #[test]
-    fn envelope_round_trip_for_site_key_and_admin_wrap() {
-        let (keys, ring) = site();
+    fn envelope_round_trip_for_community_key_and_admin_wrap() {
+        let (keys, ring) = community();
         let e = build(
             &sk(2),
-            &SITE_ID,
+            &COMMUNITY_ID,
             &USER,
             1,
             1,
@@ -586,7 +598,7 @@ mod tests {
         .unwrap();
         let e = from_bytes(&to_bytes(&e)).unwrap();
         verify(&e).unwrap();
-        // Member 3 reads with the site key from the keyring, admin 1 with its own wrap.
+        // Member 3 reads with the community key from the keyring, admin 1 with its own wrap.
         assert_eq!(
             open(&e, &sk(3), &open_keyring(&ring, &sk(3)).unwrap()).unwrap(),
             body()
@@ -595,22 +607,22 @@ mod tests {
     }
 
     #[test]
-    fn first_profile_is_read_by_the_admin_then_gets_a_site_wrap() {
-        let (keys, _) = site();
-        let mut e = build(&sk(4), &SITE_ID, &USER, 1, 1, &body(), None, &[pk(1)]).unwrap();
-        assert!(open(&e, &sk(3), &keys).is_err(), "no site wrap yet");
-        add_site_wrap(&mut e, &sk(1), &keys).unwrap();
+    fn first_profile_is_read_by_the_admin_then_gets_a_community_wrap() {
+        let (keys, _) = community();
+        let mut e = build(&sk(4), &COMMUNITY_ID, &USER, 1, 1, &body(), None, &[pk(1)]).unwrap();
+        assert!(open(&e, &sk(3), &keys).is_err(), "no community wrap yet");
+        add_community_wrap(&mut e, &sk(1), &keys).unwrap();
         verify(&e).unwrap();
         assert_eq!(open(&e, &sk(3), &keys).unwrap(), body());
-        assert!(build(&sk(4), &SITE_ID, &USER, 1, 1, &body(), None, &[]).is_err());
+        assert!(build(&sk(4), &COMMUNITY_ID, &USER, 1, 1, &body(), None, &[]).is_err());
     }
 
     #[test]
     fn wrong_key_fails() {
-        let (keys, _) = site();
+        let (keys, _) = community();
         let e = build(
             &sk(2),
-            &SITE_ID,
+            &COMMUNITY_ID,
             &USER,
             1,
             1,
@@ -624,20 +636,33 @@ mod tests {
             "a stranger has no key"
         );
         let wrong = BTreeMap::from([(1, [0u8; 32])]);
-        assert!(open(&e, &sk(3), &wrong).is_err(), "wrong site key");
-        assert!(open(&e, &sk(3), &BTreeMap::new()).is_err(), "no site key");
+        assert!(open(&e, &sk(3), &wrong).is_err(), "wrong community key");
+        assert!(
+            open(&e, &sk(3), &BTreeMap::new()).is_err(),
+            "no community key"
+        );
     }
 
     #[test]
     fn revoked_member_cannot_open_a_post_revoke_profile() {
-        let (mut keys, ring1) = site();
+        let (mut keys, ring1) = community();
         // Member 3 is revoked: epoch 2 is sealed to the others only.
-        let ring2 = rotate(&SITE_ID, &mut keys, &[seat(1), seat(2)]).unwrap();
+        let ring2 = rotate(&COMMUNITY_ID, &mut keys, &[seat(1), seat(2)]).unwrap();
         assert_eq!(ring2.epoch, 2);
         assert!(open_keyring(&ring2, &sk(3)).is_err());
         let old3 = open_keyring(&ring1, &sk(3)).unwrap();
         assert_eq!(old3.keys().collect::<Vec<_>>(), [&1]);
-        let e = build(&sk(2), &SITE_ID, &USER, 2, 2, &body(), Some(&keys[&2]), &[]).unwrap();
+        let e = build(
+            &sk(2),
+            &COMMUNITY_ID,
+            &USER,
+            2,
+            2,
+            &body(),
+            Some(&keys[&2]),
+            &[],
+        )
+        .unwrap();
         assert!(
             open(&e, &sk(3), &old3).is_err(),
             "revoked member holds only epoch 1"
@@ -645,15 +670,35 @@ mod tests {
         // Member 2 reads it, and still reads an epoch 1 profile through the old keys of the new ring.
         let k2 = open_keyring(&ring2, &sk(2)).unwrap();
         assert_eq!(open(&e, &sk(2), &k2).unwrap(), body());
-        let before = build(&sk(1), &SITE_ID, &USER, 1, 1, &body(), Some(&keys[&1]), &[]).unwrap();
+        let before = build(
+            &sk(1),
+            &COMMUNITY_ID,
+            &USER,
+            1,
+            1,
+            &body(),
+            Some(&keys[&1]),
+            &[],
+        )
+        .unwrap();
         assert_eq!(open(&before, &sk(2), &k2).unwrap(), body());
         assert_eq!(k2, keys);
     }
 
     #[test]
     fn tampered_data_fails() {
-        let (keys, _) = site();
-        let e = build(&sk(2), &SITE_ID, &USER, 1, 1, &body(), Some(&keys[&1]), &[]).unwrap();
+        let (keys, _) = community();
+        let e = build(
+            &sk(2),
+            &COMMUNITY_ID,
+            &USER,
+            1,
+            1,
+            &body(),
+            Some(&keys[&1]),
+            &[],
+        )
+        .unwrap();
         let flip = |s: &str| {
             format!(
                 "{}{}",
@@ -681,9 +726,9 @@ mod tests {
 
     #[test]
     fn version_rule() {
-        let (keys, _) = site();
+        let (keys, _) = community();
         let mk = |v, a: &SigningKey| {
-            build(a, &SITE_ID, &USER, v, 1, &body(), Some(&keys[&1]), &[]).unwrap()
+            build(a, &COMMUNITY_ID, &USER, v, 1, &body(), Some(&keys[&1]), &[]).unwrap()
         };
         let (v1, v3, v2) = (mk(1, &sk(2)), mk(3, &sk(2)), mk(2, &sk(2)));
         let mut forged = mk(9, &sk(5));
@@ -692,9 +737,12 @@ mod tests {
         bad_sig.version = 8;
         bad_sig.sig_ed = v1.sig_ed.clone();
         let all = [v1, v3, v2, forged, bad_sig];
-        assert_eq!(newest(&all, &SITE_ID, &USER, &pk(2)).unwrap().version, 3);
+        assert_eq!(
+            newest(&all, &COMMUNITY_ID, &USER, &pk(2)).unwrap().version,
+            3
+        );
         assert!(
-            newest(&all, &SITE_ID, &[1; 32], &pk(2)).is_none(),
+            newest(&all, &COMMUNITY_ID, &[1; 32], &pk(2)).is_none(),
             "other user"
         );
         // An unknown schema is refused on read.
@@ -703,14 +751,14 @@ mod tests {
         assert!(from_bytes(&serde_json::to_vec(&j).unwrap())
             .unwrap_err()
             .contains("unsupported"));
-        let mut k = serde_json::to_value(&site().1).unwrap();
+        let mut k = serde_json::to_value(&community().1).unwrap();
         k["schema"] = "pukaar.keyring/2".into();
         assert!(keyring_from_bytes(&serde_json::to_vec(&k).unwrap()).is_err());
     }
 
     #[test]
     fn keyring_round_trip_and_epochs() {
-        let (mut keys, ring) = site();
+        let (mut keys, ring) = community();
         let ring = keyring_from_bytes(&keyring_to_bytes(&ring)).unwrap();
         assert_eq!(open_keyring(&ring, &sk(2)).unwrap(), keys);
         assert!(open_keyring(&ring, &sk(8)).is_err());
@@ -719,14 +767,14 @@ mod tests {
         let mut bad = ring.clone();
         bad.members[0].user = "zz".into();
         assert!(entries(&bad).is_err());
-        rotate(&SITE_ID, &mut keys, &[seat(1), seat(2)]).unwrap();
-        let ring3 = rotate(&SITE_ID, &mut keys, &[seat(1)]).unwrap();
+        rotate(&COMMUNITY_ID, &mut keys, &[seat(1), seat(2)]).unwrap();
+        let ring3 = rotate(&COMMUNITY_ID, &mut keys, &[seat(1)]).unwrap();
         assert_eq!((ring3.epoch, ring3.old.len()), (3, 2));
         assert_eq!(open_keyring(&ring3, &sk(1)).unwrap(), keys);
     }
 
     /// A file built once with this code. It fails if the layout, the signed message or the
-    /// ciphers change. Keys: author seed [2;32], admin seed [1;32], user BB.., site AA.., epoch 1.
+    /// ciphers change. Keys: author seed [2;32], admin seed [1;32], user BB.., community AA.., epoch 1.
     const VECTOR: &str = include_str!("../tests/fixtures/profile_vector.json");
 
     #[test]
@@ -754,7 +802,7 @@ mod tests {
         let admins = [pk(1), pk(2), pk(3)];
         let e = build(
             &sk(4),
-            &SITE_ID,
+            &COMMUNITY_ID,
             &USER,
             1,
             1,
@@ -780,12 +828,22 @@ mod tests {
             .socials
             .is_empty());
         // A new file is /3, carries links and round-trips. A /3 file with a /2 domain does not verify.
-        let (keys, _) = site();
+        let (keys, _) = community();
         let with = Body {
             socials: vec![("github".into(), "github.com/asha".into())],
             ..body()
         };
-        let e = build(&sk(2), &SITE_ID, &USER, 1, 1, &with, Some(&keys[&1]), &[]).unwrap();
+        let e = build(
+            &sk(2),
+            &COMMUNITY_ID,
+            &USER,
+            1,
+            1,
+            &with,
+            Some(&keys[&1]),
+            &[],
+        )
+        .unwrap();
         assert_eq!(e.schema, SCHEMA);
         let e = from_bytes(&to_bytes(&e)).unwrap();
         assert_eq!(open(&e, &sk(3), &keys).unwrap(), with);
@@ -837,7 +895,7 @@ mod tests {
                 ..a.clone()
             },
             Announce {
-                site: [8; 32],
+                community: [8; 32],
                 ..a.clone()
             },
             Announce {

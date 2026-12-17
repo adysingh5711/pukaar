@@ -1,4 +1,4 @@
-//! Host runner for pukaar_sites: one command per instruction. Run `runner --help` for the list.
+//! Host runner for pukaar_communities: one command per instruction. Run `runner --help` for the list.
 //! Wallet and sequencer come from the environment:
 //!   LEE_WALLET_HOME_DIR  wallet home (use the local one for local work)
 //!   LEE_WALLET_PASSWORD  password of that wallet's encrypted storage (empty: unencrypted)
@@ -16,10 +16,11 @@ use hkdf::Hkdf;
 use lee::signature::{PublicAccountSecret, Schnorr, initial_key, public_account_id, signing_key};
 use lee::{AccountId, Actor, PrivateKey, Signature};
 use lee_core::{account::Nonce, program::PdaSeed};
-use pukaar_sites_rules::{
-    AnchorIx, ApproveBatchIx, ApproveEntry, ApproveItem, Auth, BackupPointer, CheckpointRecord, CreateSite, CreateSiteIx, GateConfig,
-    Instruction, JOIN_REQ_LEN, JoinBody, Member, ProfileItem, Rank, RevokeBatchIx, RevokeItem, Role, RoleItem, SetBackupIx, SetPointerIx,
-    SetProfileBatchIx, SetRoleBatchIx, Site, SuperAdminIx, checkpoint_seed, member_seed, merkle_leaf, sample_probe, seed,
+use pukaar_communities_rules::{
+    AnchorIx, ApproveBatchIx, ApproveEntry, ApproveItem, Auth, BackupPointer, CheckpointRecord, Community, CreateCommunity,
+    CreateCommunityIx, GateConfig, Instruction, JOIN_REQ_LEN, JoinBody, Member, ProfileItem, Rank, RevokeBatchIx, RevokeItem, Role,
+    RoleItem, SetBackupIx, SetPointerIx, SetProfileBatchIx, SetRoleBatchIx, SuperAdminIx, checkpoint_seed, member_seed, merkle_leaf,
+    sample_probe, seed,
 };
 use sequencer_service_rpc::SequencerClient;
 use sha2::{Digest as _, Sha256};
@@ -32,28 +33,28 @@ A `user` is a base58 account id or `tN` (test member N: Pukaar seed = N repeated
 Options for every instruction below: now=<ms> (claimed chain time, default the clock), claim=resident|steward|admin|super
 (default: read from the chain), bad=pda (swap the last account for a wrong PDA).
 Instructions (the signer is PUKAAR_SIGNER; the payer pays):
-  create-site <salt_hex>                                  the signer creates a site and becomes its first member
-  approve <site> <user>:<role>:<profile_cid>:<version> .. [roster=<n>] [keyring=<cid>]   approve_batch (user must be tN: it signs its join request)
-  set-role <site> <user>:<role> ..                        set_role_batch
-  revoke <site> <user> .. [keyring=<cid>]                 revoke_batch (key_epoch+1 and the new keyring pointer)
-  set-profile <site> <user>:<cid>:<version> ..            set_profile_batch
-  set-details|set-places|set-keyring <site> <cid>         the SHA-256 is random test bytes
-  super-add|super-remove|super-transfer <site> <user>
-  anchor <site> <heads_root_hex> [n_events]               the signer must be an active member
-  set-backup <site> <cid>                                 the signer's own backup pointer: made, or overwritten with the new CID
+  create-community <salt_hex>                                  the signer creates a community and becomes its first member
+  approve <community> <user>:<role>:<profile_cid>:<version> .. [roster=<n>] [keyring=<cid>]   approve_batch (user must be tN: it signs its join request)
+  set-role <community> <user>:<role> ..                        set_role_batch
+  revoke <community> <user> .. [keyring=<cid>]                 revoke_batch (key_epoch+1 and the new keyring pointer)
+  set-profile <community> <user>:<cid>:<version> ..            set_profile_batch
+  set-details|set-places|set-keyring <community> <cid>         the SHA-256 is random test bytes
+  super-add|super-remove|super-transfer <community> <user>
+  anchor <community> <heads_root_hex> [n_events]               the signer must be an active member
+  set-backup <community> <cid>                                 the signer's own backup pointer: made, or overwritten with the new CID
 Reads and tools:
-  get-site <site> [user]      Site, and the Member of `user` if given
-  get-member <site> <user>
-  get-checkpoint <site> <heads_root_hex>
-  get-backup <site> <user>    the backup pointer of `user` (default: the signer)
-  build-join-request <tN|seed_hex> <site> [nonce=<n>] [valid=<ms>]   prints the 290-byte request as hex
+  get-community <community> [user]      Community, and the Member of `user` if given
+  get-member <community> <user>
+  get-checkpoint <community> <heads_root_hex>
+  get-backup <community> <user>    the backup pointer of `user` (default: the signer)
+  build-join-request <tN|seed_hex> <community> [nonce=<n>] [valid=<ms>]   prints the 290-byte request as hex
   member-key <tN>             prints the LEZ account secret (hex) and account id, for `wallet account import public --secret`
   genesis-key <tN>            prints the genesis `identified.key` (33 bytes hex) that funds test member N in a local sequencer config
   clock                       chain time in ms
   probe <flags> [now=<ms>] [min=<balance>] [members=<n>] [salt=<hex32>] [bad=clock|balance|merkle|sig]   test-only gas probe, needs a guest built with `--features probe` (the default build refuses it)
   block-txs <from_block> <to_block>   serialized size of every tx in those blocks
 Every instruction prints the tx hash, its block, and `fee=<lepta>` (payer balance before minus after).
-A failed instruction still lands and pays (the wallet is told to allow a reverting simulation): read the state back with get-site and get-member.";
+A failed instruction still lands and pays (the wallet is told to allow a reverting simulation): read the state back with get-community and get-member.";
 
 fn id_env(name: &str) -> Result<AccountId> {
     std::env::var(name).with_context(|| format!("set {name}"))?.parse().map_err(|e| anyhow!("{name}: {e:?}"))
@@ -136,9 +137,9 @@ fn user(spec: &str) -> Result<AccountId> {
 }
 
 /// The 290-byte join request: body, ed25519 signature of the body, BIP340 signature of sha256(body).
-fn join_request(k: &Keys, site_id: [u8; 32], nonce: u64, valid_until_ms: u64) -> Result<[u8; JOIN_REQ_LEN]> {
+fn join_request(k: &Keys, community_id: [u8; 32], nonce: u64, valid_until_ms: u64) -> Result<[u8; JOIN_REQ_LEN]> {
     let body = JoinBody {
-        site_id,
+        community_id,
         user_account: k.account.into_value(),
         user_schnorr_pk: k.schnorr_pk,
         pukaar_ed_pk: k.ed.verifying_key().to_bytes(),
@@ -201,28 +202,28 @@ impl Cx {
         Ok(acc.map_or_else(Vec::new, |a| a.data.actor_state(self.program).to_vec()))
     }
 
-    fn site_pda(&self, site_id: &[u8; 32]) -> AccountId {
-        pda(&self.program, seed::site(site_id))
+    fn community_pda(&self, community_id: &[u8; 32]) -> AccountId {
+        pda(&self.program, seed::community(community_id))
     }
 
-    fn member_pda(&self, site_id: &[u8; 32], user: &AccountId) -> AccountId {
-        pda(&self.program, seed::member(site_id, &user.into_value()))
+    fn member_pda(&self, community_id: &[u8; 32], user: &AccountId) -> AccountId {
+        pda(&self.program, seed::member(community_id, &user.into_value()))
     }
 
-    fn backup_pda(&self, site_id: &[u8; 32], user: &AccountId) -> AccountId {
-        pda(&self.program, seed::backup(site_id, &user.into_value()))
+    fn backup_pda(&self, community_id: &[u8; 32], user: &AccountId) -> AccountId {
+        pda(&self.program, seed::backup(community_id, &user.into_value()))
     }
 
-    async fn site(&self, site_id: &[u8; 32]) -> Result<Option<Site>> {
-        Ok(Site::decode(&self.shard(self.site_pda(site_id)).await?))
+    async fn community(&self, community_id: &[u8; 32]) -> Result<Option<Community>> {
+        Ok(Community::decode(&self.shard(self.community_pda(community_id)).await?))
     }
 
-    async fn member(&self, site_id: &[u8; 32], user: &AccountId) -> Result<Option<Member>> {
-        Ok(Member::decode(&self.shard(self.member_pda(site_id, user)).await?))
+    async fn member(&self, community_id: &[u8; 32], user: &AccountId) -> Result<Option<Member>> {
+        Ok(Member::decode(&self.shard(self.member_pda(community_id, user)).await?))
     }
 
     /// The signer's claim: `now` and `claim` from the arguments, else the clock and the rank on the chain.
-    async fn auth(&self, site_id: [u8; 32], args: &[String]) -> Result<Auth> {
+    async fn auth(&self, community_id: [u8; 32], args: &[String]) -> Result<Auth> {
         let now_ms = match opt(args, "now") {
             Some(n) => n.parse()?,
             None => clock_ms(&self.wallet).await?,
@@ -230,10 +231,10 @@ impl Cx {
         let claimed = match opt(args, "claim") {
             Some("super") => Rank::SuperAdmin,
             Some(r) => role(r)?.into(),
-            None if self.site(&site_id).await?.is_some_and(|s| s.is_super(&self.signer.into_value())) => Rank::SuperAdmin,
-            None => self.member(&site_id, &self.signer).await?.map_or(Rank::Resident, |m| m.role.into()),
+            None if self.community(&community_id).await?.is_some_and(|s| s.is_super(&self.signer.into_value())) => Rank::SuperAdmin,
+            None => self.member(&community_id, &self.signer).await?.map_or(Rank::Resident, |m| m.role.into()),
         };
-        Ok(Auth { site_id, now_ms, claimed })
+        Ok(Auth { community_id, now_ms, claimed })
     }
 
     /// The root actor `Actor(signer, program)`, which signs and is index 0, then the clock if `clock`, then each of `pdas`
@@ -278,17 +279,17 @@ impl Cx {
         Ok(())
     }
 
-    /// A role instruction: the Site and the signer's Member, then the Member of every target.
-    async fn send_site(
+    /// A role instruction: the Community and the signer's Member, then the Member of every target.
+    async fn send_community(
         &self,
-        site_id: [u8; 32],
+        community_id: [u8; 32],
         targets: &[AccountId],
         args: &[String],
         ix: impl FnOnce(Auth) -> Instruction,
     ) -> Result<()> {
-        let mut pdas = vec![self.site_pda(&site_id), self.member_pda(&site_id, &self.signer)];
-        pdas.extend(targets.iter().map(|t| self.member_pda(&site_id, t)));
-        self.send(pdas, ix(self.auth(site_id, args).await?), args).await
+        let mut pdas = vec![self.community_pda(&community_id), self.member_pda(&community_id, &self.signer)];
+        pdas.extend(targets.iter().map(|t| self.member_pda(&community_id, t)));
+        self.send(pdas, ix(self.auth(community_id, args).await?), args).await
     }
 }
 
@@ -342,13 +343,13 @@ async fn run(cx: &Cx, cmd: &str, args: &[String]) -> Result<()> {
     let rest = &pos[1..];
     let keyring = opt(args, "keyring").unwrap_or("keyringtest").to_string();
     match cmd {
-        "create-site" => {
+        "create-community" => {
             let (creator, salt) = (cx.signer.into_value(), h);
-            let site_id = seed::site_id(&creator, &salt);
-            let args_ = CreateSite {
+            let community_id = seed::community_id(&creator, &salt);
+            let args_ = CreateCommunity {
                 creator,
                 salt,
-                site_id,
+                community_id,
                 pukaar_key: [0xAA; 32],
                 details_cid: "details1".into(),
                 details_sha256: [11; 32],
@@ -360,12 +361,17 @@ async fn run(cx: &Cx, cmd: &str, args: &[String]) -> Result<()> {
                 access_duration_ms: 0,
                 renew_window_ms: 0,
             };
-            println!("site_id: {}", hex::encode(site_id));
-            let pdas = vec![cx.site_pda(&site_id), cx.member_pda(&site_id, &cx.signer)];
-            cx.send(pdas, Instruction::CreateSite(CreateSiteIx { args: args_, now_ms: cx.auth(site_id, args).await?.now_ms }), args).await
+            println!("community_id: {}", hex::encode(community_id));
+            let pdas = vec![cx.community_pda(&community_id), cx.member_pda(&community_id, &cx.signer)];
+            cx.send(
+                pdas,
+                Instruction::CreateCommunity(CreateCommunityIx { args: args_, now_ms: cx.auth(community_id, args).await?.now_ms }),
+                args,
+            )
+            .await
         }
         "approve" => {
-            let site = cx.site(&h).await?.context("no such site")?;
+            let community = cx.community(&h).await?.context("no such community")?;
             let valid_until_ms = clock_ms(&cx.wallet).await? + 3_600_000;
             let (mut entries, mut targets) = (vec![], vec![]);
             for [who, r, cid, ver] in items::<4>(rest)? {
@@ -377,8 +383,8 @@ async fn run(cx: &Cx, cmd: &str, args: &[String]) -> Result<()> {
                 entries.push(ApproveEntry { item, is_new: old.is_none() });
                 targets.push(k.account);
             }
-            let roster_len = opt(args, "roster").map_or(Ok(site.roster_len), str::parse)?;
-            cx.send_site(h, &targets, args, |auth| {
+            let roster_len = opt(args, "roster").map_or(Ok(community.roster_len), str::parse)?;
+            cx.send_community(h, &targets, args, |auth| {
                 Instruction::ApproveBatch(ApproveBatchIx { auth, roster_len, keyring_cid: keyring, keyring_sha256: rnd(), items: entries })
             })
             .await
@@ -388,12 +394,12 @@ async fn run(cx: &Cx, cmd: &str, args: &[String]) -> Result<()> {
             let targets = users(&it)?;
             let items =
                 it.iter().zip(&targets).map(|([_, r], t)| Ok(RoleItem { user: t.into_value(), role: role(r)? })).collect::<Result<_>>()?;
-            cx.send_site(h, &targets, args, |auth| Instruction::SetRoleBatch(SetRoleBatchIx { auth, items })).await
+            cx.send_community(h, &targets, args, |auth| Instruction::SetRoleBatch(SetRoleBatchIx { auth, items })).await
         }
         "revoke" => {
             let targets = users(&items::<1>(rest)?)?;
             let items = targets.iter().map(|t| RevokeItem { user: t.into_value(), reason_sha256: rnd() }).collect();
-            cx.send_site(h, &targets, args, |auth| {
+            cx.send_community(h, &targets, args, |auth| {
                 Instruction::RevokeBatch(RevokeBatchIx { auth, keyring_cid: keyring, keyring_sha256: rnd(), items })
             })
             .await
@@ -408,11 +414,11 @@ async fn run(cx: &Cx, cmd: &str, args: &[String]) -> Result<()> {
                     Ok(ProfileItem { user: t.into_value(), cid: (*cid).into(), sha256: rnd(), version: ver.parse()? })
                 })
                 .collect::<Result<_>>()?;
-            cx.send_site(h, &targets, args, |auth| Instruction::SetProfileBatch(SetProfileBatchIx { auth, items })).await
+            cx.send_community(h, &targets, args, |auth| Instruction::SetProfileBatch(SetProfileBatchIx { auth, items })).await
         }
         "set-details" | "set-places" | "set-keyring" => {
             let ix = |auth| SetPointerIx { auth, cid: rest.first().unwrap_or(&"").to_string(), sha256: rnd() };
-            cx.send_site(h, &[], args, |auth| match cmd {
+            cx.send_community(h, &[], args, |auth| match cmd {
                 "set-details" => Instruction::SetDetails(ix(auth)),
                 "set-places" => Instruction::SetPlaces(ix(auth)),
                 _ => Instruction::SetKeyring(ix(auth)),
@@ -423,7 +429,7 @@ async fn run(cx: &Cx, cmd: &str, args: &[String]) -> Result<()> {
             let target = user(rest.first().context("missing <user>")?)?;
             let sa = |auth| SuperAdminIx { auth, target: target.into_value() };
             let targets: &[AccountId] = if cmd == "super-remove" { &[] } else { &[target] };
-            cx.send_site(h, targets, args, |auth| match cmd {
+            cx.send_community(h, targets, args, |auth| match cmd {
                 "super-add" => Instruction::SuperAdminAdd(sa(auth)),
                 "super-remove" => Instruction::SuperAdminRemove(sa(auth)),
                 _ => Instruction::SuperAdminTransfer(sa(auth)),
@@ -446,7 +452,7 @@ async fn run(cx: &Cx, cmd: &str, args: &[String]) -> Result<()> {
             // signer_pk must be the pukaar key of the signer's Member. A stranger has none: the program refuses it.
             let signer_pk = cx.member(&h, &cx.signer).await?.map_or([0; 32], |m| m.pukaar_key);
             let record = CheckpointRecord {
-                site_id: h,
+                community_id: h,
                 heads_root,
                 n_events: rest.get(1).map_or(Ok(0), |n| n.parse())?,
                 signer_pk,
@@ -458,7 +464,7 @@ async fn run(cx: &Cx, cmd: &str, args: &[String]) -> Result<()> {
         }
         "set-backup" => {
             let ix = SetBackupIx {
-                site_id: h,
+                community_id: h,
                 now_ms: cx.auth(h, args).await?.now_ms,
                 cid: rest.first().context("missing <cid>")?.to_string(),
                 sha256: rnd(),
@@ -470,10 +476,10 @@ async fn run(cx: &Cx, cmd: &str, args: &[String]) -> Result<()> {
             println!("{:?}", BackupPointer::decode(&cx.shard(cx.backup_pda(&h, &who)).await?));
             Ok(())
         }
-        "get-site" => {
-            let site = cx.site(&h).await?;
-            println!("{site:?}");
-            if let Some(s) = site {
+        "get-community" => {
+            let community = cx.community(&h).await?;
+            println!("{community:?}");
+            if let Some(s) = community {
                 println!("super_admins: {:?}", s.super_admins.map(|a| a.map(|a| AccountId::new(a).to_string())));
             }
             if let Some(u) = rest.first() {
@@ -504,13 +510,16 @@ async fn main() -> Result<()> {
             println!("{}", hex::encode(borsh::to_vec(&initial_key(&k.secret))?));
         }
         [cmd] if cmd == "clock" => println!("{}", clock_ms(&open_wallet().await?).await?),
-        [cmd, who, site, rest @ ..] if cmd == "build-join-request" => {
+        [cmd, who, community, rest @ ..] if cmd == "build-join-request" => {
             let seed = test_seed(who).map_or_else(|| hex32(who), Ok)?;
             let valid = match opt(rest, "valid") {
                 Some(v) => v.parse()?,
                 None => clock_ms(&open_wallet().await?).await? + 3_600_000,
             };
-            println!("{}", hex::encode(join_request(&keys(&seed), hex32(site)?, opt(rest, "nonce").map_or(Ok(1), str::parse)?, valid)?));
+            println!(
+                "{}",
+                hex::encode(join_request(&keys(&seed), hex32(community)?, opt(rest, "nonce").map_or(Ok(1), str::parse)?, valid)?)
+            );
         }
         [cmd, rest @ ..] if cmd == "probe" => probe(&Cx::open().await?, rest).await?,
         [cmd, from, to] if cmd == "block-txs" => {
@@ -530,7 +539,7 @@ async fn main() -> Result<()> {
 mod tests {
     use super::*;
     use lee::PublicKey;
-    use pukaar_sites_rules::{check_join_request, lez_account_id, seed};
+    use pukaar_communities_rules::{check_join_request, lez_account_id, seed};
 
     #[test]
     fn send_decision_needs_a_matching_zone_or_a_loopback_sequencer() {
@@ -554,9 +563,9 @@ mod tests {
     #[test]
     fn join_request_passes_the_rules_and_both_signatures_verify() {
         let k = keys(&[3; 32]);
-        let site_id = seed::site_id(&[9; 32], &[8; 32]);
-        let req = join_request(&k, site_id, 1, 1_000).unwrap();
-        let body = check_join_request(&req, &site_id, None, 500).unwrap();
+        let community_id = seed::community_id(&[9; 32], &[8; 32]);
+        let req = join_request(&k, community_id, 1, 1_000).unwrap();
+        let body = check_join_request(&req, &community_id, None, 500).unwrap();
         assert_eq!(body.user_account, k.account.into_value());
         k.ed.verifying_key().verify_strict(&req[..162], &ed25519_dalek::Signature::from_bytes(req[162..226].try_into().unwrap())).unwrap();
         let sig = Signature { value: req[226..].try_into().unwrap() };

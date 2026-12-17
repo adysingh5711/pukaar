@@ -8,13 +8,13 @@ var APPROVED = ["Resident", "Steward", "Admin"]
 
 var steps = [
     { page: "home", title: "Welcome to Pukaar",
-      body: "This is a sample site, so you can look around safely. Nothing you see is real, and nothing is sent.",
+      body: "This is a sample community, so you can look around safely. Nothing you see is real, and nothing is sent.",
       targets: [{ name: "stageBar", label: "Where every open issue stands", side: "above" },
                 { name: "needsList", label: "What waits for you", side: "below" }] },
     { page: "home", title: "Find your way",
-      body: "The sidebar lists every part of the site. The bell keeps your notices, and the dots show if the network is working.",
-      pendingBody: "The sidebar lists the parts of the site. Report, Messages and Meetings unlock once an admin approves you.",
-      targets: [{ name: "nav", label: "Every part of the site", side: "right" },
+      body: "The sidebar lists every part of the community. The bell keeps your notices, and the dots show if the network is working.",
+      pendingBody: "The sidebar lists the parts of the community. Report, Messages and Meetings unlock once an admin approves you.",
+      targets: [{ name: "nav", label: "Every part of the community", side: "right" },
                 { name: "nav-bell", label: "Your notices collect here", side: "right" },
                 { name: "navDots", label: "Green dots mean all is well", side: "right" }] },
     { page: "report", roles: APPROVED, title: "Report a problem",
@@ -48,7 +48,7 @@ var steps = [
       body: "Your identity is a key that lives only on this device. Back it up with a password to come back as the same person after a reinstall.",
       targets: [{ name: "identityBackup", label: "Back up your identity here", side: "left" }] },
     { page: "home", title: "That is the tour",
-      body: "You can take it again any time from your Profile. Closing this returns you to your own site.",
+      body: "You can take it again any time from your Profile. Closing this returns you to your own community.",
       pendingBody: "Report, Messages and Meetings unlock once an admin approves you. You can take the tour again from your Profile.",
       targets: [] }
 ]

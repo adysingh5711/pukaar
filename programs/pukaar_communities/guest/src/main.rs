@@ -1,4 +1,4 @@
-//! Thin adapter: the rules live in `pukaar_sites_rules`. Build with ../build.sh, never `cargo build`.
+//! Thin adapter: the rules live in `pukaar_communities_rules`. Build with ../build.sh, never `cargo build`.
 //!
 //! LEZ v0.4 actor model. A transaction sends one borsh `Instruction` as its root message to the
 //! signer's own actor of this program, `Actor(signer, program)`, which it declares `Signer`. The root
@@ -10,13 +10,13 @@
 //! Every actor a call reaches must be declared public (`Authority::None` unless noted):
 //!   every call    Actor(signer, program) Signer, `clock_core::clock_actor()`
 //!   anchor        + signer Member, checkpoint
-//!   create_site   + Site, creator Member
+//!   create_community   + Community, creator Member
 //!   set_details, set_places, set_keyring, super_admin_remove
-//!                 + Site, signer Member
+//!                 + Community, signer Member
 //!   set_backup    + signer Member, backup pointer
 //!   approve_batch, set_role_batch, revoke_batch, set_profile_batch
-//!                 + Site, signer Member, one Member per target
-//!   super_admin_add, super_admin_transfer: + Site, signer Member, target Member
+//!                 + Community, signer Member, one Member per target
+//!   super_admin_add, super_admin_transfer: + Community, signer Member, target Member
 //! Probe (feature `probe` only, never in a release build): the root, the clock if flagged, then
 //! `n_members` member PDAs. The fee payer co-signs outside these actors.
 
@@ -25,7 +25,7 @@ use lee_core::{
     account::{AccountId, Actor as LezActor},
     program::{PdaSeed, ReceiveInput, Response, SyncMessage},
 };
-use pukaar_sites_rules::*;
+use pukaar_communities_rules::*;
 
 #[cfg(test)]
 mod tests;
@@ -80,18 +80,18 @@ impl<'a> Ctx<'a> {
         self.sends.push(SyncMessage::new(to, effect).with_pda_seeds([seed]));
     }
 
-    fn site(&mut self, site_id: &[u8; 32], effect: &Effect) {
-        self.send(seed::site(site_id), effect);
+    fn community(&mut self, community_id: &[u8; 32], effect: &Effect) {
+        self.send(seed::community(community_id), effect);
     }
 
-    fn member(&mut self, site_id: &[u8; 32], user: &[u8; 32], effect: &Effect) {
-        self.send(seed::member(site_id, user), effect);
+    fn member(&mut self, community_id: &[u8; 32], user: &[u8; 32], effect: &Effect) {
+        self.send(seed::member(community_id, user), effect);
     }
 
     /// The start of every role instruction: the guard on the signer's `Member`.
     fn open(&mut self, auth: &Auth) -> Actor {
         let actor = Actor { account: self.signer().into_value(), claimed: auth.claimed };
-        self.member(&auth.site_id, &actor.account, &Effect::Signer { site_id: auth.site_id, actor, now_ms: auth.now_ms });
+        self.member(&auth.community_id, &actor.account, &Effect::Signer { community_id: auth.community_id, actor, now_ms: auth.now_ms });
         actor
     }
 
@@ -122,15 +122,15 @@ fn root(input: &ReceiveInput, instruction: Instruction) -> Response {
         Instruction::Anchor(AnchorIx { record, now_ms }) => {
             check_anchor(&record).unwrap_or_else(|e| panic!("anchor: {e}"));
             let signer = c.signer().into_value();
-            c.member(&record.site_id, &signer, &Effect::AnchorSigner { record: record.clone(), signer, now_ms });
-            c.send(checkpoint_seed(&record.site_id, &record.heads_root), &Effect::Anchor(record));
+            c.member(&record.community_id, &signer, &Effect::AnchorSigner { record: record.clone(), signer, now_ms });
+            c.send(checkpoint_seed(&record.community_id, &record.heads_root), &Effect::Anchor(record));
             now_ms
         }
-        Instruction::CreateSite(CreateSiteIx { args, now_ms }) => {
-            assert_eq!(c.signer().into_value(), args.creator, "create_site: the creator must sign");
-            let (site_id, creator) = (args.site_id, args.creator);
-            c.site(&site_id, &Effect::CreateSite { args: args.clone(), now_ms });
-            c.member(&site_id, &creator, &Effect::CreateMember { args, now_ms });
+        Instruction::CreateCommunity(CreateCommunityIx { args, now_ms }) => {
+            assert_eq!(c.signer().into_value(), args.creator, "create_community: the creator must sign");
+            let (community_id, creator) = (args.community_id, args.creator);
+            c.community(&community_id, &Effect::CreateCommunity { args: args.clone(), now_ms });
+            c.member(&community_id, &creator, &Effect::CreateMember { args, now_ms });
             now_ms
         }
         Instruction::SetDetails(ix) => set_pointer(&mut c, Pointer::Details, ix),
@@ -138,13 +138,13 @@ fn root(input: &ReceiveInput, instruction: Instruction) -> Response {
         Instruction::SetKeyring(ix) => set_pointer(&mut c, Pointer::Keyring, ix),
         Instruction::ApproveBatch(ix) => {
             nonempty(&ix.items);
-            let Auth { site_id, now_ms, .. } = ix.auth;
+            let Auth { community_id, now_ms, .. } = ix.auth;
             let actor = c.open(&ix.auth);
             let new_members = ix.items.iter().filter(|e| e.is_new).count();
-            c.site(
-                &site_id,
-                &Effect::ApproveSite {
-                    site_id,
+            c.community(
+                &community_id,
+                &Effect::ApproveCommunity {
+                    community_id,
                     actor,
                     roster_len: ix.roster_len,
                     new_members: u32::try_from(new_members).expect("batch fits u32"),
@@ -156,78 +156,95 @@ fn root(input: &ReceiveInput, instruction: Instruction) -> Response {
             for e in ix.items {
                 let body = JoinBody::parse(e.item.request[..JOIN_BODY_LEN].try_into().expect("162 bytes"))
                     .unwrap_or_else(|| panic!("approve: {}", RuleError::BadJoinRequest));
-                c.member(&site_id, &body.user_account, &Effect::Approve { site_id, actor, item: e.item, is_new: e.is_new, now_ms });
+                c.member(
+                    &community_id,
+                    &body.user_account,
+                    &Effect::Approve { community_id, actor, item: e.item, is_new: e.is_new, now_ms },
+                );
             }
             now_ms
         }
         Instruction::SetRoleBatch(ix) => {
             nonempty(&ix.items);
-            let Auth { site_id, now_ms, .. } = ix.auth;
+            let Auth { community_id, now_ms, .. } = ix.auth;
             let actor = c.open(&ix.auth);
             let not_super = ix.items.iter().map(|i| i.user).collect();
-            c.site(&site_id, &Effect::SiteGuard { site_id, actor, not_super });
+            c.community(&community_id, &Effect::CommunityGuard { community_id, actor, not_super });
             for i in ix.items {
-                c.member(&site_id, &i.user, &Effect::SetRole { actor, role: i.role, now_ms });
+                c.member(&community_id, &i.user, &Effect::SetRole { actor, role: i.role, now_ms });
             }
             now_ms
         }
         Instruction::RevokeBatch(ix) => {
             nonempty(&ix.items);
-            let Auth { site_id, now_ms, .. } = ix.auth;
+            let Auth { community_id, now_ms, .. } = ix.auth;
             let actor = c.open(&ix.auth);
             let targets = ix.items.iter().map(|i| i.user).collect();
-            c.site(
-                &site_id,
-                &Effect::RevokeSite { site_id, actor, targets, keyring_cid: ix.keyring_cid, keyring_sha256: ix.keyring_sha256, now_ms },
+            c.community(
+                &community_id,
+                &Effect::RevokeCommunity {
+                    community_id,
+                    actor,
+                    targets,
+                    keyring_cid: ix.keyring_cid,
+                    keyring_sha256: ix.keyring_sha256,
+                    now_ms,
+                },
             );
             for i in ix.items {
-                c.member(&site_id, &i.user, &Effect::Revoke { actor, reason_sha256: i.reason_sha256, now_ms });
+                c.member(&community_id, &i.user, &Effect::Revoke { actor, reason_sha256: i.reason_sha256, now_ms });
             }
             now_ms
         }
         Instruction::SetProfileBatch(ix) => {
             nonempty(&ix.items);
-            let Auth { site_id, now_ms, .. } = ix.auth;
+            let Auth { community_id, now_ms, .. } = ix.auth;
             let actor = c.open(&ix.auth);
-            c.site(&site_id, &Effect::SiteGuard { site_id, actor, not_super: vec![] });
+            c.community(&community_id, &Effect::CommunityGuard { community_id, actor, not_super: vec![] });
             for i in ix.items {
-                c.member(&site_id, &i.user, &Effect::SetProfile { actor, cid: i.cid, sha256: i.sha256, version: i.version, now_ms });
+                c.member(&community_id, &i.user, &Effect::SetProfile { actor, cid: i.cid, sha256: i.sha256, version: i.version, now_ms });
             }
             now_ms
         }
-        Instruction::SetBackup(SetBackupIx { site_id, now_ms, cid, sha256 }) => {
+        Instruction::SetBackup(SetBackupIx { community_id, now_ms, cid, sha256 }) => {
             let signer = c.signer().into_value();
-            c.member(&site_id, &signer, &Effect::BackupSigner { site_id, signer, now_ms });
-            c.send(seed::backup(&site_id, &signer), &Effect::SetBackup { site_id, user: signer, cid, sha256, now_ms });
+            c.member(&community_id, &signer, &Effect::BackupSigner { community_id, signer, now_ms });
+            c.send(seed::backup(&community_id, &signer), &Effect::SetBackup { community_id, user: signer, cid, sha256, now_ms });
             now_ms
         }
         Instruction::SuperAdminAdd(ix) => {
-            super_admin(&mut c, &ix, |site_id, actor, target, now_ms| Effect::SuperAdd { site_id, actor, target, now_ms }, true)
+            super_admin(&mut c, &ix, |community_id, actor, target, now_ms| Effect::SuperAdd { community_id, actor, target, now_ms }, true)
         }
-        Instruction::SuperAdminRemove(ix) => {
-            super_admin(&mut c, &ix, |site_id, actor, target, now_ms| Effect::SuperRemove { site_id, actor, target, now_ms }, false)
-        }
-        Instruction::SuperAdminTransfer(ix) => {
-            super_admin(&mut c, &ix, |site_id, actor, target, now_ms| Effect::SuperTransfer { site_id, actor, target, now_ms }, true)
-        }
+        Instruction::SuperAdminRemove(ix) => super_admin(
+            &mut c,
+            &ix,
+            |community_id, actor, target, now_ms| Effect::SuperRemove { community_id, actor, target, now_ms },
+            false,
+        ),
+        Instruction::SuperAdminTransfer(ix) => super_admin(
+            &mut c,
+            &ix,
+            |community_id, actor, target, now_ms| Effect::SuperTransfer { community_id, actor, target, now_ms },
+            true,
+        ),
     };
     c.finish(now_ms)
 }
 
 fn set_pointer(c: &mut Ctx, kind: Pointer, ix: SetPointerIx) -> u64 {
-    let Auth { site_id, now_ms, .. } = ix.auth;
+    let Auth { community_id, now_ms, .. } = ix.auth;
     let actor = c.open(&ix.auth);
-    c.site(&site_id, &Effect::SetPointer { kind, site_id, actor, cid: ix.cid, sha256: ix.sha256, now_ms });
+    c.community(&community_id, &Effect::SetPointer { kind, community_id, actor, cid: ix.cid, sha256: ix.sha256, now_ms });
     now_ms
 }
 
-/// The three super admin instructions: the `Site` op, then, for add and transfer, the target's `Promote`.
+/// The three super admin instructions: the `Community` op, then, for add and transfer, the target's `Promote`.
 fn super_admin(c: &mut Ctx, ix: &SuperAdminIx, op: fn([u8; 32], Actor, [u8; 32], u64) -> Effect, promote: bool) -> u64 {
-    let Auth { site_id, now_ms, .. } = ix.auth;
+    let Auth { community_id, now_ms, .. } = ix.auth;
     let actor = c.open(&ix.auth);
-    c.site(&site_id, &op(site_id, actor, ix.target, now_ms));
+    c.community(&community_id, &op(community_id, actor, ix.target, now_ms));
     if promote {
-        c.member(&site_id, &ix.target, &Effect::Promote { actor, now_ms });
+        c.member(&community_id, &ix.target, &Effect::Promote { actor, now_ms });
     }
     now_ms
 }

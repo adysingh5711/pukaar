@@ -14,7 +14,7 @@ use crypto_box::aead::OsRng;
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use hkdf::Hkdf;
 use k256::schnorr;
-use pukaar_sites_rules::{lez_key_seed, lez_keygen_candidate};
+use pukaar_communities_rules::{lez_key_seed, lez_keygen_candidate};
 use sha2::Sha256;
 use zeroize::Zeroizing;
 
@@ -62,7 +62,7 @@ pub fn lez_public_key(secret: &[u8; 32]) -> [u8; 32] {
 /// The public account id; the wallet prints it as `Public/<base58 of these bytes>`.
 #[must_use]
 pub fn lez_account_id(secret: &[u8; 32]) -> [u8; 32] {
-    pukaar_sites_rules::lez_account_id(&lez_public_key(secret))
+    pukaar_communities_rules::lez_account_id(&lez_public_key(secret))
 }
 
 /// BIP340 signature of a 32-byte hash by the nonce-0 key of the account `secret` (a join request), with
@@ -152,7 +152,11 @@ mod tests {
             WALLET_ACCOUNT_B58
         );
         let pk3 = x_only(&lez_signing_key(&wallet, 3));
-        let state = [&[0u8][..], &pukaar_sites_rules::lez_key_commitment(&pk3)].concat();
+        let state = [
+            &[0u8][..],
+            &pukaar_communities_rules::lez_key_commitment(&pk3),
+        ]
+        .concat();
         assert_eq!(
             hex::encode(state),
             WALLET_KEY_STATE,
@@ -171,15 +175,15 @@ mod tests {
             "deterministic"
         );
         // The nonce-1 key is the first valid candidate of the nonce-1 seed.
-        let seed = pukaar_sites_rules::lez_key_seed(&secret, 1);
+        let seed = pukaar_communities_rules::lez_key_seed(&secret, 1);
         assert_eq!(
             key(1).as_slice(),
-            pukaar_sites_rules::lez_keygen_candidate(&seed, 0),
+            pukaar_communities_rules::lez_keygen_candidate(&seed, 0),
             "a valid first candidate"
         );
         assert_eq!(
             lez_account_id(&secret),
-            pukaar_sites_rules::lez_account_id(&lez_public_key(&secret))
+            pukaar_communities_rules::lez_account_id(&lez_public_key(&secret))
         );
     }
 
@@ -257,17 +261,17 @@ mod tests {
     #[test]
     fn sealed_box_round_trip_wrong_key_and_libsodium() {
         let key = SigningKey::from_bytes(&h(SEED));
-        let site_key = [7u8; 32];
-        let sealed = seal(&x25519_public(&key.verifying_key()), &site_key);
+        let community_key = [7u8; 32];
+        let sealed = seal(&x25519_public(&key.verifying_key()), &community_key);
         assert_eq!(sealed.len(), 32 + 48);
-        assert_eq!(open(&key, &sealed).unwrap(), site_key);
+        assert_eq!(open(&key, &sealed).unwrap(), community_key);
         assert!(open(&SigningKey::from_bytes(&[9; 32]), &sealed).is_none());
         let mut bad = sealed.clone();
         bad[40] ^= 1;
         assert!(open(&key, &bad).is_none());
         // Sealed by libsodium crypto_box_seal to the same X25519 key.
         let libsodium: Vec<u8> = hex::decode("161d63134e54c5328f6bb9561fa6a89922458c0b2198ee2def46aa18bc8c921a5a853da85cc277b27836c07ca1d226281eff1094b39441e69a57653ea98e80ee9500972ae932b756b4e2d481ecef8ef1").unwrap();
-        assert_eq!(open(&key, &libsodium).unwrap(), site_key);
+        assert_eq!(open(&key, &libsodium).unwrap(), community_key);
     }
 
     #[test]

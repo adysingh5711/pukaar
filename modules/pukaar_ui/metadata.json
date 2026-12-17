@@ -4,7 +4,7 @@
   "version": "0.4.2",
   "type": "ui_qml",
   "category": "civic",
-  "description": "Issue tracker, private chat and meetings for your site",
+  "description": "Issue tracker, private chat and meetings for your community",
   "view": "Main.qml",
   "icon": "src/icons/pukaar.png",
   "dependencies": ["pukaar_core"],

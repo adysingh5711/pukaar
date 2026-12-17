@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Sourced by tests/local.sh and tests/local-anchor.sh. Needs HERE (programs/pukaar_sites), a wallet on PATH, and LEE_WALLET_HOME_DIR
+# Sourced by tests/local.sh and tests/local-anchor.sh. Needs HERE (programs/pukaar_communities), a wallet on PATH, and LEE_WALLET_HOME_DIR
 # and LEE_WALLET_PASSWORD of a LOCAL wallet (scripts/lez-local.sh start). The testnet wallet home is refused.
 #   PAYER_T  the test member that pays (default t9, funded at genesis by scripts/lez-local.sh); PAYER is its account id
 # Sets RUNNER (the debug runner), PAYER, and after `deploy_program`, HEADER = the program id.
@@ -25,8 +25,8 @@ deploy_program() {
   segs=$(( ( $(wc -c < "$elf") + 98303 ) / 98304 ))
   new_account() { wallet account new public --label "$1" | sed -n 's/.*account_id Public\/\([A-Za-z0-9]*\) .*/\1/p'; }
   tag=$(date +%m%d-%H%M%S)   # wallet labels are unique, so each run gets a new copy
-  HEADER=$(new_account "pukaar-sites-hdr-$tag")
-  for i in $(seq 1 "$segs"); do seg_ids+=("Public/$(new_account "pukaar-sites-seg$i-$tag")"); done
+  HEADER=$(new_account "pukaar-communities-hdr-$tag")
+  for i in $(seq 1 "$segs"); do seg_ids+=("Public/$(new_account "pukaar-communities-seg$i-$tag")"); done
   # no --immutable: the header stays updatable for bug fixes
   out=$(wallet program-loader deploy --elf "$elf" --header "Public/$HEADER" --segments "${seg_ids[@]}" --payer "Public/$PAYER" 2>&1) || { echo "$out" >&2; return 1; }
   grep "Program deployed" <<<"$out"

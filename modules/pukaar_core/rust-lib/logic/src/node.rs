@@ -1,4 +1,4 @@
-//! One participant: their key plus their replica of the site. Everything the
+//! One participant: their key plus their replica of the community. Everything the
 //! Logos module exposes is a thin wrapper over this, so it's all testable with `cargo test`.
 
 use crate::checkpoint::{checkpoint_now, n_events, root_for};
@@ -13,7 +13,7 @@ use crate::reducer::{issue_of, reduce, Config, Issue, RoleFn, State, Status};
 use crate::rpc::{rank_name, SharedChain};
 use crate::store::{Accept, Store};
 use ed25519_dalek::SigningKey;
-use pukaar_sites_rules::{MemberStatus, Rank};
+use pukaar_communities_rules::{MemberStatus, Rank};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -82,12 +82,12 @@ pub struct Node {
 }
 
 impl Node {
-    /// A replica of `site`, the site id that the chain gave (a format 2 log has no genesis).
-    pub fn join(key: SigningKey, site: Id) -> Node {
+    /// A replica of `community`, the community id that the chain gave (a format 2 log has no genesis).
+    pub fn join(key: SigningKey, community: Id) -> Node {
         Node {
             account: lez_account_id(&derive_lez_secret(&key.to_bytes())),
             key,
-            store: Store::new(site),
+            store: Store::new(community),
             restore: None,
             chain_block: 0,
             roles: Box::new(|_, _, _| None),
@@ -106,10 +106,10 @@ impl Node {
     }
 
     /// Join with an identity that already has history here: publish nothing until it's back.
-    pub fn join_restored(key: SigningKey, site: Id, now: u64) -> Node {
+    pub fn join_restored(key: SigningKey, community: Id, now: u64) -> Node {
         Node {
             restore: Some(Restore::new(now)),
-            ..Node::join(key, site)
+            ..Node::join(key, community)
         }
     }
 
@@ -152,7 +152,7 @@ impl Node {
         let Ok((body, _)) = crate::joinreq::parse(req) else {
             return false;
         };
-        let ours = body.site_id == self.store.site;
+        let ours = body.community_id == self.store.community;
         ours && self.chain.as_ref().is_some_and(|c| {
             c.lock()
                 .unwrap()
@@ -164,7 +164,7 @@ impl Node {
     /// read the file, show the name and learn the account of an author that the chain does not
     /// list. True when it was kept.
     pub fn on_announce(&self, a: Announce) -> bool {
-        a.site == self.store.site
+        a.community == self.store.community
             && self
                 .fetched
                 .as_ref()
@@ -174,17 +174,17 @@ impl Node {
     /// A profile announce with its file (`Wire::ProfileBlob`): keep both for the fetchers and for an
     /// approval. True when the file was new and genuine.
     pub fn on_profile_blob(&self, a: Announce, file: Vec<u8>) -> bool {
-        a.site == self.store.site
+        a.community == self.store.community
             && self
                 .fetched
                 .as_ref()
                 .is_some_and(|f| f.lock().unwrap().note_blob(a, file))
     }
 
-    /// A showcase announce from Delivery: kept for the fetchers when it is for this site, from an active member,
+    /// A showcase announce from Delivery: kept for the fetchers when it is for this community, from an active member,
     /// and signed. True when it was kept.
     pub fn on_showcase_announce(&self, a: Announce) -> bool {
-        a.site == self.store.site
+        a.community == self.store.community
             && self.approved_keys().contains(&a.author)
             && self
                 .fetched
@@ -294,7 +294,7 @@ impl Node {
         }
         let u = Unsigned {
             v: VERSION,
-            site: self.store.site,
+            community: self.store.community,
             author: me,
             seq,
             prev,
@@ -317,7 +317,7 @@ impl Node {
         let e = decode(bytes)?;
         // An author that the chain roster does not know yet: read the account that the event names.
         // The record there must hold the author key, or the reducer rejects the event.
-        if e.u.site == self.store.site {
+        if e.u.community == self.store.community {
             if let Some(c) = &self.chain {
                 c.lock()
                     .unwrap()
@@ -418,7 +418,8 @@ impl Node {
                 .lock()
                 .unwrap();
             (
-                c.member_by_key(&key).ok_or("not a member of this site")?,
+                c.member_by_key(&key)
+                    .ok_or("not a member of this community")?,
                 c.role_at(&key, 0),
             )
         };
@@ -469,14 +470,14 @@ impl Node {
             "revoked": self.chain.as_ref().and_then(|c| c.lock().unwrap().revocation_of(&me, &self.names)).map(|r| self.with_reason(r)),
             // 2.3b: "requested" once a join request of ours is known
             "pending": "none",
-            "site": hex::encode(self.store.site),
+            "community": hex::encode(self.store.community),
             "syncing_own_history": self.restore.is_some(),
         })
         .to_string()
     }
 
     #[must_use]
-    pub fn site_info_json(&self) -> String {
+    pub fn community_info_json(&self) -> String {
         let s = self.state();
         let place = |l: &Location| {
             let mut v = json!(l);
@@ -529,7 +530,7 @@ impl Node {
                 f.lock().unwrap().status_json()
             });
         json!({
-            "site": hex::encode(self.store.site),
+            "community": hex::encode(self.store.community),
             "storage": storage,
             "name": s.config.name,
             "categories": s.config.categories,

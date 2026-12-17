@@ -57,8 +57,8 @@ pub struct Checkpoint {
     pub sig: [u8; 64],
 }
 
-fn cp_message(site: &Id, root: &[u8; 32], n_events: u64) -> Vec<u8> {
-    [CP_DOMAIN, site, root, &n_events.to_be_bytes()].concat()
+fn cp_message(community: &Id, root: &[u8; 32], n_events: u64) -> Vec<u8> {
+    [CP_DOMAIN, community, root, &n_events.to_be_bytes()].concat()
 }
 
 pub fn checkpoint_now(store: &Store, key: &SigningKey) -> Checkpoint {
@@ -66,7 +66,7 @@ pub fn checkpoint_now(store: &Store, key: &SigningKey) -> Checkpoint {
     let heads_root = root_for(store, &heads).expect("own heads are always present");
     let n_events = n_events(&heads);
     let sig = key
-        .sign(&cp_message(&store.site, &heads_root, n_events))
+        .sign(&cp_message(&store.community, &heads_root, n_events))
         .to_bytes();
     Checkpoint {
         heads,
@@ -79,7 +79,7 @@ pub fn checkpoint_now(store: &Store, key: &SigningKey) -> Checkpoint {
 
 /// Clients verify the on-chain record off-chain (the program stores, it doesn't check).
 pub fn verify_anchor(
-    site: &Id,
+    community: &Id,
     root: &[u8; 32],
     n_events: u64,
     signer: &Key,
@@ -89,7 +89,7 @@ pub fn verify_anchor(
         return false;
     };
     vk.verify_strict(
-        &cp_message(site, root, n_events),
+        &cp_message(community, root, n_events),
         &Signature::from_bytes(sig),
     )
     .is_ok()

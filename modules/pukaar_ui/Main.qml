@@ -16,17 +16,17 @@ Item {
     readonly property var noInfo: ({ categories: [], locations: [], retired_locations: [], members: [], pending: [] })
     readonly property var noChain: ({ key: "", writes: [], waiting: 0, refresh_waiting: 0 })
     property var info: noInfo
-    // The lists of site_info live in properties of their own, written only when their content
+    // The lists of community_info live in properties of their own, written only when their content
     // changed: info itself changes on every received event (it carries an event count), and a
     // rebuilt model would wipe typed text in the People rows and reset the Report combos.
     property var categories: []
     property var locations: []           // the active places
-    property var retiredLocations: []    // the hidden places (site_info retired_locations), shown with state "retired"
+    property var retiredLocations: []    // the hidden places (community_info retired_locations), shown with state "retired"
     property var chain: noChain          // chain_status: the state of every queued write
     property var dismissed: ({})         // ids of writes whose banner was closed (kept until the app closes)
     property var members: []
     property var pending: []
-    property var revoked: []             // members whose role the admin removed (site_info revoked), newest first
+    property var revoked: []             // members whose role the admin removed (community_info revoked), newest first
     property var groupNames: []             // place groups in first-seen order; written only when they change
     property var issues: []
     property var selected: null          // issue_timeline() result
@@ -41,25 +41,25 @@ Item {
     property bool inboxOpen: false
     property double inboxClosedAt: 0     // ms: a press on the bell closes the panel first, and its click must not open it again
     function addNotice(text, tone) {
-        if (demo && text.indexOf("This is a sample site") < 0) return   // only the refusal of a write is news on sample data
+        if (demo && text.indexOf("This is a sample community") < 0) return   // only the refusal of a write is news on sample data
         if (inbox.length && inbox[0].text === text) return      // the same banner twice in a row is one notice
         inbox = [{ ms: Date.now(), text: text, tone: tone }].concat(inbox.slice(0, 49))
         if (!inboxOpen) unread++
     }
     property bool busy: false            // a call is running: every action button waits (no double submit)
-    readonly property bool inSite: !!(me && me.site)
-    property string firstRunView: "welcome"   // not in a site: "welcome" (join), "create" or "restore"
+    readonly property bool inCommunity: !!(me && me.community)
+    property string firstRunView: "welcome"   // not in a community: "welcome" (join), "create" or "restore"
     onFirstRunViewChanged: firstRun.ScrollBar.vertical.position = 0
-    onInSiteChanged: if (inSite) firstRunView = "welcome"   // out of a site again later: back to the welcome
+    onInCommunityChanged: if (inCommunity) firstRunView = "welcome"   // out of a community again later: back to the welcome
     readonly property bool staff: me.role === "Steward" || me.role === "Admin"
     readonly property bool approved: !!me.role      // a pending key has no role yet; the core rejects its reports
     // Our role was revoked, and we have not asked to join again (a new profile puts us back in pending).
-    readonly property bool removed: inSite && !approved && !!me.revoked && me.pending !== "requested" && !pending.some(function (p) { return p.key === me.key })
+    readonly property bool removed: inCommunity && !approved && !!me.revoked && me.pending !== "requested" && !pending.some(function (p) { return p.key === me.key })
     readonly property bool unapproved: !approved && !removed      // no role, and it is ours to ask for: read the fingerprint at the kiosk
-    // Joined and not yet granted a role: our request is out (my_identity.pending), or the site data is here.
-    readonly property bool awaitingApproval: inSite && unapproved && me.pending !== "declined" && me.pending !== "expired" && (me.pending === "requested" || !!info.name)
+    // Joined and not yet granted a role: our request is out (my_identity.pending), or the community data is here.
+    readonly property bool awaitingApproval: inCommunity && unapproved && me.pending !== "declined" && me.pending !== "expired" && (me.pending === "requested" || !!info.name)
     readonly property bool isAdmin: me.role === "Admin"
-    readonly property bool isSuper: !!me.super_admin     // changes admins; at most two per site
+    readonly property bool isSuper: !!me.super_admin     // changes admins; at most two per community
     readonly property int superCount: (info.super_admins || []).length
     readonly property string roleName: isSuper ? "Super admin" : me.role || (removed ? "Removed" : "Pending")
     // A restored identity waits for its own history before signing anything (core refuses meanwhile).
@@ -108,7 +108,7 @@ Item {
         if (!ms) return ""
         return new Date(ms).toDateString() === new Date().toDateString() ? when(ms / 1000, "HH:mm") : when(ms / 1000, "d MMM")
     }
-    // ---- Showcase (showcase_list): up to 6 projects of each member, sealed for the members of the site ----
+    // ---- Showcase (showcase_list): up to 6 projects of each member, sealed for the members of the community ----
     property var showcase: ({ projects: [], mine: 0, max: 6, can_add: false })
     property string showId: ""           // the project whose details are open, "" = the collection
     property var showEdit: null          // the form: {} to add, a project of ours to edit, null = closed
@@ -176,13 +176,13 @@ Item {
         reminder = "Meeting with " + meetTitle(m) + " starts " + (m.start_ms > now ? "in " + plural(Math.max(1, Math.round((m.start_ms - now) / 60000)), "minute") : "now")
                  + ", at " + when(m.start_ms / 1000, "HH:mm") + "."
     }
-    Timer { interval: 15000; running: root.inSite && root.approved; repeat: true; triggeredOnStart: true; onTriggered: root.checkReminders() }
+    Timer { interval: 15000; running: root.inCommunity && root.approved; repeat: true; triggeredOnStart: true; onTriggered: root.checkReminders() }
     // ---- shell (design/proposal/NOTES.md section 3) ----
     readonly property var pages: ["home", "board", "report", "people", "places", "proof", "profile", "history", "meet", "member", "messages", "showcase"]   // the StackLayout's children, in order
     property string page: "home"
     // Meeting requests that wait for our answer: the sidebar's Meetings pill and a Home row.
     readonly property int meetAsks: (meets.meetings || []).filter(function (m) { return m.status === "proposed" && m.my_answer === "pending" }).length
-    // The site's pages in sidebar order; Home lists the rest with `about`, its one line on each. "board" is the
+    // The community's pages in sidebar order; Home lists the rest with `about`, its one line on each. "board" is the
     // Issue Tracker (the id is older than the name). A pending key cannot report, meet or message.
     readonly property var sections: [
         { label: "Home", icon: "home", page: "home" },
@@ -196,7 +196,7 @@ Item {
         { label: "Meetings", icon: "bell", page: "meet", count: meetAsks, about: "Find a time to meet one member, or up to eight." },
         { label: "Showcase", icon: "showcase", page: "showcase", about: "Projects that members built, with their demo, code and slides." },
         { label: "Places", icon: "pin", page: "places",
-          about: "The " + plural(locations.length, "place") + " in this site, in " + plural(groupsOf(locations).length, "group") + "." }
+          about: "The " + plural(locations.length, "place") + " in this community, in " + plural(groupsOf(locations).length, "group") + "." }
     ].filter(function (e) { return approved || ["report", "meet", "messages"].indexOf(e.page) < 0 })
     // The sidebar is expanded (a 220 px panel) from 1100 px of window, a 56 px icon rail below; the user's
     // toggle ("expanded" / "collapsed", "" = never pressed) wins at every width and is remembered.
@@ -207,7 +207,7 @@ Item {
     property bool overlayOpen: false
     onOverlayChanged: overlayOpen = false
     readonly property bool sidebarOpen: overlay ? overlayOpen : prefs.sidebar !== "" ? prefs.sidebar === "expanded" : width >= 1100
-    readonly property int sidebarWidth: !inSite ? gaps.inset : 2 * gaps.inset +(sidebarOpen && !overlay ? gaps.sidebar : gaps.rail)     // what the content gives up: the floating panel and its gaps
+    readonly property int sidebarWidth: !inCommunity ? gaps.inset : 2 * gaps.inset +(sidebarOpen && !overlay ? gaps.sidebar : gaps.rail)     // what the content gives up: the floating panel and its gaps
     function toggleSidebar() { if (overlay) overlayOpen = !overlayOpen; else prefs.sidebar = sidebarOpen ? "collapsed" : "expanded" }
     function openPage(name) { page = name; overlayOpen = false }
     // A place code's link: that place in History. Narrow, the pane covers the page, so it closes.
@@ -263,14 +263,14 @@ Item {
         reported: "#f0cf65", progress: "#6cb8ff", awaiting: "#b9a2ff", resolved: "#6fe0a8", closed: "#98a4bd", danger: "#ff7a8a",
         shadow: "#80000000", scrim: "#66000000"
     })
-    // First run (not in a site): the website's dark palette in either theme, as the courtyard photo needs it.
+    // First run (not in a community): the website's dark palette in either theme, as the courtyard photo needs it.
     readonly property var welcomeTokens: tokensOf({
         bg: "#0a0c0b", bg2: "#0a0c0b", s1: "#121513", s2: "#181b19", s3: "#232724", border: "#24ecece4",
         t1: "#ecece4", t2: "#a3a49c", t3: "#7d7f78", accent: "#ff6700", fill: "#ff6700", ink: "#0a0c0b",
         reported: "#f0cf65", progress: "#6cb8ff", awaiting: "#b9a2ff", resolved: "#5fd39a", closed: "#98a4bd", danger: "#ff7a8a",
         shadow: "#80000000", scrim: "#66000000"
     })
-    readonly property var t: !inSite ? welcomeTokens : dark ? darkTokens : lightTokens
+    readonly property var t: !inCommunity ? welcomeTokens : dark ? darkTokens : lightTokens
     // Corner radii: panel = a floating panel, card = a card or row, nav = a sidebar row, ctl = a button or field,
     // chip = a status chip, tag = a role tag or tooltip, box = a checkbox.
     readonly property var radii: ({ panel: 20, card: 14, nav: 12, ctl: 10, chip: 9, tag: 7, box: 6 })
@@ -324,7 +324,7 @@ Item {
     // Raw reply of each polled method as last applied. Not bound to anything: poll() compares
     // against it and skips the assignment when nothing changed, so a quiet 2 s tick resets no model.
     property var seen: ({})
-    // ---- Sample site (the guided tour): every core call except the allow list is answered by src/demo.js, never by the core.
+    // ---- Sample community (the guided tour): every core call except the allow list is answered by src/demo.js, never by the core.
     // Nothing in Pukaar can be deleted and every write is replicated, so a fake write must not get through. my_identity and
     // chain_status stay real: the user's own key, name and role, and honest status dots. `realMe` is the real my_identity, kept for the fixture.
     property bool demo: false
@@ -334,17 +334,17 @@ Item {
     function exitDemo() {
         demo = false; seen = ({}); closeIssue(); chatWith = ""
         selected = null; checkpoint = null; viewKey = ""; viewed = null; showId = ""
-        // what the sample site left in the views: the next real poll refills them
+        // what the sample community left in the views: the next real poll refills them
         issues = []; meets = ({ meetings: [], share: true, lead_min: 10, backup: ({}) }); chat = ({ threads: [], known: [], chat: ({}) }); chatMessages = []
         showcase = ({ projects: [], mine: 0, max: 6, can_add: false })
-        inbox = inbox.filter(function (n) { return n.text.indexOf("This is a sample site") < 0 }); unread = 0
+        inbox = inbox.filter(function (n) { return n.text.indexOf("This is a sample community") < 0 }); unread = 0
         info = noInfo; keep("categories", []); keep("locations", []); keep("retiredLocations", []); keep("members", []); keep("pending", []); keep("revoked", [])
         page = "home"; refresh()
     }
-    // ---- Guided tour (src/tour.js, the TourOverlay below): runs on the sample site, never on real data; started only by a click ----
+    // ---- Guided tour (src/tour.js, the TourOverlay below): runs on the sample community, never on real data; started only by a click ----
     property bool touring: false
     function startTour() {
-        if (!inSite || touring) return
+        if (!inCommunity || touring) return
         touring = true
         enterDemo()
         tour.steps = Tour.forRole(me.role || "")
@@ -428,15 +428,15 @@ Item {
             if (!failed(r) && onOk) onOk(r)
         })
     }
-    // Drop this device's copy of the site (the key stays); back to the first-run screen.
+    // Drop this device's copy of the community (the key stays); back to the first-run screen.
     function leave() {
-        run("leave_site", [], function () {
+        run("leave_community", [], function () {
             closeIssue(); page = "home"; chatWith = ""; checkpoint = null; issues = []; setInfo(noInfo); chain = noChain; seen = ({})
         })
     }
-    // Poll steps in order; the site-bound ones only once my_identity says we are in a site.
+    // Poll steps in order; the community-bound ones only once my_identity says we are in a community.
     function pollSteps(steps, i) {
-        if (i >= steps.length || (i > 0 && !inSite)) {
+        if (i >= steps.length || (i > 0 && !inCommunity)) {
             polling = false
             if (repoll) { repoll = false; refresh() }
             return
@@ -448,7 +448,7 @@ Item {
         polling = true
         var steps = [
             ["my_identity", [], function (m) { me = (m && typeof m === "object") ? m : {}; if (!demo) realMe = me }],
-            ["site_info", [], function (i) { if (i && i.site) setInfo(i) }],
+            ["community_info", [], function (i) { if (i && i.community) setInfo(i) }],
             ["chain_status", [], function (s) { if (s && Array.isArray(s.writes)) chain = s }],
             ["meet_list", [], function (l) { if (l && Array.isArray(l.meetings)) meets = l }],
             ["list_issues", [], function (l) { if (Array.isArray(l)) issues = l }]
@@ -502,8 +502,8 @@ Item {
     readonly property var liveStates: ["waiting", "preparing", "queued", "sent", "confirming"]
     readonly property var stateText: ({ waiting: "waiting to be sent", preparing: "preparing", queued: "queued", sent: "sending",
                                         confirming: "confirming", included: "on the chain", rejected: "rejected" })
-    readonly property var kindText: ({ create_site: "Site", approve: "Approval", set_role: "Role change", revoke: "Revoke",
-        set_profile: "Profile update", staff_name: "Staff name", profile: "Profile", set_details: "Site details", set_places: "Places change",
+    readonly property var kindText: ({ create_community: "Community", approve: "Approval", set_role: "Role change", revoke: "Revoke",
+        set_profile: "Profile update", staff_name: "Staff name", profile: "Profile", set_details: "Community details", set_places: "Places change",
         super_admin_add: "Super admin change", super_admin_remove: "Super admin change", super_admin_transfer: "Super admin change", anchor: "Anchor", backup: "Meetings backup", showcase: "Showcase" })
     // The held kinds that Send changes sends: approvals, role changes, revokes and profile refreshes.
     readonly property var batchKinds: ["approve", "set_role", "revoke", "set_profile"]
@@ -547,8 +547,8 @@ Item {
             + " LEZ, so that a failed write can still be paid. Send funds to this account." : balanceState === "low" ? " This is enough for fewer than three more writes. Add funds soon." : "")
     // The first write that waits because the account holds too little (its reason says what to do), or null.
     readonly property var fundsWrite: writes.filter(function (w) { return w.needs_funds })[0] || null
-    // The banners at the top: a rejected write, and a write that has no row of its own (the site, places,
-    // super admins) while it is on its way. The site stays on screen once it is on the chain, until closed.
+    // The banners at the top: a rejected write, and a write that has no row of its own (the community, places,
+    // super admins) while it is on its way. The community stays on screen once it is on the chain, until closed.
     // Kept in a property of its own, replaced only when its content changed: chain_status arrives every 2 s as a new object,
     // and a rebuilt Repeater would restart every banner's delay and never show it.
     property var writeBanners: []
@@ -556,16 +556,16 @@ Item {
     readonly property var writeBannersNext: writes.filter(function (w) {
         if (dismissed[w.id]) return false
         if (w.needs_funds) return false      // the funds banner says why it waits
-        // a refusal is saved on disk: after a restart, show it only while it is fresh (a refused site stays until "Start again")
-        if (w.state === "rejected") return w.kind === "create_site" || (w.age_s || 0) < 600
-        return (w.kind === "create_site" ? true
+        // a refusal is saved on disk: after a restart, show it only while it is fresh (a refused community stays until "Start again")
+        if (w.state === "rejected") return w.kind === "create_community" || (w.age_s || 0) < 600
+        return (w.kind === "create_community" ? true
             : (w.accounts || []).length === 0 && w.kind !== "profile" && w.kind !== "showcase" && isLive(w))
     }).slice(-3)
     function dismiss(id) { var d = Object.assign({}, dismissed); d[id] = true; dismissed = d }
-    // Delivery, chain and Storage as one status each: {name, site, tone, state, detail}. The tone is "ok" (green),
+    // Delivery, chain and Storage as one status each: {name, community, tone, state, detail}. The tone is "ok" (green),
     // "conn" (amber: working or not known yet), "idle" (grey: nothing to read yet) or "off" (red: a real problem).
     // The sidebar shows only the tone, Profile shows every word, so the two always agree.
-    // The chain is red only when a read really failed. A site that is not created yet is grey, never an outage.
+    // The chain is red only when a read really failed. A community that is not created yet is grey, never an outage.
     function agoMs(ms) {
         var sec = Math.max(0, now - ms / 1000)
         return (sec < 120 ? "just now" : sec < 3600 ? Math.floor(sec / 60) + " min ago" : dur(Math.floor(sec / 3600)) + " ago") + " (" + when(ms / 1000, "HH:mm") + ")"
@@ -575,7 +575,7 @@ Item {
         var gone = failed(d)
         var chainRow = !c ? ["conn", "Connecting", "Waiting for the first read of the chain."]
             : c.ok ? ["ok", "Online", "Last read: block " + c.block + (c.read_ms ? ", " + agoMs(c.read_ms) : "") + "."]
-            : c.missing ? ["idle", "Site not created yet", "The site is not on the chain yet."]
+            : c.missing ? ["idle", "Community not created yet", "The community is not on the chain yet."]
             : c.error ? ["off", "Offline", "The chain read failed: " + c.error + (c.block ? ". Last good read: block " + c.block + (c.read_ms ? ", " + agoMs(c.read_ms) : "") : "") + "."]
             : ["conn", "Connecting", "Waiting for the first read of the chain."]
         var files = s && s.pending > 0 ? plural(s.pending, "file") + " waiting." : "No files are waiting."
@@ -583,16 +583,16 @@ Item {
             : s.error ? ["off", s.ready ? "Running, with an error" : "Not running", s.error + (s.pending > 0 ? " " + files : "")]
             : s.ready ? [s.pending > 0 ? "conn" : "ok", "Running", files]
             : s.pending > 0 ? ["conn", "Starting", "The Storage node is starting. This can take a minute. " + files]
-            : ["conn", "Not started yet", "Storage starts when the site needs a file."]
+            : ["conn", "Not started yet", "Storage starts when the community needs a file."]
         return [
-            { name: "Delivery", site: false, tone: gone ? "off" : d === "Open" ? "ok" : "conn", state: gone ? "Offline" : d === "Open" ? "Online" : "Connecting",
+            { name: "Delivery", community: false, tone: gone ? "off" : d === "Open" ? "ok" : "conn", state: gone ? "Offline" : d === "Open" ? "Online" : "Connecting",
               detail: gone ? "Reason: " + d.replace(/^(error|rejected): /, "") : d === "Open" ? "Messages to other members can go out." : "Waiting for the delivery network." },
-            { name: "Chain", site: true, tone: chainRow[0], state: chainRow[1], detail: chainRow[2] },
-            { name: "Storage", site: true, tone: storageRow[0], state: storageRow[1], detail: storageRow[2] }
+            { name: "Chain", community: true, tone: chainRow[0], state: chainRow[1], detail: chainRow[2] },
+            { name: "Storage", community: true, tone: storageRow[0], state: storageRow[1], detail: storageRow[2] }
         ]
     }
     // Profile's own extra row: the balance of the network account. Not in connRows, because the sidebar shows one dot for each of those.
-    readonly property var balanceRow: ({ name: "Balance", site: false, tone: ({ unknown: "conn", short: "off", low: "conn", ok: "ok" })[balanceState],
+    readonly property var balanceRow: ({ name: "Balance", community: false, tone: ({ unknown: "conn", short: "off", low: "conn", ok: "ok" })[balanceState],
         state: balance === null ? "Not read yet" : lez(balance) + " LEZ", detail: balance === null ? "The balance shows after the first read of the chain." : balanceLine.replace(/^Balance: [^ ]+ LEZ\.\s*/, "") || "Enough for the next writes." })
     // A status dot colour.
     function toneColor(tone) { return ({ ok: t.okDot, conn: t.connDot, off: t.danger, idle: t.ctlBd })[tone] }
@@ -624,7 +624,7 @@ Item {
     function andList(a) { return a.length > 1 ? a.slice(0, -1).join(", ") + " and " + a[a.length - 1] : a[0] || "" }   // "a, b and c"
     // The conflicts count Integrity shows (History's strip too, once there are any): conflicts are the forks the core found.
     readonly property string conflicts: info.forks > 0 ? plural(info.forks, "conflict") : "no conflicts"
-    // The newest anchor (site_info last_anchor, null = never). The app never reads LEZ: the tx is what
+    // The newest anchor (community_info last_anchor, null = never). The app never reads LEZ: the tx is what
     // its recorder claimed, so the UI says "recorded", never "verified"; only the root is checked here.
     readonly property var lastAnchor: info.last_anchor || null
     readonly property int anchorStaleHours: 24
@@ -669,7 +669,7 @@ Item {
     }
     function dur(h) { return h < 48 ? h + " h" : Math.floor(h / 24) + " d" }
     function age(ts) { var h = hoursSince(ts); return h < 1 ? "just now" : dur(h) + " ago" }
-    // The card's red lines. SLA flags are computed by the core (site SLA hours); this only words them.
+    // The card's red lines. SLA flags are computed by the core (community SLA hours); this only words them.
     // A finished issue keeps its scars instead.
     function flagLines(i) {
         if (isTerminal(i.status)) return scars(i)
@@ -937,7 +937,7 @@ Item {
         property color edge: off ? root.t.bd : root.t.ctlBd
         implicitHeight: 36                 // the minimum touch target of every control
         color: fill
-        radius: root.inSite ? root.radii.ctl : Math.min(22, height / 2)   // first run: the website's pills
+        radius: root.inCommunity ? root.radii.ctl : Math.min(22, height / 2)   // first run: the website's pills
         border.width: ring ? 2 : 1
         border.color: ring ? root.t.focus : edge
         Behavior on color { EasedColor {} }
@@ -1441,6 +1441,37 @@ Item {
         background: Rectangle {
             radius: root.radii.tag; color: ib.hovered ? root.t.hover : "transparent"; border.width: ib.visualFocus ? 2 : 0; border.color: root.t.focus
             Behavior on color { EasedColor {} }
+        }
+    }
+    // A small round "i" that explains a word: `tip` shows on hover, on keyboard focus, and on a click or tap (a second one closes it).
+    // `what` names the word for a screen reader ("About categories"); the tip text is its description.
+    component InfoTip: AbstractButton {
+        id: itp
+        property string what
+        property string tip
+        property bool pinned: false
+        implicitWidth: 22; implicitHeight: 22; padding: 0
+        hoverEnabled: true
+        focusPolicy: Qt.StrongFocus
+        HoverHandler { cursorShape: Qt.PointingHandCursor }
+        Accessible.role: Accessible.Button; Accessible.name: "About " + what; Accessible.description: tip
+        Keys.onReturnPressed: clicked()
+        Keys.onEnterPressed: clicked()
+        onClicked: pinned = !pinned
+        onActiveFocusChanged: if (!activeFocus) pinned = false
+        contentItem: Item { Icon { anchors.centerIn: parent; name: "info"; size: 16; color: itp.hovered || itp.pinned || itp.visualFocus ? root.t.accent : root.t.muted } }
+        background: Rectangle {
+            radius: width / 2; color: itp.hovered ? root.t.hover : "transparent"
+            border.width: itp.visualFocus ? 2 : 0; border.color: root.t.focus
+        }
+        ToolTip {
+            id: bubble
+            visible: itp.hovered || itp.visualFocus || itp.pinned
+            text: itp.tip
+            x: -8; y: itp.height + 6
+            padding: 10
+            contentItem: Label { text: bubble.text; width: 300; color: root.t.tipFg; font.pointSize: root.smallSize; wrapMode: Text.Wrap }
+            background: Rectangle { radius: root.radii.tag; color: root.t.tipBg; border.color: root.t.tipBd }
         }
     }
     // Harbor's .lane-ic: a rounded tile with an icon, tinted by `tint` (a wash over the panel colour).
@@ -2139,7 +2170,7 @@ Item {
         }
     }
 
-    // One card of the Showcase collection: the cover (16:8.5) with the site's name on it, the name, two lines of tagline
+    // One card of the Showcase collection: the cover (16:8.5) with the community's name on it, the name, two lines of tagline
     // (or the GitHub description), then the link icons in the fixed order, four at most and "+N more".
     component ShowcaseCard: AbstractButton {
         id: card
@@ -2161,12 +2192,12 @@ Item {
             Cover {
                 Layout.fillWidth: true; Layout.preferredHeight: width * 8.5 / 16
                 project: card.project
-                Rectangle {   // the site's name, bottom left
+                Rectangle {   // the community's name, bottom left
                     x: 10; y: parent.height - height - 10
-                    width: siteName.implicitWidth + 18; height: siteName.implicitHeight + 2; radius: root.radii.tag
+                    width: communityName.implicitWidth + 18; height: communityName.implicitHeight + 2; radius: root.radii.tag
                     color: root.t.card; border.color: root.t.bd
-                    visible: siteName.text !== ""
-                    Label { id: siteName; anchors.centerIn: parent; text: root.info.name || ""; textFormat: Text.PlainText; color: root.t.muted; font.pointSize: root.sizes.cap }
+                    visible: communityName.text !== ""
+                    Label { id: communityName; anchors.centerIn: parent; text: root.info.name || ""; textFormat: Text.PlainText; color: root.t.muted; font.pointSize: root.sizes.cap }
                 }
                 Rule { anchors.bottom: parent.bottom; width: parent.width }
             }
@@ -2332,7 +2363,7 @@ Item {
     component CollapsibleSection: Rectangle {
         id: section
         property string title
-        property string aside              // muted, after the title: "· 6" or "(site admin only)"
+        property string aside              // muted, after the title: "· 6" or "(community admin only)"
         property string icon               // an option row (first run): the icon on an accent wash, the chevron moves to the right
         property string sub                // a muted line under the title
         property bool open: false
@@ -2432,13 +2463,21 @@ Item {
         id: form
         property string label
         property string sub
+        property string tip            // set: an "i" button after the label that explains it (see InfoTip)
         property bool compact: false
         Layout.fillWidth: true
         spacing: 4
-        Label {
-            visible: form.label !== ""; Layout.fillWidth: true; wrapMode: Text.Wrap
-            textFormat: Text.RichText; font.weight: Font.DemiBold; font.pointSize: form.compact ? root.smallSize : root.baseSize
-            text: root.esc(form.label) + (form.sub ? " <span style='font-weight:400;font-size:" + root.smallSize + "pt;color:" + root.t.muted + "'>" + root.esc(form.sub) + "</span>" : "")
+        RowLayout {
+            visible: form.label !== ""; Layout.fillWidth: true
+            spacing: 4
+            Label {
+                Layout.fillWidth: form.tip === ""; Layout.maximumWidth: form.tip === "" ? -1 : form.width - 30
+                wrapMode: Text.Wrap
+                textFormat: Text.RichText; font.weight: Font.DemiBold; font.pointSize: form.compact ? root.smallSize : root.baseSize
+                text: root.esc(form.label) + (form.sub ? " <span style='font-weight:400;font-size:" + root.smallSize + "pt;color:" + root.t.muted + "'>" + root.esc(form.sub) + "</span>" : "")
+            }
+            InfoTip { visible: form.tip !== ""; what: form.label.replace(/ \(.*/, "").toLowerCase(); tip: form.tip }
+            Item { visible: form.tip !== ""; Layout.fillWidth: true }
         }
     }
 
@@ -2542,7 +2581,7 @@ Item {
     component WriteMark: ColumnLayout {
         id: mark
         property string account
-        property bool queued: false          // site_info.pending: an approval for this person is queued
+        property bool queued: false          // community_info.pending: an approval for this person is queued
         readonly property var w: root.writeFor(account)
         readonly property bool live: root.isLive(w)
         readonly property bool rejected: !!w && w.state === "rejected"
@@ -2581,7 +2620,7 @@ Item {
             }
         }
         Help {
-            visible: root.inSite
+            visible: root.inCommunity
             text: root.balanceLine; color: root.balanceState === "short" ? root.t.danger : root.balanceState === "low" ? root.t.warn : root.t.muted
             font.weight: root.balanceState === "short" || root.balanceState === "low" ? Font.DemiBold : Font.Normal
         }
@@ -2604,7 +2643,7 @@ Item {
         font.family: serifFont.font.family; font.pointSize: root.px(size); font.letterSpacing: -0.02 * size
         Accessible.role: Accessible.Heading; Accessible.name: plain + " " + signal
     }
-    // First run: a link to another first-run view ("Start a new site →" with a muted `sub`, or "← Back to Come in").
+    // First run: a link to another first-run view ("Start a new community →" with a muted `sub`, or "← Back to the start").
     // Keyboard focus moves to `focusTo` in the view it opens.
     component FirstRunLink: AbstractButton {
         id: frl
@@ -2821,7 +2860,7 @@ Item {
         property string okText
         property string kind: "danger"
         property string reasonName           // what a screen reader says for the reason field
-        property string reasonHint: "Everyone on the site can read this."
+        property string reasonHint: "Everyone in the community can read this."
         property bool withReason: true
         property bool ready: true            // the `extra` choices are complete
         property alias reason: reasonField.text
@@ -2997,7 +3036,7 @@ Item {
             Layout.leftMargin: pb.pad; Layout.topMargin: pb.bare ? 2 : 0; Layout.bottomMargin: pb.bare ? 2 : 0
             font.pointSize: root.smallSize
             color: root.t.muted
-            text: pb.total === 0 ? "No places yet. They show here when the site data arrives."
+            text: pb.total === 0 ? "No places yet. They show here when the community data arrives."
                 : pb.places.length === 0 ? "No places match. Clear the search or pick another group."
                                          : pb.places.length + " of " + pb.total + " places"
         }
@@ -3034,7 +3073,7 @@ Item {
     Timer { interval: 2000; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.refresh() }
     // The Messages tab dot needs the chat list when the page is not open: refresh() reads it only on the Messages page, every 2 s.
     // A slow poll here, because chat_threads asks the chat module.
-    Timer { interval: 20000; running: root.inSite && root.approved && root.page !== "messages"; repeat: true; triggeredOnStart: true; onTriggered: root.poll("chat_threads", [], root.applyChat) }
+    Timer { interval: 20000; running: root.inCommunity && root.approved && root.page !== "messages"; repeat: true; triggeredOnStart: true; onTriggered: root.poll("chat_threads", [], root.applyChat) }
 
     Rectangle {   // the window: the page never shows the host's window colour
         anchors.fill: parent
@@ -3042,7 +3081,7 @@ Item {
     }
     Item {   // first run: the courtyard at dusk, full bleed and right-anchored, under the mockups' dark wash (design/mockup-explorations/09-welcome-variants, 1a)
         id: courtyard
-        visible: !root.inSite
+        visible: !root.inCommunity
         anchors.fill: parent
         // The left wash, darker behind the long create form: [position, alpha] pairs.
         readonly property var stops: root.firstRunView === "create" ? [[0, 0.95], [0.52, 0.9], [0.74, 0.55], [1, 0.25]]
@@ -3076,9 +3115,9 @@ Item {
     Rectangle {
         id: sidebar
         z: 5
-        visible: root.inSite   // first run is full bleed, its own brand mark top left
+        visible: root.inCommunity   // first run is full bleed, its own brand mark top left
         readonly property bool open: root.sidebarOpen
-        readonly property string siteName: !root.inSite ? "not in a site yet" : root.info.name || "Waiting for site data…"
+        readonly property string communityName: !root.inCommunity ? "not in a community yet" : root.info.name || "Waiting for community data…"
         x: root.gaps.inset; y: root.gaps.inset
         width: open ? root.gaps.sidebar : root.gaps.rail; height: parent.height - 2 * root.gaps.inset
         radius: root.radii.panel; color: root.t.well; border.color: root.t.bd
@@ -3086,7 +3125,7 @@ Item {
         ColumnLayout {
             anchors { fill: parent; leftMargin: sidebar.open ? 12 : 7; rightMargin: sidebar.open ? 12 : 7; topMargin: sidebar.open ? 20 : 16; bottomMargin: sidebar.open ? 14 : 12 }
             spacing: 0
-            RowLayout {   // brand: the logo and the wordmark. The site name below is plain text; on the rail the logo's tooltip has it.
+            RowLayout {   // brand: the logo and the wordmark. The community name below is plain text; on the rail the logo's tooltip has it.
                 Layout.alignment: sidebar.open ? Qt.AlignLeft : Qt.AlignHCenter
                 Layout.leftMargin: sidebar.open ? 8 : 0
                 spacing: 10
@@ -3096,14 +3135,14 @@ Item {
                     // the module icon (colour bell, transparent), shipped next to Main.qml
                     Image { anchors.fill: parent; source: "src/icons/pukaar.png"; sourceSize: Qt.size(60, 60); fillMode: Image.PreserveAspectFit }
                     HoverHandler { id: brandHover }
-                    SideTip { text: sidebar.siteName; visible: !sidebar.open && brandHover.hovered }
+                    SideTip { text: sidebar.communityName; visible: !sidebar.open && brandHover.hovered }
                 }
                 Label { visible: sidebar.open; text: "Pukaar"; color: root.t.fg; font.pointSize: root.sizes.brand; font.weight: Font.DemiBold }
             }
-            Label {   // the site: static identity, not a field: no box, border, caret or hover
+            Label {   // the community: static identity, not a field: no box, border, caret or hover
                 visible: sidebar.open
                 Layout.fillWidth: true; Layout.topMargin: 12; Layout.leftMargin: 8; Layout.rightMargin: 8
-                text: sidebar.siteName; color: root.t.muted; font.pointSize: root.sizes.small
+                text: sidebar.communityName; color: root.t.muted; font.pointSize: root.sizes.small
                 wrapMode: Text.Wrap
             }
             Item {   // the sections and the bell; the highlight slides to the current section
@@ -3111,7 +3150,7 @@ Item {
                 objectName: "nav"
                 Layout.fillWidth: true; Layout.topMargin: 20
                 implicitHeight: navCol.implicitHeight
-                readonly property int cur: root.inSite ? root.sections.findIndex(root.navCurrent) : -1
+                readonly property int cur: root.inCommunity ? root.sections.findIndex(root.navCurrent) : -1
                 readonly property Item curItem: cur >= 0 ? navRep.itemAt(cur) : null
                 property real hlY: 0     // keeps its last value on a page that has no section (Profile)
                 Binding on hlY { when: navBox.curItem !== null; value: navBox.curItem ? navBox.curItem.y : 0 }
@@ -3129,7 +3168,7 @@ Item {
                     spacing: root.gaps.nav
                     Repeater {
                         id: navRep
-                        model: root.inSite ? root.sections : []
+                        model: root.inCommunity ? root.sections : []
                         delegate: NavItem {
                             required property var modelData
                             objectName: "nav-" + modelData.page
@@ -3157,7 +3196,7 @@ Item {
                     Layout.row: sidebar.open ? 0 : 1; Layout.column: 0
                     columns: sidebar.open ? 3 : 1; columnSpacing: 2; rowSpacing: 2
                     Repeater {
-                        model: root.connRows.filter(function (e) { return !e.site || root.inSite })
+                        model: root.connRows.filter(function (e) { return !e.community || root.inCommunity })
                         delegate: AbstractButton {
                             id: dot
                             required property var modelData
@@ -3165,16 +3204,16 @@ Item {
                             hoverEnabled: true
                             focusPolicy: Qt.StrongFocus
                             objectName: "statusDot-" + modelData.name
-                            Accessible.name: modelData.name + ": " + modelData.state + ". " + modelData.detail + (root.inSite ? " Show in Profile" : "")
+                            Accessible.name: modelData.name + ": " + modelData.state + ". " + modelData.detail + (root.inCommunity ? " Show in Profile" : "")
                             HoverHandler { cursorShape: Qt.PointingHandCursor }
                             SideTip {
                                 objectName: "statusTip-" + dot.modelData.name
                                 x: (dot.width - width) / 2; y: -height - 6; margins: 4     // above the dot: a tip on the right would hide the next dot
                                 width: Math.min(implicitWidth, 260)     // long details wrap
-                                text: dot.modelData.name + ": " + dot.modelData.state + ". " + dot.modelData.detail + (root.inSite ? " Click to see it in Profile." : "")
+                                text: dot.modelData.name + ": " + dot.modelData.state + ". " + dot.modelData.detail + (root.inCommunity ? " Click to see it in Profile." : "")
                                 visible: dot.hovered || dot.visualFocus
                             }
-                            onClicked: if (root.inSite) { root.openPage("profile"); profilePage.showConnections() }
+                            onClicked: if (root.inCommunity) { root.openPage("profile"); profilePage.showConnections() }
                             background: Rectangle {
                                 radius: root.radii.tag
                                 color: dot.hovered ? root.t.hover : "transparent"
@@ -3204,10 +3243,10 @@ Item {
                     }
                 }
             }
-            Rectangle { visible: root.inSite; Layout.fillWidth: true; Layout.leftMargin: -4; Layout.rightMargin: -4; height: 1; color: root.t.bd }
+            Rectangle { visible: root.inCommunity; Layout.fillWidth: true; Layout.leftMargin: -4; Layout.rightMargin: -4; height: 1; color: root.t.bd }
             AbstractButton {   // you: photo or initials, name, role; opens Profile
                 id: you
-                visible: root.inSite
+                visible: root.inCommunity
                 Layout.fillWidth: true; Layout.leftMargin: -4; Layout.rightMargin: -4
                 implicitHeight: 56
                 leftPadding: sidebar.open ? 12 : 0; rightPadding: leftPadding; topPadding: 8; bottomPadding: 4
@@ -3362,7 +3401,7 @@ Item {
                 id: pillRow
                 anchors.centerIn: parent; spacing: 8
                 Icon { name: "info"; size: 14; color: root.t.warn }
-                Label { text: "Sample site. Nothing here is real or sent."; color: root.t.warn; font.pointSize: root.sizes.small; font.bold: true }
+                Label { text: "Sample community. Nothing here is real or sent."; color: root.t.warn; font.pointSize: root.sizes.small; font.bold: true }
             }
         }
         Flash {   // the last refused action; stays until dismissed or the next action replaces it
@@ -3381,14 +3420,14 @@ Item {
             onActivated: root.notice = ""
         }
         Flash {   // forks: someone signed two versions of their log (the threat model says: flag it)
-            when: root.inSite && root.info.forks > 0; log: true; inline: true     // a threat flag: it stays on the page too
+            when: root.inCommunity && root.info.forks > 0; log: true; inline: true     // a threat flag: it stays on the page too
             err: true; bold: true; icon: "shield"
             text: "Integrity warning: " + root.info.forks + " conflicting history pair(s) found. Someone signed two versions of their log, so devices may show different boards."
         }
-        Flash {   // joined, but the site data has not come yet: the chain or Storage is slow, or the id is wrong
-            when: root.inSite && !root.info.name; delay: 3000
-            text: "Waiting for site data. It comes from the chain and from storage, and that can take a minute. If this lasts, check the site id."
-            buttonText: "Leave this site"
+        Flash {   // joined, but the community data has not come yet: the chain or Storage is slow, or the id is wrong
+            when: root.inCommunity && !root.info.name; delay: 3000
+            text: "Waiting for community data. It comes from the chain and from storage, and that can take a minute. If this lasts, check the community id."
+            buttonText: "Leave this community"
             onActivated: root.leave()
         }
         Flash {   // joined and waiting for a role: the request is out; what to do, and what comes after
@@ -3404,7 +3443,7 @@ Item {
             onActivated: root.run("join_again", [])
         }
         Flash {   // the day of the request is over: no admin sees it any more, and it can be sent again
-            visible: root.inSite && root.unapproved && root.me.pending === "expired"
+            visible: root.inCommunity && root.unapproved && root.me.pending === "expired"
             icon: "warn"
             lead: "Request expired."
             text: "Your request was valid until " + (root.me.request_until ? root.when(root.me.request_until, "ddd d MMM, HH:mm") : "the end of its day")
@@ -3413,7 +3452,7 @@ Item {
             onActivated: root.run("join_again", [])
         }
         Flash {   // an admin turned the request down: it can be sent again, also when no admin is online
-            visible: root.inSite && root.unapproved && root.me.pending === "declined"
+            visible: root.inCommunity && root.unapproved && root.me.pending === "declined"
             icon: "warn"
             lead: "Request declined."
             text: "The admin declined this request. You can send it again."
@@ -3421,14 +3460,14 @@ Item {
             onActivated: root.run("join_again", [])
         }
         Flash {   // a change waits because the account holds too little: it goes on by itself when funds arrive
-            when: root.inSite && !!root.fundsWrite; log: true
+            when: root.inCommunity && !!root.fundsWrite; log: true
             Accessible.role: Accessible.AlertMessage
             tone: "warn"; icon: "warn"
             lead: "A change is waiting for funds."
             text: root.fundsWrite ? root.fundsWrite.reason : ""
         }
         Flash {   // the wallet cannot use our key: nothing can be sent to the chain
-            when: root.inSite && root.keyProblem !== ""; delay: 3000; log: true
+            when: root.inCommunity && root.keyProblem !== ""; delay: 3000; log: true
             Accessible.role: Accessible.AlertMessage
             err: true
             lead: "Nothing can be sent to the chain."
@@ -3439,25 +3478,25 @@ Item {
             delegate: Flash {
                 id: banner
                 required property var modelData
-                readonly property bool site: modelData.kind === "create_site"
+                readonly property bool community: modelData.kind === "create_community"
                 readonly property bool rejected: modelData.state === "rejected"
                 readonly property bool included: modelData.state === "included"
                 delay: rejected || included ? 0 : 3000      // a write on its way shows only if it takes a while
                 expire: included ? 6000 : 0                 // "on the chain" is good news: it goes by itself
                 log: rejected || included
-                inline: site && rejected                    // "Start again" has no button in the panel
+                inline: community && rejected                    // "Start again" has no button in the panel
                 err: rejected
                 Accessible.role: rejected ? Accessible.AlertMessage : Accessible.StaticText
                 icon: !rejected && modelData.state === "included" ? "res" : rejected ? "warn" : "update"
-                lead: site ? (rejected ? "The site was not created." : modelData.state === "included" ? "The site is on the chain."
+                lead: community ? (rejected ? "The community was not created." : modelData.state === "included" ? "The community is on the chain."
                                 : "Creating on the chain.")
                            : root.kindText[modelData.kind] + (rejected ? " was rejected." : " is on its way to the chain.")
                 text: rejected ? "Reason: " + String(modelData.reason || "none given").replace(/\.$/, "") + "."
-                                 + (root.rejectHint(modelData.reason) ? " " + root.rejectHint(modelData.reason) : "") + (site ? " You can start again." : " Nothing changed.")
+                                 + (root.rejectHint(modelData.reason) ? " " + root.rejectHint(modelData.reason) : "") + (community ? " You can start again." : " Nothing changed.")
                                : "Status: " + root.stateText[modelData.state] + "."
-                buttonText: site && rejected ? "Start again" : ""
-                buttonIcon: site && rejected ? "" : "x"; buttonName: site && rejected ? "Start again" : "Close this message"
-                onActivated: site && rejected ? root.leave() : root.dismiss(modelData.id)
+                buttonText: community && rejected ? "Start again" : ""
+                buttonIcon: community && rejected ? "" : "x"; buttonName: community && rejected ? "Start again" : "Close this message"
+                onActivated: community && rejected ? root.leave() : root.dismiss(modelData.id)
             }
         }
         Flash {   // the reminder of a meeting that starts soon
@@ -3477,7 +3516,7 @@ Item {
             onActivated: root.run("join_again", [])
         }
         Flash {
-            when: root.inSite && root.syncing; delay: 3000
+            when: root.inCommunity && root.syncing; delay: 3000
             err: true; icon: "update"
             text: "Restoring your earlier reports from the network. Actions are paused until they arrive, so your new ones can't conflict with them."
             buttonText: "Skip waiting (history lost)"
@@ -3488,7 +3527,7 @@ Item {
         // ---------- first run: join (the welcome), create or restore, over the courtyard photo ----------
         ScrollView {
             id: firstRun
-            visible: !root.inSite
+            visible: !root.inCommunity
             Layout.fillWidth: true
             Layout.fillHeight: true
             readonly property int side: root.narrow ? 12 : 52   // 64 px from the window edge, as in the mockups
@@ -3514,7 +3553,7 @@ Item {
                     y: Math.max(frBrand.y + frBrand.height + (atTop ? 0 : 24), atTop ? 0 : root.height * 0.17)   // the window, not the ScrollView: its height follows its content
                     width: Math.min(firstRun.availableWidth - 2 * firstRun.side, atTop ? 760 : 620)
                     spacing: 0
-                    ColumnLayout {   // the welcome: most people join a site that its admin made
+                    ColumnLayout {   // the welcome: most people join a community that its admin made
                         visible: root.firstRunView === "welcome"
                         Layout.fillWidth: true
                         spacing: 0
@@ -3524,7 +3563,7 @@ Item {
                             text: "Pukaar is where the people of a shared place speak up and follow through, together."
                             color: root.t.muted; font.pointSize: root.px(18)
                         }
-                        Rectangle {   // the site id: a long pill with Join inside it (Return joins too)
+                        Rectangle {   // the community id: a long pill with Join inside it (Return joins too)
                             Layout.fillWidth: true; Layout.topMargin: 40
                             implicitHeight: 60; radius: 30
                             color: root.fade(root.t.page, 0.82)
@@ -3539,8 +3578,8 @@ Item {
                                     padding: 0; background: null
                                     color: root.t.fg; placeholderTextColor: root.t.ph
                                     font.family: "monospace"; font.pointSize: root.sizes.body
-                                    placeholderText: "Site ID from the kiosk, e.g. 45f1dbbf…a050"
-                                    Accessible.name: "Site id"
+                                    placeholderText: "Community ID from the kiosk, e.g. 45f1dbbf…a050"
+                                    Accessible.name: "Community id"
                                     onAccepted: joinGo.submit()
                                 }
                                 ActionButton {
@@ -3548,8 +3587,8 @@ Item {
                                     Layout.fillHeight: true
                                     leftPadding: 24; rightPadding: 24
                                     text: "Join →"; kind: "primary"
-                                    Accessible.name: "Join the site"
-                                    onClicked: root.run("site_join", [joinField.text])
+                                    Accessible.name: "Join the community"
+                                    onClicked: root.run("community_join", [joinField.text])
                                 }
                             }
                         }
@@ -3565,7 +3604,7 @@ Item {
                             FirstRunLink {
                                 id: createLink
                                 Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.topMargin: 16
-                                text: "Start a new site"; sub: "For whoever looks after the place."
+                                text: "Start a new community"; sub: "For whoever looks after the place."
                                 to: "create"; focusTo: createBack
                             }
                             Rectangle { Layout.fillHeight: true; implicitWidth: 1; color: root.t.bd }
@@ -3578,15 +3617,15 @@ Item {
                         }
                     }
 
-                    ColumnLayout {   // Start a new site: the site admin's form
+                    ColumnLayout {   // Start a new community: the community admin's form
                         visible: root.firstRunView === "create"
                         Layout.fillWidth: true; Layout.topMargin: 26
                         spacing: 16
-                        FirstRunLink { id: createBack; text: "Back to Come in"; to: "welcome"; focusTo: createLink }
+                        FirstRunLink { id: createBack; text: "Back to the start"; to: "welcome"; focusTo: createLink }
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 12
-                            SerifHead { plain: "Start a"; signal: "new site."; size: 60 }
+                            SerifHead { plain: "Start a"; signal: "new community."; size: 60 }
                             Note {
                                 Layout.maximumWidth: 540
                                 text: "For whoever looks after the place. Name it, say what people can report and where, then put it on the chain."
@@ -3598,8 +3637,8 @@ Item {
                             Layout.fillWidth: true
                             spacing: 16
                             FormRow {
-                                label: "Site name"
-                                FramedField { id: siteName; Layout.fillWidth: true; maximumLength: 500; Accessible.name: "Site name"; placeholderText: "e.g. Dhun Camp" }
+                                label: "Community name"
+                                FramedField { id: communityName; Layout.fillWidth: true; maximumLength: 500; Accessible.name: "Community name"; placeholderText: "e.g. Dhun Camp" }
                             }
                             FormRow {   // staff are always named: this goes into the genesis as the admin's name
                                 label: "Your name, as residents will see it"
@@ -3608,6 +3647,7 @@ Item {
                         }
                         FormRow {
                             label: "Categories"; sub: "(what people can report)"
+                            tip: "The kinds of problem people can report. For example: water, waste, power or safety."
                             Flow {
                                 Layout.fillWidth: true
                                 spacing: 8
@@ -3617,22 +3657,23 @@ Item {
                                         id: cat
                                         required property string modelData
                                         required property int index
-                                        implicitWidth: catRow.implicitWidth + 12; implicitHeight: 36
+                                        implicitWidth: catRow.implicitWidth + 14 + 3; implicitHeight: 36
                                         radius: height / 2; color: root.t.card; border.color: root.t.ctlBd
                                         RowLayout {
                                             id: catRow
-                                            x: 12; height: parent.height; spacing: 0
-                                            Label { text: cat.modelData; textFormat: Text.PlainText }
-                                            Button {
-                                                implicitWidth: 36; implicitHeight: 34
+                                            x: 14; height: parent.height; spacing: 2
+                                            Label { Layout.alignment: Qt.AlignVCenter; text: cat.modelData; textFormat: Text.PlainText }
+                                            Button {   // a 30 px circle, 3 px from the pill's edge on the right, top and bottom
+                                                Layout.alignment: Qt.AlignVCenter
+                                                implicitWidth: 30; implicitHeight: 30; padding: 0
                                                 Accessible.name: "Remove category " + cat.modelData
                                                 onClicked: setup.categories = setup.categories.filter(function (c, i) { return i !== cat.index })
                                                 background: Rectangle {
-                                                    anchors.centerIn: parent; width: 30; height: 30; radius: 15
+                                                    radius: width / 2
                                                     color: parent.hovered ? root.t.hover : "transparent"
                                                     border.width: parent.visualFocus ? 2 : 0; border.color: root.t.focus
                                                 }
-                                                contentItem: Icon { name: "x"; size: 14; color: root.t.muted }
+                                                contentItem: Item { Icon { anchors.centerIn: parent; name: "x"; size: 14; color: root.t.muted } }
                                             }
                                         }
                                     }
@@ -3649,7 +3690,8 @@ Item {
                         }
                         FormRow {
                             label: "Places (" + setup.places.count + ")"
-                            Help { text: "Each place has a group (for the picker), a short code people can say aloud, and a name. Codes can't change later." }
+                            tip: "The real spots in the community where a problem can happen. Each place has a group, a short code that people can say aloud, and a name. For example: group \u201cWater points\u201d, code W-01, name \u201cTap, dining hall\u201d. A code cannot change later."
+                            Help { text: "One row for each spot. Tap the i for what each column means." }
                             Frame {   // the table: column titles, then the draft rows or an empty note
                                 Layout.fillWidth: true
                                 implicitHeight: table.implicitHeight + 2
@@ -3665,7 +3707,12 @@ Item {
                                         RowLayout {   // the placeholders vanish once a row is filled, so the titles stay
                                             anchors { fill: parent; leftMargin: 18; rightMargin: 8 }
                                             spacing: 6
-                                            Label { Layout.preferredWidth: 170; text: "Group"; font.pointSize: root.smallSize; font.weight: Font.DemiBold; color: root.t.muted }
+                                            RowLayout {
+                                                Layout.preferredWidth: 170; Layout.fillWidth: false; spacing: 2
+                                                Label { text: "Group"; font.pointSize: root.smallSize; font.weight: Font.DemiBold; color: root.t.muted }
+                                                InfoTip { what: "groups"; tip: "A heading that collects related places in the list people pick from. For example: the group \u201cWater points\u201d holds W-01 and W-02." }
+                                                Item { Layout.fillWidth: true }
+                                            }
                                             Label { Layout.preferredWidth: 90; text: "Code"; font.pointSize: root.smallSize; font.weight: Font.DemiBold; color: root.t.muted }
                                             Label { Layout.fillWidth: true; text: "Name"; font.pointSize: root.smallSize; font.weight: Font.DemiBold; color: root.t.muted }
                                             Item { implicitWidth: 36 }
@@ -3717,23 +3764,30 @@ Item {
                             id: advanced
                             inner: true
                             title: "Advanced: edit the settings as JSON"
-                            onToggled: if (open) advancedJson.text = setup.genesisJson()
-                            Help { text: "Starts from the form above and replaces it while this section is open. Close it to go back to the form." }
-                            FramedTextArea { id: advancedJson; name: "Site settings, JSON"; mono: true; boxHeight: 160 }
+                            onToggled: if (open) { setup.jsonFollows = true; advancedJson.text = setup.json }
+                            Help { text: "Follows the form above until you edit it here, and replaces the form while this section is open. Close it to go back to the form." }
+                            FramedTextArea {
+                                id: advancedJson; name: "Community settings, JSON"; mono: true; boxHeight: 160
+                                onEdited: if (text !== setup.json) setup.jsonFollows = false   // typed here: stop overwriting it
+                            }
+                            Connections {   // live: a form change rewrites the JSON, unless it was edited by hand
+                                target: setup
+                                function onJsonChanged() { if (advanced.open && setup.jsonFollows) advancedJson.text = setup.json }
+                            }
                         }
                         RowLayout {
                             Layout.fillWidth: true; Layout.topMargin: 8
                             spacing: 12
                             ActionButton {
-                                text: "Create site"; kind: "primary"
+                                text: "Create community"; kind: "primary"
                                 Layout.preferredHeight: 40
                                 allowed: advanced.open ? adminName.text.trim() !== "" : setup.problem === ""
-                                onClicked: root.run("site_create", [advanced.open ? setup.withAdmin(advancedJson.text) : setup.genesisJson()], null,
+                                onClicked: root.run("community_create", [advanced.open ? setup.withAdmin(advancedJson.text) : setup.genesisJson()], null,
                                                     "Start with fewer places, then add the rest after creating, via Places → Add a place.")
                             }
                             Help {   // what still blocks it, or what pressing it does
                                 text: !advanced.open && setup.problem !== "" ? setup.problem
-                                    : "Nothing is sent until you press Create site. Then the site goes to the chain, and that can take a minute or two. Places can be added later too, on the Places page."
+                                    : "Nothing is sent until you press Create community. Then the community goes to the chain, and that can take a minute or two. Places can be added later too, on the Places page."
                             }
                         }
                         // The draft and its checks. The core repeats every check (it is the authority); these
@@ -3762,9 +3816,9 @@ Item {
                                 }
                                 return out
                             }
-                            // What still blocks Create site, in words ("" = ready). Recomputed on every edit.
+                            // What still blocks Create community, in words ("" = ready). Recomputed on every edit.
                             readonly property string problem: {
-                                if (siteName.text.trim() === "") return "Give the site a name."
+                                if (communityName.text.trim() === "") return "Give the community a name."
                                 if (adminName.text.trim() === "") return "Give your name: staff are always named."
                                 if (categories.length === 0) return "Add at least one category."
                             for (var r = 0; r < rules.length; r++)
@@ -3781,9 +3835,11 @@ Item {
                                 }
                                 return ""
                             }
+                            property bool jsonFollows: true   // the JSON box tracks the form until someone types in it
+                            readonly property string json: edits >= 0 && places.count >= 0 ? setup.genesisJson() : ""   // re-runs on any form change
                             function genesisJson() {
-                                return JSON.stringify({ Genesis: { name: siteName.text.trim(), admin_name: adminName.text.trim(), categories: categories,
-                                                                   locations: draft(), sla_ack_h: parseInt(ruleAck.text, 10),
+                                return JSON.stringify({ Genesis: { name: communityName.text.trim(), admin_name: adminName.text.trim(), categories: categories,
+                                                                   locations: setup.draft(), sla_ack_h: parseInt(ruleAck.text, 10),
                                                                sla_fix_h: parseInt(ruleFix.text, 10), max_open_per_author: parseInt(ruleMax.text, 10) } }, null, 1)
                             }
                             // The admin's name always comes from the field, never the JSON.
@@ -3797,7 +3853,7 @@ Item {
                         visible: root.firstRunView === "restore"
                         Layout.fillWidth: true
                         spacing: 0
-                        FirstRunLink { id: restoreBack; text: "Back to Come in"; to: "welcome"; focusTo: restoreLink }
+                        FirstRunLink { id: restoreBack; text: "Back to the start"; to: "welcome"; focusTo: restoreLink }
                         SerifHead { Layout.topMargin: 18; plain: "Welcome back."; signal: "Restore your identity."; breakLine: true; size: 84 }
                         Note {
                             Layout.topMargin: 22; Layout.maximumWidth: 490
@@ -3833,9 +3889,9 @@ Item {
             }
         }
 
-        // ---------- in a site ----------
+        // ---------- in a community ----------
         RowLayout {   // the page, and the issue pane beside it (Board and History)
-            visible: root.inSite
+            visible: root.inCommunity
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: root.gaps.gutter
@@ -3865,12 +3921,12 @@ Item {
                     }
                 }
 
-                // Home (opens first): what Pukaar is for, said once, then this site in its own numbers: what is open, what
+                // Home (opens first): what Pukaar is for, said once, then this community in its own numbers: what is open, what
                 // waits for you, how a report moves here, and every page with one line on what it is for.
                 TabPage {
                     id: homePage
                     maxWidth: 100000   // the banner runs edge to edge; the content below caps itself (measure)
-                    readonly property string site: root.info.name || "this site"
+                    readonly property string community: root.info.name || "this community"
                     // The four live stages (Closed is left out): open work, and fixes still in the Issue Tracker. Every issue
                     // counts here, whatever "Only my reports" says.
                     readonly property var stageWords: ({ reported: "reported", progress: "in progress", awaiting: "awaiting confirmation",
@@ -3888,7 +3944,7 @@ Item {
                     readonly property int padX: root.compactRows ? 24 : 56   // the banner's text and the content below share one left edge
                     readonly property int measure: 1180                      // the widest the content column grows; the photo still runs edge to edge
                     function numWord(n) { return n < 10 ? ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"][n] : String(n) }   // 1 to 9 in words: the serif's "1" reads as "l"
-                    // The sentence under "The site today", split so its count phrase can wear the accent colour.
+                    // The sentence under "The community today", split so its count phrase can wear the accent colour.
                     readonly property string todayLead: open ? numWord(open).charAt(0).toUpperCase() + numWord(open).slice(1) + (open === 1 ? " issue" : " issues") : "No issue"
                     readonly property string todayRest: (open === 1 ? " is" : open ? " are" : " is") + " open"
                         + (tally.resolved ? ", and " + numWord(tally.resolved) + (tally.resolved === 1 ? " was" : " were") + " fixed in the last 14 days."
@@ -3913,7 +3969,7 @@ Item {
                     Item {   // the photo banner, edge to edge: the people stay at the right, the page colour washes over the left and the foot
                         id: homeHero
                         Layout.fillWidth: true
-                        readonly property real titlePx: Math.max(52, Math.min(96, width * 0.082))   // the site's name: 96 px on a wide window
+                        readonly property real titlePx: Math.max(52, Math.min(96, width * 0.082))   // the community's name: 96 px on a wide window
                         readonly property real textX:Math.max(0, (width - homePage.measure) / 2) + homePage.padX
                         Layout.preferredHeight: Math.max(heroText.implicitHeight + 120, Math.round(Math.min(470, width * 0.4)))
                         clip: true
@@ -3940,7 +3996,7 @@ Item {
                                 GradientStop { position: 1; color: root.t.page }
                             }
                         }
-                        ColumnLayout {   // greeting, the site's name, what Pukaar is for, who you are here, the two ways in
+                        ColumnLayout {   // greeting, the community's name, what Pukaar is for, who you are here, the two ways in
                             id: heroText
                             anchors { left: parent.left; leftMargin: homeHero.textX; bottom: parent.bottom; bottomMargin: root.compactRows ? 32 : 48 }
                             width: Math.min(homeHero.width - homeHero.textX - homePage.padX, 720)
@@ -3953,7 +4009,7 @@ Item {
                             }
                             Label {
                                 Layout.fillWidth: true; Layout.topMargin: 6; wrapMode: Text.Wrap
-                                text: root.info.name || "Waiting for site data…"
+                                text: root.info.name || "Waiting for community data…"
                                 font.family: serifFont.font.family; font.weight: Font.Normal
                                 font.pointSize: root.px(homeHero.titlePx)
                                 font.letterSpacing: -homeHero.titlePx * 0.015
@@ -3987,7 +4043,7 @@ Item {
 
                         Rectangle {   // the one invitation to the guided tour; "Later" ends it for good, nothing starts the tour by itself
                             objectName: "tourInvite"
-                            visible: root.inSite && !prefs.tourDone && !root.touring
+                            visible: root.inCommunity && !prefs.tourDone && !root.touring
                             Layout.fillWidth: true; Layout.topMargin: 20
                             implicitHeight: inviteRow.implicitHeight + 28
                             radius: Math.min(height / 2, 32); color: "transparent"; border.color: root.t.bd
@@ -4002,7 +4058,7 @@ Item {
                             }
                         }
 
-                        HomeHead { text: "The site today" }
+                        HomeHead { text: "The community today" }
                         Label {
                             Layout.fillWidth: true; Layout.maximumWidth: 780; wrapMode: Text.Wrap
                             textFormat: root.issues.length ? Text.StyledText : Text.PlainText
@@ -4088,7 +4144,7 @@ Item {
                             }
                         }
 
-                        // The core's rule (logic/src/reducer.rs) in this site's own hours; a line shows only when the site has that value.
+                        // The core's rule (logic/src/reducer.rs) in this community's own hours; a line shows only when the community has that value.
                         HomeHead { text: "How reports move here" }
                         GridLayout {
                             Layout.fillWidth: true; Layout.topMargin: 8
@@ -4110,7 +4166,7 @@ Item {
                             text: "Each person can have " + root.info.max_open_per_author + " open reports at a time."
                         }
 
-                        HomeHead { Layout.fillWidth: true; wrapMode: Text.Wrap; text: "Everything in " + homePage.site }
+                        HomeHead { Layout.fillWidth: true; wrapMode: Text.Wrap; text: "Everything in " + homePage.community }
                         ColumnLayout {
                             Layout.fillWidth: true; spacing: 0
                             Rule {}
@@ -4175,7 +4231,7 @@ Item {
                     Flash {   // the record no longer matches its anchor: every member sees it, on every Board visit
                         visible: root.anchorState === "mismatch"
                         err: true
-                        lead: "The site record does not match its last anchor."
+                        lead: "The community record does not match its last anchor."
                         text: "Someone may have changed history after it was anchored."
                         buttonText: "Open Integrity"
                         onActivated: root.openPage("proof")
@@ -4413,13 +4469,13 @@ Item {
                     }
                 }
 
-                // People (everyone in the site): who has which role, and who was removed, by whom and why.
+                // People (everyone in the community): who has which role, and who was removed, by whom and why.
                 // The admin also grants pending keys after the fingerprint is read aloud, and revokes.
                 // Only the admin's "Waiting for approval" (or everyone else's member list) is open at first.
                 TabPage {
                     maxWidth: 1040
                     enabled: !root.syncing
-                    PageHead { title: "People"; lede: root.isAdmin ? "Approve people and manage their roles." : "Who is in this site." }
+                    PageHead { title: "People"; lede: root.isAdmin ? "Approve people and manage their roles." : "Who is in this community." }
                     Rectangle {   // the admin's held changes: approvals, role changes and revokes go out together
                         id: batchBar
                         visible: root.isAdmin && (root.waitingCount > 0 || root.batchBusy)
@@ -4492,7 +4548,7 @@ Item {
                             Help {   // empty: say so and say when someone appears
                                 visible: root.pending.length === 0
                                 Layout.leftMargin: 20; Layout.rightMargin: 20; Layout.bottomMargin: 20
-                                text: "No one is waiting. New people appear here after they join with the site id."
+                                text: "No one is waiting. New people appear here after they join with the community id."
                             }
                             Repeater {
                                 model: root.pending
@@ -4597,13 +4653,13 @@ Item {
                                                 ConfirmButton {
                                                     visible: root.isAdmin && memberRow.canAddSuper && !!memberRow.modelData.name
                                                     quiet: true; text: "Make steward"; name: text + ": " + memberRow.person; confirmText: "Confirm"
-                                                    effect: "They become a steward when you send the batch. Your signature on their name is sent now and costs a network fee. Everyone on the site can see the change."
+                                                    effect: "They become a steward when you send the batch. Your signature on their name is sent now and costs a network fee. Everyone in the community can see the change."
                                                     onConfirmed: root.run("grant_role", [memberRow.modelData.key, "steward", memberRow.modelData.name])
                                                 }
                                                 ConfirmButton {
                                                     visible: root.isAdmin && memberRow.canAddSuper
                                                     quiet: true; text: "Make resident"; name: text + ": " + memberRow.person; confirmText: "Confirm"
-                                                    effect: "They become a resident when you send the batch. Everyone on the site can see the change."
+                                                    effect: "They become a resident when you send the batch. Everyone in the community can see the change."
                                                     onConfirmed: root.run("grant_role", [memberRow.modelData.key, "resident", ""])
                                                 }
                                                 ConfirmButton {
@@ -4675,7 +4731,7 @@ Item {
                                         Layout.leftMargin: 20 + 40 + 12
                                         title: "Revoke " + memberRow.person + "?"
                                         reasonName: "Reason for revoking " + memberRow.person
-                                        effect: "They lose the " + memberRow.modelData.role + " role when you send the batch. Everyone on the site can see the reason."
+                                        effect: "They lose the " + memberRow.modelData.role + " role when you send the batch. Everyone in the community can see the reason."
                                         okText: "Confirm revoke"
                                         onConfirmed: root.run("revoke_role", [memberRow.modelData.key, reason], function () { memberRow.panel = "" })
                                         onCancelled: memberRow.panel = ""
@@ -4740,7 +4796,7 @@ Item {
                     }
                 }
 
-                // Places (everyone in the site): the active and the retired places. The admin also adds,
+                // Places (everyone in the community): the active and the retired places. The admin also adds,
                 // edits, retires, removes and restores places here. Each change goes to the chain first.
                 TabPage {
                     id: placesPage
@@ -4749,7 +4805,7 @@ Item {
                     enabled: !root.syncing
                     property bool adding: false    // "Add a place" was pressed: its form shows above the list
                     readonly property int retiredCount: root.retiredLocations.length
-                    PageHead { title: "Places"; lede: root.isAdmin ? "Add, edit, retire, remove and restore places." : "The places in this site." }
+                    PageHead { title: "Places"; lede: root.isAdmin ? "Add, edit, retire, remove and restore places." : "The places in this community." }
                     CollapsibleSection {
                         title: "Places"
                         aside: "· " + root.plural(root.locations.length, "place") + (placesPage.retiredCount > 0 ? ", " + placesPage.retiredCount + " retired" : "")
@@ -5094,12 +5150,12 @@ Item {
                         }
                         SetSection {
                             title: "Guided tour"
-                            help: "A one-minute walk through this site, on sample data."
+                            help: "A one-minute walk through this community, on sample data."
                             FramedButton { Layout.alignment: Qt.AlignLeft; text: "Take the tour"; onClicked: root.startTour() }
                         }
                         SetSection {
                             title: "About you"
-                            help: profilePage.staffLocked ? "An admin sets the name of staff. Ask an admin to sign your name." : "Members of this site read these. Leave them empty to stay a pseudonym."
+                            help: profilePage.staffLocked ? "An admin sets the name of staff. Ask an admin to sign your name." : "Members of this community read these. Leave them empty to stay a pseudonym."
                             FormRow {
                                 visible: !profilePage.staffLocked
                                 label: "Display name"; compact: true
@@ -5138,7 +5194,7 @@ Item {
                             FramedCheck {
                                 id: shareProfile
                                 visible: !profilePage.staffLocked
-                                text: "Share my bio, experience and links with the site (off: members see my name and role only)"
+                                text: "Share my bio, experience and links with the community (off: members see my name and role only)"
                                 Binding on checked { value: root.me.private !== true }
                                 onToggled: profilePage.saved = false
                             }
@@ -5242,13 +5298,13 @@ Item {
                         SetSection {
                             visible: root.approved
                             title: "Invite someone"
-                            help: "People join with this site id. An admin approves them after they read their code aloud."
+                            help: "People join with this community id. An admin approves them after they read their code aloud."
                             FormRow {
-                                label: "Site id"; compact: true
+                                label: "Community id"; compact: true
                                 RowLayout {
                                     Layout.fillWidth: true; spacing: 8
-                                    FramedField { Layout.fillWidth: true; readOnly: true; text: root.shortId(root.me.site || ""); font.family: "monospace"; Accessible.name: "Site id" }
-                                    FramedButton { text: "Copy"; iconName: "copy"; Accessible.name: "Copy the full site id"; onClicked: root.copyText(root.me.site) }
+                                    FramedField { Layout.fillWidth: true; readOnly: true; text: root.shortId(root.me.community || ""); font.family: "monospace"; Accessible.name: "Community id" }
+                                    FramedButton { text: "Copy"; iconName: "copy"; Accessible.name: "Copy the full community id"; onClicked: root.copyText(root.me.community) }
                                 }
                             }
                         }
@@ -5297,10 +5353,10 @@ Item {
                             Help { text: root.latestWrite }
                         }
                         SetSection {
-                            title: "Leave this site"
-                            help: "Removes this device's copy of the site. Your key stays."
+                            title: "Leave this community"
+                            help: "Removes this device's copy of the community. Your key stays."
                             ConfirmButton {
-                                text: "Leave this site…"; kind: "danger"; confirmText: "Confirm leave"
+                                text: "Leave this community…"; kind: "danger"; confirmText: "Confirm leave"
                                 effect: "You go back to the start screen."
                                 onConfirmed: root.leave()
                             }
@@ -5825,7 +5881,7 @@ Item {
                                 Heading { Layout.topMargin: 0; text: "Settings" }
                                 FramedCheck {
                                     Layout.fillWidth: true
-                                    text: "Share my free and busy times with the site (times only, never titles)"
+                                    text: "Share my free and busy times with the community (times only, never titles)"
                                     Binding on checked { value: root.meets.share !== false }
                                     onToggled: root.run("meet_prefs", [checked ? 1 : 0, root.meets.lead_min])
                                 }
@@ -5892,7 +5948,7 @@ Item {
                     }
                 }
 
-                // Member (a row of People opens it): the profile of one member of this site. A steward has a name
+                // Member (a row of People opens it): the profile of one member of this community. A steward has a name
                 // and a role only, like on the You page. Links show as plain text and open after a confirm.
                 TabPage {
                     id: memberPage
@@ -5948,7 +6004,7 @@ Item {
                                     Help { visible: memberPage.ok && memberPage.v.granted_at_ms > 0; text: memberPage.ok ? "Joined " + root.when(memberPage.v.granted_at_ms / 1000, "d MMMM yyyy") : "" }
                                 }
                             }
-                            Help { visible: memberPage.ok && !!memberPage.v.removed; text: "This member was removed from the site. Only the name stays." }
+                            Help { visible: memberPage.ok && !!memberPage.v.removed; text: "This member was removed from the community. Only the name stays." }
                             Help { visible: memberPage.ok && memberPage.v.role === "Steward"; text: "A steward has a name and a role only." }
                             Help { visible: memberPage.ok && memberPage.v.state === "private"; text: "This member keeps their profile private. You see the name and the role only." }
                             Help { visible: memberPage.ok && memberPage.v.own && memberPage.v.private; text: "Your profile is private. Other members see your name and role only." }
@@ -6089,7 +6145,7 @@ Item {
                             root.call("chat_group_info", [convo], root.applyGroupInfo(convo))
                         })
                     }
-                    // The role of the person in a private chat, from the site's members (a group has none).
+                    // The role of the person in a private chat, from the community's members (a group has none).
                     readonly property var peer: others.filter(function (m) { return m.key === root.chatWith })[0] || ({})
                     readonly property string peerName: peer.name || root.chatThread.name || ""
                     // Messages in a run (Harbor's .m.cont): the same sender, on the same side of a restart and day, within 5 minutes
@@ -6355,7 +6411,7 @@ Item {
                                         delegate: RowLayout {
                                             id: person
                                             required property var modelData
-                                            // a member of the site that is not us: the key is a site member's key (not a bare chat address)
+                                            // a member of the community that is not us: the key is a community member's key (not a bare chat address)
                                             readonly property bool canDm: !modelData.me && root.members.some(function (m) { return m.key === modelData.key })
                                             width: ListView.view.width; spacing: 10
                                             Avatar { size: 28; ident: person.modelData.key; name: person.modelData.name || "" }
@@ -6494,7 +6550,7 @@ Item {
                         }
                     }
                 }
-                // Showcase: what the members built, each member up to 6 projects in one file sealed for the members of the site.
+                // Showcase: what the members built, each member up to 6 projects in one file sealed for the members of the community.
                 // The collection, the details of one project, and the form for our own. A peer's text is plain text only, and a
                 // link opens only after the confirm step (as on a member's page).
                 TabPage {
@@ -6522,7 +6578,7 @@ Item {
                         visible: !showPage.open && !showPage.editing
                         Layout.fillWidth: true
                         spacing: root.gaps.gutter
-                        PageHead { title: "Showcase"; lede: "Projects that members of " + root.esc(root.info.name || "this site") + " built. Open one for its description, code and slides." }
+                        PageHead { title: "Showcase"; lede: "Projects that members of " + root.esc(root.info.name || "this community") + " built. Open one for its description, code and slides." }
                         GridLayout {
                             Layout.fillWidth: true
                             columns: root.compactRows ? 1 : 3; columnSpacing: 12; rowSpacing: 8
@@ -6730,7 +6786,7 @@ Item {
                         LinkButton { text: "‹  Back"; Accessible.name: "Back without saving"; onClicked: root.showEdit = null }
                         PageHead {
                             title: showForm.isNew ? "Add a project" : "Edit project"
-                            lede: "The members of this site see it. Pukaar reads the description, the README and the preview card of the GitHub repository once, and again when you refresh."
+                            lede: "The members of this community see it. Pukaar reads the description, the README and the preview card of the GitHub repository once, and again when you refresh."
                         }
                         Panel {
                             pad: 26; spacing: 14

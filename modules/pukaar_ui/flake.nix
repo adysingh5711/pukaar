@@ -1,5 +1,5 @@
 {
-  description = "Pukaar: issue tracker, private chat and meetings for your site";
+  description = "Pukaar: issue tracker, private chat and meetings for your community";
 
   nixConfig = {
     extra-substituters = [ "https://cache.nix.logos.co/public" ];

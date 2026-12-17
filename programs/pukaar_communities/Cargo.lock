@@ -1329,17 +1329,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "pukaar_sites_guest"
+name = "pukaar_communities_guest"
 version = "0.1.0"
 dependencies = [
  "borsh",
  "clock_core",
  "lee_core",
- "pukaar_sites_rules",
+ "pukaar_communities_rules",
 ]
 
 [[package]]
-name = "pukaar_sites_rules"
+name = "pukaar_communities_rules"
 version = "0.1.0"
 dependencies = [
  "borsh",

@@ -2,17 +2,17 @@
 //!
 //! Claim and compare: the instruction carries `Actor { account, claimed }`. Each apply sees one shard:
 //! - the signer's `Member` (inspect) runs `check_signer`: the stored role equals the claimed one;
-//! - the `Site` runs `check_site_claim`: the signer holds a super admin slot iff it claims `SuperAdmin`,
+//! - the `Community` runs `check_community_claim`: the signer holds a super admin slot iff it claims `SuperAdmin`,
 //!   and `check_not_super` for the targets of a role change or a revoke;
 //! - each target runs its `apply_*` with the claim.
 //!
-//! The transaction is atomic, so a role instruction must touch the signer `Member` and the `Site`.
+//! The transaction is atomic, so a role instruction must touch the signer `Member` and the `Community`.
 
 use crate::records::*;
 use crate::{CheckpointRecord, RuleError};
 use borsh::{BorshDeserialize, BorshSerialize};
 
-/// A stored `Role` plus the super admin slot of `Site`. Ordered: each rank holds every right of the ranks below.
+/// A stored `Role` plus the super admin slot of `Community`. Ordered: each rank holds every right of the ranks below.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, BorshSerialize, BorshDeserialize)]
 pub enum Rank {
     Resident,
@@ -62,19 +62,19 @@ pub enum Action {
     /// Refresh a profile pointer (Decision 7: admins only).
     SetProfile,
     /// `set_details`, `set_places`, `set_keyring` (O6).
-    SetSite,
+    SetCommunity,
     Anchor,
 }
 
 /// The rights table. `target` is the rank of the subject, `None` when it has no active record
-/// (approve) or when it is not a super admin and the shard cannot tell more (super admin ops on `Site`).
+/// (approve) or when it is not a super admin and the shard cannot tell more (super admin ops on `Community`).
 pub fn can(actor: Rank, action: Action, target: Option<Rank>) -> bool {
     use Rank::*;
     let admin = actor >= Admin;
     let sup = actor == SuperAdmin;
     match action {
         Action::Anchor => true,
-        Action::SetProfile | Action::SetSite => admin,
+        Action::SetProfile | Action::SetCommunity => admin,
         // Only a super admin gives the admin role.
         Action::Approve(r) => admin && target.is_none() && (sup || r != Role::Admin),
         // A super admin's role never changes here; the admin role (giving it, or changing an admin's) is the super admins' alone.
@@ -112,10 +112,10 @@ fn active_rank(m: &Member, now_ms: u64) -> Result<Rank, RuleError> {
 
 // ---- signer checks (claim and compare) ----
 
-/// Apply of the signer's `Member` (inspect): it belongs to the signer in this site, it is active,
+/// Apply of the signer's `Member` (inspect): it belongs to the signer in this community, it is active,
 /// and its stored role is the claimed one.
-pub fn check_signer(m: &Member, site_id: &[u8; 32], actor: &Actor, now_ms: u64) -> Result<(), RuleError> {
-    if m.site_id != *site_id || m.user != actor.account {
+pub fn check_signer(m: &Member, community_id: &[u8; 32], actor: &Actor, now_ms: u64) -> Result<(), RuleError> {
+    if m.community_id != *community_id || m.user != actor.account {
         return Err(RuleError::WrongRecord);
     }
     if active_rank(m, now_ms)?.role() != actor.claimed.role() {
@@ -124,22 +124,22 @@ pub fn check_signer(m: &Member, site_id: &[u8; 32], actor: &Actor, now_ms: u64) 
     Ok(())
 }
 
-/// Apply of `Site`: the signer holds a super admin slot iff it claims `SuperAdmin`.
-pub fn check_site_claim(site: &Site, actor: &Actor) -> Result<(), RuleError> {
-    if site.is_super(&actor.account) != (actor.claimed == Rank::SuperAdmin) {
+/// Apply of `Community`: the signer holds a super admin slot iff it claims `SuperAdmin`.
+pub fn check_community_claim(community: &Community, actor: &Actor) -> Result<(), RuleError> {
+    if community.is_super(&actor.account) != (actor.claimed == Rank::SuperAdmin) {
         return Err(RuleError::ClaimMismatch);
     }
     Ok(())
 }
 
-/// Apply of `Site` for `set_role_batch` and `revoke_batch`: no target is a super admin.
-pub fn check_not_super(site: &Site, targets: &[AccountId]) -> Result<(), RuleError> {
-    if targets.iter().any(|t| site.is_super(t)) { Err(RuleError::SuperAdminTarget) } else { Ok(()) }
+/// Apply of `Community` for `set_role_batch` and `revoke_batch`: no target is a super admin.
+pub fn check_not_super(community: &Community, targets: &[AccountId]) -> Result<(), RuleError> {
+    if targets.iter().any(|t| community.is_super(t)) { Err(RuleError::SuperAdminTarget) } else { Ok(()) }
 }
 
-/// Apply of the signer's `Member` for `anchor`: any active member of the checkpoint's site.
+/// Apply of the signer's `Member` for `anchor`: any active member of the checkpoint's community.
 pub fn check_anchor_signer(m: &Member, rec: &CheckpointRecord, signer: &AccountId, now_ms: u64) -> Result<(), RuleError> {
-    if m.site_id != rec.site_id || m.user != *signer {
+    if m.community_id != rec.community_id || m.user != *signer {
         return Err(RuleError::WrongRecord);
     }
     active_rank(m, now_ms)?;
@@ -150,9 +150,9 @@ pub fn check_anchor_signer(m: &Member, rec: &CheckpointRecord, signer: &AccountI
     Ok(())
 }
 
-/// Apply of the signer's `Member` for `set_backup`: an active member of the site, and the signer.
-pub fn check_backup_signer(m: &Member, site_id: &[u8; 32], signer: &AccountId, now_ms: u64) -> Result<(), RuleError> {
-    if m.site_id != *site_id || m.user != *signer {
+/// Apply of the signer's `Member` for `set_backup`: an active member of the community, and the signer.
+pub fn check_backup_signer(m: &Member, community_id: &[u8; 32], signer: &AccountId, now_ms: u64) -> Result<(), RuleError> {
+    if m.community_id != *community_id || m.user != *signer {
         return Err(RuleError::WrongRecord);
     }
     active_rank(m, now_ms).map(|_| ())
@@ -162,7 +162,7 @@ pub fn check_backup_signer(m: &Member, site_id: &[u8; 32], signer: &AccountId, n
 /// CID in the same record. Only the signer's own account is planned, so no one writes the pointer of another.
 pub fn apply_set_backup(
     pre: Option<BackupPointer>,
-    site_id: &[u8; 32],
+    community_id: &[u8; 32],
     user: &AccountId,
     cid: &str,
     sha256: [u8; 32],
@@ -170,22 +170,30 @@ pub fn apply_set_backup(
 ) -> Result<BackupPointer, RuleError> {
     check_cid(cid)?;
     let rev = match &pre {
-        Some(p) if p.site_id != *site_id || p.user != *user => return Err(RuleError::WrongRecord),
+        Some(p) if p.community_id != *community_id || p.user != *user => return Err(RuleError::WrongRecord),
         Some(p) => p.rev.saturating_add(1),
         None => 1,
     };
-    Ok(BackupPointer { version: RECORD_VERSION, site_id: *site_id, user: *user, cid: cid.into(), sha256, rev, updated_at_ms: now_ms })
+    Ok(BackupPointer {
+        version: RECORD_VERSION,
+        community_id: *community_id,
+        user: *user,
+        cid: cid.into(),
+        sha256,
+        rev,
+        updated_at_ms: now_ms,
+    })
 }
 
-// ---- create_site ----
+// ---- create_community ----
 
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
-pub struct CreateSite {
+pub struct CreateCommunity {
     /// The signer.
     pub creator: AccountId,
     pub salt: [u8; 32],
-    /// Claimed; must equal `seed::site_id(creator, salt)`.
-    pub site_id: [u8; 32],
+    /// Claimed; must equal `seed::community_id(creator, salt)`.
+    pub community_id: [u8; 32],
     pub pukaar_key: [u8; 32],
     pub details_cid: String,
     pub details_sha256: [u8; 32],
@@ -198,10 +206,10 @@ pub struct CreateSite {
     pub renew_window_ms: u64,
 }
 
-/// The new `Site` and the creator's `Member`: an admin in super admin slot 0, roster entry 0, key epoch 1.
-pub fn apply_create(a: &CreateSite, now_ms: u64) -> Result<(Site, Member), RuleError> {
-    if a.site_id != seed::site_id(&a.creator, &a.salt) {
-        return Err(RuleError::WrongSiteId);
+/// The new `Community` and the creator's `Member`: an admin in super admin slot 0, roster entry 0, key epoch 1.
+pub fn apply_create(a: &CreateCommunity, now_ms: u64) -> Result<(Community, Member), RuleError> {
+    if a.community_id != seed::community_id(&a.creator, &a.salt) {
+        return Err(RuleError::WrongCommunityId);
     }
     for cid in [&a.details_cid, &a.places_cid, &a.keyring_cid] {
         check_cid(cid)?;
@@ -212,9 +220,9 @@ pub fn apply_create(a: &CreateSite, now_ms: u64) -> Result<(Site, Member), RuleE
     if a.access_duration_ms != 0 {
         return Err(RuleError::ExpiryNotInP1);
     }
-    let site = Site {
+    let community = Community {
         version: RECORD_VERSION,
-        site_id: a.site_id,
+        community_id: a.community_id,
         creator: a.creator,
         salt: a.salt,
         super_admins: [Some(a.creator), None],
@@ -234,7 +242,7 @@ pub fn apply_create(a: &CreateSite, now_ms: u64) -> Result<(Site, Member), RuleE
     };
     let member = Member {
         version: RECORD_VERSION,
-        site_id: a.site_id,
+        community_id: a.community_id,
         user: a.creator,
         pukaar_key: a.pukaar_key,
         role: Role::Admin,
@@ -253,7 +261,7 @@ pub fn apply_create(a: &CreateSite, now_ms: u64) -> Result<(Site, Member), RuleE
         requested_at_ms: 0,
         last_req_nonce: 0,
     };
-    Ok((site, member))
+    Ok((community, member))
 }
 
 // ---- approve_batch ----
@@ -271,12 +279,12 @@ pub struct ApproveItem {
 pub fn apply_approve(
     pre: Option<&Member>,
     item: &ApproveItem,
-    site_id: &[u8; 32],
+    community_id: &[u8; 32],
     actor: &Actor,
     now_ms: u64,
 ) -> Result<Member, RuleError> {
     allow(actor, Action::Approve(item.role), None)?;
-    let body = check_join_request(&item.request, site_id, pre, now_ms)?;
+    let body = check_join_request(&item.request, community_id, pre, now_ms)?;
     if pre.is_some_and(|m| effective_status(m, now_ms) != Effective::Removed) {
         return Err(RuleError::AlreadyMember);
     }
@@ -284,7 +292,7 @@ pub fn apply_approve(
     check_version(pre.map_or(0, |m| m.profile_version), item.profile_version)?;
     Ok(Member {
         version: RECORD_VERSION,
-        site_id: *site_id,
+        community_id: *community_id,
         user: body.user_account,
         pukaar_key: body.pukaar_ed_pk,
         role: item.role,
@@ -305,26 +313,26 @@ pub fn apply_approve(
     })
 }
 
-/// Apply of `Site` in `approve_batch`: the claimed `roster_len` is the stored one, so of two admins
+/// Apply of `Community` in `approve_batch`: the claimed `roster_len` is the stored one, so of two admins
 /// who approve at once only the first wins. `new_members` counts the items with no record before.
-pub fn apply_approve_site(
-    site: &Site,
+pub fn apply_approve_community(
+    community: &Community,
     actor: &Actor,
     expected_roster_len: u32,
     new_members: u32,
     keyring_cid: &str,
     keyring_sha256: [u8; 32],
     now_ms: u64,
-) -> Result<Site, RuleError> {
-    check_site_claim(site, actor)?;
+) -> Result<Community, RuleError> {
+    check_community_claim(community, actor)?;
     if actor.claimed < Rank::Admin {
         return Err(RuleError::Forbidden);
     }
-    if site.roster_len != expected_roster_len {
+    if community.roster_len != expected_roster_len {
         return Err(RuleError::StaleRoster);
     }
     check_cid(keyring_cid)?;
-    let mut s = site.clone();
+    let mut s = community.clone();
     s.roster_len = s.roster_len.checked_add(new_members).ok_or(RuleError::RosterFull)?;
     s.keyring_cid = keyring_cid.into();
     s.keyring_sha256 = keyring_sha256;
@@ -334,7 +342,7 @@ pub fn apply_approve_site(
 
 // ---- set_role_batch, revoke_batch ----
 
-/// Apply of one target `Member`. The `Site` apply runs `check_not_super` on the targets.
+/// Apply of one target `Member`. The `Community` apply runs `check_not_super` on the targets.
 pub fn apply_set_role(target: &Member, role: Role, actor: &Actor, now_ms: u64) -> Result<Member, RuleError> {
     allow(actor, Action::SetRole(role), Some(active_rank(target, now_ms)?))?;
     let mut m = target.clone();
@@ -358,25 +366,25 @@ pub fn apply_revoke(target: &Member, reason_sha256: [u8; 32], actor: &Actor, now
     Ok(m)
 }
 
-/// Apply of `Site` in `revoke_batch`: never a super admin; the site key rotates.
-pub fn apply_revoke_site(
-    site: &Site,
+/// Apply of `Community` in `revoke_batch`: never a super admin; the community key rotates.
+pub fn apply_revoke_community(
+    community: &Community,
     actor: &Actor,
     targets: &[AccountId],
     keyring_cid: &str,
     keyring_sha256: [u8; 32],
     now_ms: u64,
-) -> Result<Site, RuleError> {
-    check_site_claim(site, actor)?;
+) -> Result<Community, RuleError> {
+    check_community_claim(community, actor)?;
     if actor.claimed < Rank::Admin {
         return Err(RuleError::Forbidden);
     }
     if targets.is_empty() {
         return Err(RuleError::EmptyBatch);
     }
-    check_not_super(site, targets)?;
+    check_not_super(community, targets)?;
     check_cid(keyring_cid)?;
-    let mut s = site.clone();
+    let mut s = community.clone();
     s.key_epoch += 1;
     s.keyring_cid = keyring_cid.into();
     s.keyring_sha256 = keyring_sha256;
@@ -386,45 +394,45 @@ pub fn apply_revoke_site(
 
 // ---- super admins: at most 2, never remove self, transfer steps the author down to plain admin ----
 
-pub fn apply_super_admin_add(site: &Site, actor: &Actor, target: &AccountId, now_ms: u64) -> Result<Site, RuleError> {
-    check_site_claim(site, actor)?;
+pub fn apply_super_admin_add(community: &Community, actor: &Actor, target: &AccountId, now_ms: u64) -> Result<Community, RuleError> {
+    check_community_claim(community, actor)?;
     allow(actor, Action::SuperAdminAdd, None)?;
-    if site.is_super(target) {
+    if community.is_super(target) {
         return Err(RuleError::AlreadySuperAdmin);
     }
-    let mut s = site.clone();
+    let mut s = community.clone();
     *s.super_admins.iter_mut().find(|x| x.is_none()).ok_or(RuleError::SuperAdminsFull)? = Some(*target);
     s.updated_at_ms = now_ms;
     Ok(s)
 }
 
 /// The other super admin loses the slot and stays an admin (its `Member` is not written).
-pub fn apply_super_admin_remove(site: &Site, actor: &Actor, target: &AccountId, now_ms: u64) -> Result<Site, RuleError> {
-    check_site_claim(site, actor)?;
+pub fn apply_super_admin_remove(community: &Community, actor: &Actor, target: &AccountId, now_ms: u64) -> Result<Community, RuleError> {
+    check_community_claim(community, actor)?;
     if *target == actor.account {
         return Err(RuleError::SelfTarget);
     }
-    if !site.is_super(target) {
+    if !community.is_super(target) {
         return Err(RuleError::NotSuperAdmin);
     }
     allow(actor, Action::SuperAdminRemove, Some(Rank::SuperAdmin))?;
-    let mut s = site.clone();
+    let mut s = community.clone();
     s.super_admins.iter_mut().filter(|x| **x == Some(*target)).for_each(|x| *x = None);
     s.updated_at_ms = now_ms;
     Ok(s)
 }
 
 /// `to` takes the signer's slot. The signer stays an admin (its `Member` is not written).
-pub fn apply_super_admin_transfer(site: &Site, actor: &Actor, to: &AccountId, now_ms: u64) -> Result<Site, RuleError> {
-    check_site_claim(site, actor)?;
+pub fn apply_super_admin_transfer(community: &Community, actor: &Actor, to: &AccountId, now_ms: u64) -> Result<Community, RuleError> {
+    check_community_claim(community, actor)?;
     if *to == actor.account {
         return Err(RuleError::SelfTarget);
     }
     allow(actor, Action::SuperAdminTransfer, None)?;
-    if site.is_super(to) {
+    if community.is_super(to) {
         return Err(RuleError::AlreadySuperAdmin);
     }
-    let mut s = site.clone();
+    let mut s = community.clone();
     s.super_admins.iter_mut().filter(|x| **x == Some(actor.account)).for_each(|x| *x = Some(*to));
     s.updated_at_ms = now_ms;
     Ok(s)
@@ -441,7 +449,7 @@ pub fn apply_super_admin_promote(target: &Member, actor: &Actor, now_ms: u64) ->
     Ok(m)
 }
 
-// ---- pointers: profile (per member), details, places, keyring (per site) ----
+// ---- pointers: profile (per member), details, places, keyring (per community) ----
 
 /// A new profile version may be at most this far above the stored one. A member may edit many times between
 /// admin batches, and an admin cannot lock a member out with `u64::MAX`.
@@ -477,18 +485,18 @@ pub fn apply_set_profile(
     Ok(m)
 }
 
-fn set_site_pointer(
-    site: &Site,
+fn set_community_pointer(
+    community: &Community,
     actor: &Actor,
     cid: &str,
     sha256: [u8; 32],
     now_ms: u64,
-    field: fn(&mut Site) -> (&mut String, &mut [u8; 32]),
-) -> Result<Site, RuleError> {
-    check_site_claim(site, actor)?;
-    allow(actor, Action::SetSite, None)?;
+    field: fn(&mut Community) -> (&mut String, &mut [u8; 32]),
+) -> Result<Community, RuleError> {
+    check_community_claim(community, actor)?;
+    allow(actor, Action::SetCommunity, None)?;
     check_cid(cid)?;
-    let mut s = site.clone();
+    let mut s = community.clone();
     let (c, h) = field(&mut s);
     *c = cid.into();
     *h = sha256;
@@ -496,15 +504,15 @@ fn set_site_pointer(
     Ok(s)
 }
 
-pub fn apply_set_details(site: &Site, actor: &Actor, cid: &str, sha256: [u8; 32], now_ms: u64) -> Result<Site, RuleError> {
-    set_site_pointer(site, actor, cid, sha256, now_ms, |s| (&mut s.details_cid, &mut s.details_sha256))
+pub fn apply_set_details(community: &Community, actor: &Actor, cid: &str, sha256: [u8; 32], now_ms: u64) -> Result<Community, RuleError> {
+    set_community_pointer(community, actor, cid, sha256, now_ms, |s| (&mut s.details_cid, &mut s.details_sha256))
 }
 
-pub fn apply_set_places(site: &Site, actor: &Actor, cid: &str, sha256: [u8; 32], now_ms: u64) -> Result<Site, RuleError> {
-    set_site_pointer(site, actor, cid, sha256, now_ms, |s| (&mut s.places_cid, &mut s.places_sha256))
+pub fn apply_set_places(community: &Community, actor: &Actor, cid: &str, sha256: [u8; 32], now_ms: u64) -> Result<Community, RuleError> {
+    set_community_pointer(community, actor, cid, sha256, now_ms, |s| (&mut s.places_cid, &mut s.places_sha256))
 }
 
 /// Replaces the keyring pointer only; `key_epoch` moves with `revoke_batch`.
-pub fn apply_set_keyring(site: &Site, actor: &Actor, cid: &str, sha256: [u8; 32], now_ms: u64) -> Result<Site, RuleError> {
-    set_site_pointer(site, actor, cid, sha256, now_ms, |s| (&mut s.keyring_cid, &mut s.keyring_sha256))
+pub fn apply_set_keyring(community: &Community, actor: &Actor, cid: &str, sha256: [u8; 32], now_ms: u64) -> Result<Community, RuleError> {
+    set_community_pointer(community, actor, cid, sha256, now_ms, |s| (&mut s.keyring_cid, &mut s.keyring_sha256))
 }

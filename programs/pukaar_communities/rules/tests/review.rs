@@ -1,5 +1,5 @@
 //! Security review findings (F1, F2). Each test shows the attack and proves the fix.
-use pukaar_sites_rules::*;
+use pukaar_communities_rules::*;
 
 const NOW: u64 = 1_000_000;
 
@@ -11,11 +11,11 @@ fn h(n: u8) -> [u8; 32] {
     [n; 32]
 }
 
-fn site() -> Site {
-    let a = CreateSite {
+fn community() -> Community {
+    let a = CreateCommunity {
         creator: acct(1),
         salt: h(9),
-        site_id: seed::site_id(&acct(1), &h(9)),
+        community_id: seed::community_id(&acct(1), &h(9)),
         pukaar_key: h(0xA1),
         details_cid: "d1".into(),
         details_sha256: h(1),
@@ -30,9 +30,9 @@ fn site() -> Site {
     apply_create(&a, NOW).unwrap().0
 }
 
-fn item(n: u8, site_id: &[u8; 32], nonce: u64, version: u64, role: Role) -> ApproveItem {
+fn item(n: u8, community_id: &[u8; 32], nonce: u64, version: u64, role: Role) -> ApproveItem {
     let b = JoinBody {
-        site_id: *site_id,
+        community_id: *community_id,
         user_account: acct(n),
         user_schnorr_pk: [n; 32],
         pukaar_ed_pk: [n + 100; 32],
@@ -46,8 +46,8 @@ fn item(n: u8, site_id: &[u8; 32], nonce: u64, version: u64, role: Role) -> Appr
 /// F1: an admin cannot set a huge profile version or a huge join nonce to lock a member out.
 #[test]
 fn an_admin_cannot_lock_a_member_out_with_a_huge_profile_version() {
-    let s = site();
-    let sid = s.site_id;
+    let s = community();
+    let sid = s.community_id;
     let sup = Actor { account: acct(1), claimed: Rank::SuperAdmin };
     let d = Actor { account: acct(2), claimed: Rank::Admin };
     let resident = apply_approve(None, &item(5, &sid, 1, 1, Role::Resident), &sid, &sup, NOW).unwrap();
@@ -71,11 +71,11 @@ fn an_admin_cannot_lock_a_member_out_with_a_huge_profile_version() {
 /// F2: `anchor` ties `signer_pk` to `Member.pukaar_key`, so a junk record is refused.
 #[test]
 fn an_anchor_signer_key_must_be_the_key_of_the_member() {
-    let s = site();
-    let sid = s.site_id;
+    let s = community();
+    let sid = s.community_id;
     let sup = Actor { account: acct(1), claimed: Rank::SuperAdmin };
     let resident = apply_approve(None, &item(5, &sid, 1, 1, Role::Resident), &sid, &sup, NOW).unwrap();
-    let mut rec = CheckpointRecord { site_id: sid, heads_root: h(30), n_events: 999, signer_pk: h(77), sig_r: h(0), sig_s: h(0) };
+    let mut rec = CheckpointRecord { community_id: sid, heads_root: h(30), n_events: 999, signer_pk: h(77), sig_r: h(0), sig_s: h(0) };
     assert_ne!(rec.signer_pk, resident.pukaar_key);
     assert_eq!(check_anchor_signer(&resident, &rec, &acct(5), NOW), Err(RuleError::SignerKey));
     rec.signer_pk = resident.pukaar_key;

@@ -10,18 +10,18 @@ use crate::queue::tests::{acct, joiner, joiner_with, key, pk, World, PROGRAM, T0
 use crate::reducer::Config;
 use crate::rpc::{refresh, Chain, SharedChain};
 use crate::sync::Wire;
-use pukaar_sites_rules::MemberStatus;
-use pukaar_sites_rules::{check_join_request, Role};
+use pukaar_communities_rules::MemberStatus;
+use pukaar_communities_rules::{check_join_request, Role};
 
 const NOW: u64 = T0;
 
-/// The node of member `n` on the site of the world, with the chain read.
+/// The node of member `n` on the community of the world, with the chain read.
 fn node(w: &World, n: u8) -> Node {
     for u in [2, 3, 4] {
         w.chain.lock().unwrap().track(acct(u));
     }
     refresh(&w.chain, &*w.rpc);
-    let mut nd = Node::join(key(n), w.site_id());
+    let mut nd = Node::join(key(n), w.community_id());
     nd.attach_chain(w.chain.clone());
     nd.attach_fetched(w.fetched.clone());
     nd.config = Config {
@@ -70,7 +70,7 @@ fn a_role_change_is_held_until_send_batch() {
     assert!(grant(&n, &mut q, "zz", "steward", "x", NOW).is_err());
     // A newer choice for the same person replaces the held one.
     let id2 = grant(&n, &mut q, &hexk(2), "admin", "Ravi", NOW).unwrap();
-    let held: Vec<u64> = q.held(&w.site_id()).map(|e| e.id).collect();
+    let held: Vec<u64> = q.held(&w.community_id()).map(|e| e.id).collect();
     assert_eq!(held, vec![id2]);
     // Nothing was sent. The signed name of the new staff member (O5) is the only entry that is not held,
     // and the second choice replaced the first.
@@ -124,7 +124,7 @@ fn only_an_admin_may_grant_and_the_rules_are_checked_first() {
 fn an_approval_needs_the_request_and_the_profile() {
     let w = World::new();
     let n = node(&w, 1);
-    let site = w.site_id();
+    let community = w.community_id();
     let mut q = locked(&w);
     assert!(grant(&n, &mut q, &hexk(4), "resident", "", NOW)
         .unwrap_err()
@@ -132,11 +132,11 @@ fn an_approval_needs_the_request_and_the_profile() {
     let req = crate::joinreq::build(
         &key(4),
         &crate::lezkey::derive_lez_secret(&[4; 32]),
-        site,
+        community,
         NOW,
         NOW + REQUEST_VALID_MS,
     );
-    assert!(q.keep_request(&site, &req, NOW));
+    assert!(q.keep_request(&community, &req, NOW));
     assert!(grant(&n, &mut q, &hexk(4), "resident", "", NOW)
         .unwrap_err()
         .contains("profile has not arrived"));
@@ -165,7 +165,7 @@ fn an_approval_needs_the_request_and_the_profile() {
     assert_eq!(pending_rows(&n, &q, NOW)[0]["queued"], true);
     // A double click replaces, it does not stack.
     grant(&n, &mut q, &hexk(4), "resident", "", NOW).unwrap();
-    assert_eq!(q.held(&site).count(), 1);
+    assert_eq!(q.held(&community).count(), 1);
     // Each row says when the request stops being valid, and the time left.
     let row = &pending_rows(&n, &q, NOW + 3_600_000)[0];
     assert_eq!(
@@ -231,11 +231,11 @@ fn my_identity_says_requested_then_expired_then_requested_again() {
 fn an_approval_waits_for_the_profile_bytes_and_queues_nothing_before() {
     let w = World::new();
     let n = node(&w, 1);
-    let site = w.site_id();
+    let community = w.community_id();
     // The announce is here, the file is not (Delivery brought only the pointer).
     let req = joiner_with(&w, 4, 0, false);
     let mut q = locked(&w);
-    assert!(q.keep_request(&site, &req.request, NOW));
+    assert!(q.keep_request(&community, &req.request, NOW));
     assert_eq!(
         grant(&n, &mut q, &hexk(4), "resident", "", NOW).unwrap_err(),
         "This person's profile has not arrived yet. Try again in a minute."
@@ -256,20 +256,20 @@ fn an_approval_waits_for_the_profile_bytes_and_queues_nothing_before() {
     };
     assert!(n.on_profile_blob(announce, file));
     grant(&n, &mut q, &hexk(4), "resident", "", NOW).unwrap();
-    assert_eq!(q.held(&site).count(), 1);
+    assert_eq!(q.held(&community).count(), 1);
 }
 
 #[test]
 fn a_join_and_an_inline_profile_reach_an_admin_who_approves_with_no_download() {
-    use pukaar_sites_rules::Instruction;
+    use pukaar_communities_rules::Instruction;
     let w = World::new();
     let n = node(&w, 1);
-    let site = w.site_id();
+    let community = w.community_id();
     // The joiner (key 4) sends a signed request and its profile file. Its Storage CID is in no store.
     let request = joinreq::build(
         &key(4),
         &derive_lez_secret(&[4; 32]),
-        site,
+        community,
         NOW,
         NOW + REQUEST_VALID_MS,
     )
@@ -280,11 +280,11 @@ fn a_join_and_an_inline_profile_reach_an_admin_who_approves_with_no_download() {
         experience: "10 years".into(),
         ..Default::default()
     };
-    let file = profile::build(&key(4), &site, &acct(4), 1, 1, &body, None, &[pk(1)]).unwrap();
+    let file = profile::build(&key(4), &community, &acct(4), 1, 1, &body, None, &[pk(1)]).unwrap();
     let bytes = profile::to_bytes(&file);
     let announce = Announce::sign(
         &key(4),
-        site,
+        community,
         1,
         "zNotInAnyStore",
         crate::event::sha256(&bytes),
@@ -302,7 +302,7 @@ fn a_join_and_an_inline_profile_reach_an_admin_who_approves_with_no_download() {
         match Wire::decode(m) {
             Some(Wire::JoinReq(r)) => {
                 n.on_join_req(&r);
-                assert!(locked(&w).keep_request(&site, &r, NOW));
+                assert!(locked(&w).keep_request(&community, &r, NOW));
             }
             Some(Wire::ProfileBlob { announce, file }) => {
                 assert!(n.on_profile_blob(announce, file))
@@ -333,7 +333,7 @@ fn a_join_and_an_inline_profile_reach_an_admin_who_approves_with_no_download() {
         panic!()
     };
     let p = items[0].profile.clone().unwrap();
-    // The file in Storage has the site wrap and the joiner opens it with the new keyring.
+    // The file in Storage has the community wrap and the joiner opens it with the new keyring.
     let ring = profile::keyring_from_bytes(&e.blobs[0].bytes).unwrap();
     let keys = profile::open_keyring(&ring, &key(4)).unwrap();
     let out = profile::from_bytes(&w.store.get(&p.cid)).unwrap();
@@ -430,9 +430,9 @@ fn super_admin_changes_are_checked_against_the_rules() {
         .unwrap_err()
         .starts_with("not allowed"));
     // With two super admins on the chain, a third is refused.
-    let mut s = w.site.clone();
+    let mut s = w.community.clone();
     s.super_admins[1] = Some(acct(2));
-    w.put_site(&s);
+    w.put_community(&s);
     let n = node(&w, 1);
     refresh(&w.chain, &*w.rpc);
     assert!(super_admin(&n, &mut q, &hexk(3), SuperKind::Add, NOW)
@@ -588,13 +588,22 @@ fn send_batch_takes_the_held_writes_and_the_member_refreshes() {
         display_name: "Ravi".into(),
         ..Default::default()
     };
-    let file =
-        profile::build(&key(2), &w.site_id(), &acct(2), 2, 1, &body, None, &[pk(1)]).unwrap();
+    let file = profile::build(
+        &key(2),
+        &w.community_id(),
+        &acct(2),
+        2,
+        1,
+        &body,
+        None,
+        &[pk(1)],
+    )
+    .unwrap();
     let bytes = profile::to_bytes(&file);
     let cid = w.store.put(&bytes);
     assert!(w.fetched.lock().unwrap().note_announce(Announce::sign(
         &key(2),
-        w.site_id(),
+        w.community_id(),
         2,
         &cid,
         crate::event::sha256(&bytes)
@@ -724,12 +733,16 @@ fn a_join_request_is_signed_twice_and_kept() {
     assert_eq!(req.len(), 290);
     let (body, _) = crate::joinreq::parse(&req).unwrap();
     assert_eq!(
-        (body.user_account, body.pukaar_ed_pk, body.site_id),
-        (acct(4), pk(4), w.site_id())
+        (body.user_account, body.pukaar_ed_pk, body.community_id),
+        (acct(4), pk(4), w.community_id())
     );
-    assert!(
-        check_join_request(req.as_slice().try_into().unwrap(), &w.site_id(), None, NOW).is_ok()
-    );
+    assert!(check_join_request(
+        req.as_slice().try_into().unwrap(),
+        &w.community_id(),
+        None,
+        NOW
+    )
+    .is_ok());
     assert_eq!(q.mine.as_deref(), Some(&req[..]));
     assert!(
         matches!(&q.entries.iter().find(|e| e.id == id).unwrap().intent, Intent::Publish { name, version: 1, .. } if name.is_empty())
@@ -740,11 +753,11 @@ fn a_join_request_is_signed_twice_and_kept() {
 }
 
 #[test]
-fn a_new_site_has_its_files_and_the_first_profile_behind_it() {
+fn a_new_community_has_its_files_and_the_first_profile_behind_it() {
     let w = World::new();
     let g = writes::genesis(r#"{"Genesis":{"name":"Dhun","admin_name":"Asha","categories":["water"],"locations":[{"code":"W-01","label":"Tap","group":"Water"}],"sla_ack_h":24,"sla_fix_h":72,"max_open_per_author":5}}"#).unwrap();
-    let ns = new_site(&key(1), &g).unwrap();
-    assert_eq!(ns.site_id, seed::site_id(&acct(1), &ns.salt));
+    let ns = new_community(&key(1), &g).unwrap();
+    assert_eq!(ns.community_id, seed::community_id(&acct(1), &ns.salt));
     assert_eq!(
         Details::from_bytes(&ns.blobs[0].bytes).unwrap().name,
         "Dhun"
@@ -757,18 +770,22 @@ fn a_new_site_has_its_files_and_the_first_profile_behind_it() {
         Places::from_bytes(&ns.blobs[1].bytes).unwrap().places.len(),
         1
     );
-    // The creator opens the first keyring and holds the site key of epoch 1.
+    // The creator opens the first keyring and holds the community key of epoch 1.
     let ring = profile::keyring_from_bytes(&ns.blobs[2].bytes).unwrap();
     assert_eq!(profile::open_keyring(&ring, &key(1)).unwrap().len(), 1);
     assert_eq!(profile::entries(&ring).unwrap(), vec![(acct(1), pk(1))]);
-    let n = Node::join(key(1), ns.site_id);
-    let site_id = ns.site_id;
-    let id = create_site(&n, &mut locked(&w), ns, "Asha", NOW);
+    let n = Node::join(key(1), ns.community_id);
+    let community_id = ns.community_id;
+    let id = create_community(&n, &mut locked(&w), ns, "Asha", NOW);
     let q = locked(&w);
-    let mine: Vec<_> = q.entries.iter().filter(|e| e.site == site_id).collect();
+    let mine: Vec<_> = q
+        .entries
+        .iter()
+        .filter(|e| e.community == community_id)
+        .collect();
     assert_eq!(
         (mine[0].id, mine[0].intent.name(), mine[0].blobs.len()),
-        (id, "create_site", 3)
+        (id, "create_community", 3)
     );
     assert_eq!(
         (mine[1].intent.name(), mine[1].state),
@@ -827,7 +844,7 @@ fn status_has_the_shape_of_chain_status() {
 fn removed(w: &World, n: u8) -> Member {
     let mut m = w.member(n, Role::Admin);
     m.status = MemberStatus::Removed;
-    m.revoked = Some(pukaar_sites_rules::Revocation {
+    m.revoked = Some(pukaar_communities_rules::Revocation {
         by: acct(1),
         at_ms: 5_000,
         reason_sha256: [8; 32],
@@ -855,7 +872,7 @@ fn removed_keys(c: &SharedChain) -> Vec<Value> {
 fn a_removed_member_stays_in_the_removed_list_after_the_keyring_rotates() {
     let w = World::new();
     w.put_member(&removed(&w, 2));
-    let c = Chain::shared(PROGRAM, w.site_id(), acct(1));
+    let c = Chain::shared(PROGRAM, w.community_id(), acct(1));
     c.lock().unwrap().persist_in(&w.dir);
     rotate_keyring(&w, &c, &[1, 2]);
     assert_eq!(removed_keys(&c), vec![json!(hexk(2))]);
@@ -867,7 +884,7 @@ fn a_removed_member_stays_in_the_removed_list_after_the_keyring_rotates() {
         "left out of the keyring, still listed"
     );
     // A restart: the accounts come back from the file, with no keyring of the old epoch.
-    let again = Chain::shared(PROGRAM, w.site_id(), acct(1));
+    let again = Chain::shared(PROGRAM, w.community_id(), acct(1));
     again.lock().unwrap().persist_in(&w.dir);
     rotate_keyring(&w, &again, &[1]);
     assert_eq!(
@@ -892,8 +909,8 @@ fn the_queue_brings_back_a_removed_member_that_no_keyring_lists() {
         St::Done,
         vec![],
     );
-    let c = Chain::shared(PROGRAM, w.site_id(), acct(1));
-    let mut n = Node::join(key(1), w.site_id());
+    let c = Chain::shared(PROGRAM, w.community_id(), acct(1));
+    let mut n = Node::join(key(1), w.community_id());
     n.attach_chain(c.clone());
     rotate_keyring(&w, &c, &[1]);
     assert!(removed_keys(&c).is_empty(), "nothing knows member 2 yet");
@@ -908,17 +925,17 @@ fn a_removed_member_gets_a_reason_and_no_storage_error() {
     w.put_member(&removed(&w, 2));
     // Epoch 2 of the keyring leaves member 2 out.
     let ring = profile::rotate(
-        &w.site_id(),
+        &w.community_id(),
         &mut std::collections::BTreeMap::from([(1, [9; 32])]),
         &[(acct(1), pk(1))],
     )
     .unwrap();
     let bytes = profile::keyring_to_bytes(&ring);
-    let mut s = w.site.clone();
+    let mut s = w.community.clone();
     (s.key_epoch, s.keyring_cid, s.keyring_sha256) =
         (2, w.store.put(&bytes), crate::event::sha256(&bytes));
-    w.put_site(&s);
-    let c = Chain::shared(PROGRAM, w.site_id(), acct(2));
+    w.put_community(&s);
+    let c = Chain::shared(PROGRAM, w.community_id(), acct(2));
     refresh(&c, &*w.rpc);
     let fx = crate::fetch::Fetched::shared();
     crate::fetch::fetch_cycle(&*w.store, &c, &fx, &key(2));
@@ -926,14 +943,14 @@ fn a_removed_member_gets_a_reason_and_no_storage_error() {
         fx.lock().unwrap().status_json()["error"].is_null(),
         "not in the keyring is not a storage fault"
     );
-    let mut n = Node::join(key(2), w.site_id());
+    let mut n = Node::join(key(2), w.community_id());
     n.attach_chain(c);
     let v = status(&n, &locked(&w), NOW);
     assert!(v["reason"].as_str().unwrap().contains("role was removed"));
     // A member with a role has no reason.
     w.put_member(&w.member(3, Role::Resident));
-    let mut ok = Node::join(key(3), w.site_id());
-    let c3 = Chain::shared(PROGRAM, w.site_id(), acct(3));
+    let mut ok = Node::join(key(3), w.community_id());
+    let c3 = Chain::shared(PROGRAM, w.community_id(), acct(3));
     refresh(&c3, &*w.rpc);
     ok.attach_chain(c3);
     assert!(status(&ok, &locked(&w), NOW)["reason"].is_null());
@@ -962,7 +979,7 @@ fn request_of(n: u8, w: &World, nonce: u64) -> Vec<u8> {
     joinreq::build(
         &key(n),
         &derive_lez_secret(&[n; 32]),
-        w.site_id(),
+        w.community_id(),
         nonce,
         NOW + REQUEST_VALID_MS,
     )
@@ -971,7 +988,7 @@ fn request_of(n: u8, w: &World, nonce: u64) -> Vec<u8> {
 
 fn decline_of(wire: &[u8]) -> (Key, Key, Key, Vec<u8>) {
     let Some(Wire::JoinDecline {
-        site,
+        community,
         request_id,
         admin,
         sig,
@@ -979,17 +996,17 @@ fn decline_of(wire: &[u8]) -> (Key, Key, Key, Vec<u8>) {
     else {
         panic!("not a decline")
     };
-    (site, request_id, admin, sig)
+    (community, request_id, admin, sig)
 }
 
 #[test]
 fn reject_hides_a_request_for_good_and_a_new_one_shows_again() {
     let w = World::new();
     let admin = node(&w, 1);
-    let site = w.site_id();
+    let community = w.community_id();
     let mut q = locked(&w);
     let req = request_of(4, &w, NOW);
-    assert!(q.keep_request(&site, &req, NOW));
+    assert!(q.keep_request(&community, &req, NOW));
     assert_eq!(pending_rows(&admin, &q, NOW).len(), 1);
     // Reject writes nothing to the chain and queues nothing.
     reject(&admin, &mut q, &hexk(4), NOW).unwrap();
@@ -1002,15 +1019,15 @@ fn reject_hides_a_request_for_good_and_a_new_one_shows_again() {
         .unwrap_err()
         .contains("no join request"));
     // Delivery brings the same request again, and an older one: both stay hidden.
-    assert!(!q.keep_request(&site, &req, NOW));
-    assert!(!q.keep_request(&site, &request_of(4, &w, NOW - 5), NOW));
+    assert!(!q.keep_request(&community, &req, NOW));
+    assert!(!q.keep_request(&community, &request_of(4, &w, NOW - 5), NOW));
     // A restart keeps it hidden.
     let again = Queue::load(&w.dir);
     assert!(pending_rows(&admin, &again, NOW).is_empty());
     let mut again = again;
-    assert!(!again.keep_request(&site, &req, NOW));
+    assert!(!again.keep_request(&community, &req, NOW));
     // A new request of the same key (a new nonce) shows, and only it.
-    assert!(again.keep_request(&site, &request_of(4, &w, NOW + 1), NOW));
+    assert!(again.keep_request(&community, &request_of(4, &w, NOW + 1), NOW));
     assert_eq!(pending_rows(&admin, &again, NOW).len(), 1);
     // Only an admin may reject.
     w.put_member(&w.member(3, Role::Resident));
@@ -1026,7 +1043,7 @@ fn reject_hides_a_request_for_good_and_a_new_one_shows_again() {
         profile: None,
     };
     again.push(
-        site,
+        community,
         Intent::Approve {
             roster_len: 0,
             items: vec![item],
@@ -1045,15 +1062,15 @@ fn the_joiner_hears_the_decline_and_can_send_again_also_with_no_admin_online() {
     let w = World::new();
     let admin = node(&w, 1);
     let joiner = node(&w, 4);
-    let site = w.site_id();
+    let community = w.community_id();
     let mut aq = locked(&w);
     let mut jq = Queue::load(&w.dir.join("joiner"));
     let (req, _) = join(&joiner, &mut jq, NOW);
     assert!(request_waits(&joiner, &jq));
-    assert!(aq.keep_request(&site, &req, NOW));
+    assert!(aq.keep_request(&community, &req, NOW));
     let wire = reject(&admin, &mut aq, &hexk(4), NOW).unwrap();
     let (s, id, a, sig) = decline_of(&wire);
-    assert_eq!((s, a, id), (site, pk(1), jq.mine_id().unwrap()));
+    assert_eq!((s, a, id), (community, pk(1), jq.mine_id().unwrap()));
     // The joiner takes it once. A replay finds no request that it sent.
     assert!(on_decline(&joiner, &mut jq, &s, &id, &a, &sig));
     assert!((jq.mine.is_none(), jq.declined) == (true, true) && !request_waits(&joiner, &jq));
@@ -1069,7 +1086,7 @@ fn the_joiner_hears_the_decline_and_can_send_again_also_with_no_admin_online() {
         .iter()
         .any(|e| e.id == id2 && matches!(e.intent, Intent::Publish { .. })));
     assert!(
-        aq.keep_request(&site, &req2, NOW),
+        aq.keep_request(&community, &req2, NOW),
         "the admin sees the new request"
     );
     assert_eq!(pending_rows(&admin, &aq, NOW).len(), 1);
@@ -1077,8 +1094,8 @@ fn the_joiner_hears_the_decline_and_can_send_again_also_with_no_admin_online() {
     let (req3, _) = join_again(&joiner, &mut jq, NOW + 20).unwrap();
     assert!(req3 != req2 && jq.mine.as_deref() == Some(&req3[..]));
     // The old request is still valid on the admin side, and the newest one wins there.
-    assert!(aq.keep_request(&site, &req3, NOW));
-    assert!(!aq.keep_request(&site, &req2, NOW));
+    assert!(aq.keep_request(&community, &req3, NOW));
+    assert!(!aq.keep_request(&community, &req2, NOW));
     assert_eq!(pending_rows(&admin, &aq, NOW).len(), 1);
     // A member with a role cannot use it.
     assert!(join_again(&admin, &mut jq, NOW)
@@ -1096,36 +1113,36 @@ fn a_forged_or_unsolicited_decline_is_ignored() {
     let mut jq = Queue::load(&w.dir.join("joiner"));
     let (req, _) = join(&joiner, &mut jq, NOW);
     let id = jq.mine_id().unwrap();
-    let site = w.site_id();
-    let good = joinreq::sign_decline(&key(1), &site, &id);
+    let community = w.community_id();
+    let good = joinreq::sign_decline(&key(1), &community, &id);
     let mut flipped = good.clone();
     flipped[5] ^= 1;
     let others = request_id(&request_of(5, &w, NOW).try_into().unwrap());
     let cases: Vec<(&str, Key, Key, Key, Vec<u8>)> = vec![
-        ("bad signature", site, id, pk(1), flipped),
+        ("bad signature", community, id, pk(1), flipped),
         (
             "signed by a stranger",
-            site,
+            community,
             id,
             pk(5),
-            joinreq::sign_decline(&key(5), &site, &id),
+            joinreq::sign_decline(&key(5), &community, &id),
         ),
         (
             "signed by a resident",
-            site,
+            community,
             id,
             pk(3),
-            joinreq::sign_decline(&key(3), &site, &id),
+            joinreq::sign_decline(&key(3), &community, &id),
         ),
         (
             "a request that we did not send",
-            site,
+            community,
             others,
             pk(1),
-            joinreq::sign_decline(&key(1), &site, &others),
+            joinreq::sign_decline(&key(1), &community, &others),
         ),
         (
-            "another site",
+            "another community",
             [9; 32],
             id,
             pk(1),
@@ -1133,12 +1150,12 @@ fn a_forged_or_unsolicited_decline_is_ignored() {
         ),
         (
             "signature of another request",
-            site,
+            community,
             id,
             pk(1),
-            joinreq::sign_decline(&key(1), &site, &others),
+            joinreq::sign_decline(&key(1), &community, &others),
         ),
-        ("short signature", site, id, pk(1), good[..63].to_vec()),
+        ("short signature", community, id, pk(1), good[..63].to_vec()),
     ];
     for (what, s, i, a, sig) in cases {
         assert!(!on_decline(&joiner, &mut jq, &s, &i, &a, &sig), "{what}");
@@ -1146,7 +1163,7 @@ fn a_forged_or_unsolicited_decline_is_ignored() {
     }
     assert!(Wire::decode(
         &Wire::JoinDecline {
-            site,
+            community,
             request_id: id,
             admin: pk(1),
             sig: good[..63].to_vec()
@@ -1155,7 +1172,7 @@ fn a_forged_or_unsolicited_decline_is_ignored() {
     )
     .is_none());
     // The real one works, so the checks above were not too strict.
-    assert!(on_decline(&joiner, &mut jq, &site, &id, &pk(1), &good));
+    assert!(on_decline(&joiner, &mut jq, &community, &id, &pk(1), &good));
     // An admin cannot decline a request that is not stored or already spent.
     assert!(reject(&admin, &mut aq, &hexk(4), NOW).is_err());
     let _ = req;
@@ -1164,7 +1181,7 @@ fn a_forged_or_unsolicited_decline_is_ignored() {
 #[test]
 fn a_spent_request_does_not_show_as_waiting_and_cannot_be_approved() {
     let w = World::new();
-    let site = w.site_id();
+    let community = w.community_id();
     // Member 2 was approved with this request, then removed: the chain keeps its nonce.
     let req = request_of(2, &w, NOW);
     let mut m = removed(&w, 2);
@@ -1173,7 +1190,7 @@ fn a_spent_request_does_not_show_as_waiting_and_cannot_be_approved() {
     let admin = node(&w, 1);
     let _ = joiner(&w, 2, 0);
     let mut q = locked(&w);
-    assert!(q.keep_request(&site, &req, NOW));
+    assert!(q.keep_request(&community, &req, NOW));
     assert!(
         pending_rows(&admin, &q, NOW).is_empty(),
         "the chain used this request"
@@ -1183,7 +1200,7 @@ fn a_spent_request_does_not_show_as_waiting_and_cannot_be_approved() {
         .contains("no new join request"));
     assert!(q.entries.is_empty());
     // Their new request has a higher nonce: it shows and can be approved.
-    assert!(q.keep_request(&site, &request_of(2, &w, NOW + 1), NOW));
+    assert!(q.keep_request(&community, &request_of(2, &w, NOW + 1), NOW));
     assert_eq!(pending_rows(&admin, &q, NOW).len(), 1);
 }
 
@@ -1211,7 +1228,7 @@ fn the_new_wire_message_is_appended_and_old_ones_keep_their_bytes() {
         7
     );
     let d = Wire::JoinDecline {
-        site: [1; 32],
+        community: [1; 32],
         request_id: [2; 32],
         admin: [3; 32],
         sig: vec![4; 64],
@@ -1226,7 +1243,7 @@ fn the_new_wire_message_is_appended_and_old_ones_keep_their_bytes() {
 use crate::event::sha256;
 use crate::fetch::fetch_cycle;
 use crate::queue::tests::{decode, CLOCK_NOW};
-use pukaar_sites_rules::Instruction;
+use pukaar_communities_rules::Instruction;
 
 /// Member `n` with `role`, whose chain pointer is a profile file signed by user `signer`.
 fn pointed(w: &World, n: u8, role: Role, signer: u8, name: &str, version: u64) {
@@ -1250,7 +1267,7 @@ fn pointed_with(
 ) {
     let file = profile::build(
         &key(signer),
-        &w.site_id(),
+        &w.community_id(),
         &acct(n),
         version,
         1,
@@ -1330,7 +1347,7 @@ fn the_own_announce_of_a_staff_member_is_not_used_or_refreshed() {
     pointed(&w, 3, Role::Steward, 3, "", 1);
     let n = node(&w, 1);
     for (who, cid) in [(2u8, "zAsha"), (3, "zBoss")] {
-        let a = Announce::sign(&key(who), w.site_id(), 5, cid, [9; 32]);
+        let a = Announce::sign(&key(who), w.community_id(), 5, cid, [9; 32]);
         assert!(w.fetched.lock().unwrap().note_announce(a));
     }
     let q = locked(&w);
@@ -1351,12 +1368,21 @@ fn the_own_announce_of_an_admin_is_read_and_refreshed() {
         bio: "new bio".into(),
         ..Default::default()
     };
-    let file =
-        profile::build(&key(4), &w.site_id(), &acct(4), 2, 1, &body, None, &[pk(1)]).unwrap();
+    let file = profile::build(
+        &key(4),
+        &w.community_id(),
+        &acct(4),
+        2,
+        1,
+        &body,
+        None,
+        &[pk(1)],
+    )
+    .unwrap();
     let bytes = profile::to_bytes(&file);
     let a = Announce::sign(
         &key(4),
-        w.site_id(),
+        w.community_id(),
         2,
         &w.store.put(&bytes),
         sha256(&bytes),
@@ -1508,7 +1534,7 @@ fn an_approval_as_staff_signs_the_name_with_the_admin_key() {
     assert_eq!(
         profile::open(&file, &key(4), &keys).unwrap().display_name,
         "Dr Rao",
-        "the joiner reads it with the site key"
+        "the joiner reads it with the community key"
     );
     assert_eq!((sha256(&w.store.get(&p.cid)), p.version), (p.sha, 1));
 }
@@ -1605,7 +1631,7 @@ fn an_active_member_queues_one_anchor_for_the_record_as_it_is() {
     assert!(anchor(&n, &mut q, &*w.rpc, &PROGRAM, NOW)
         .unwrap_err()
         .contains("being anchored already"));
-    assert_eq!(q.open(&w.site_id()).count(), 1);
+    assert_eq!(q.open(&w.community_id()).count(), 1);
 }
 
 #[test]
@@ -1613,8 +1639,8 @@ fn a_record_that_is_anchored_already_is_refused_before_anything_is_queued() {
     let w = World::new();
     let n = node_with_event(&w, 1);
     let cp = crate::checkpoint::checkpoint_now(&n.store, &n.key);
-    let rec = pukaar_sites_rules::CheckpointRecord {
-        site_id: w.site_id(),
+    let rec = pukaar_communities_rules::CheckpointRecord {
+        community_id: w.community_id(),
         heads_root: cp.heads_root,
         n_events: 1,
         signer_pk: pk(1),
@@ -1622,7 +1648,7 @@ fn a_record_that_is_anchored_already_is_refused_before_anything_is_queued() {
         sig_s: [0; 32],
     };
     w.rpc.put(
-        &crate::chain::checkpoint_pda(&PROGRAM, &w.site_id(), &cp.heads_root),
+        &crate::chain::checkpoint_pda(&PROGRAM, &w.community_id(), &cp.heads_root),
         &PROGRAM,
         rec.encode(),
     );
@@ -1660,13 +1686,13 @@ fn an_anchor_is_refused_without_a_role_without_events_and_without_a_chain_read()
 }
 
 #[test]
-fn the_anchor_that_this_device_saw_replaces_an_older_one_in_site_info() {
+fn the_anchor_that_this_device_saw_replaces_an_older_one_in_community_info() {
     let w = World::new();
     let n = node(&w, 1);
     let mut q = locked(&w);
     assert!(last_anchor(&n, &q, 0).is_none());
     q.last_anchor = Some(crate::queue::AnchorNote {
-        site: w.site_id(),
+        community: w.community_id(),
         heads_root: [3; 32],
         n_events: 12,
         block: 77,
@@ -1750,7 +1776,7 @@ fn a_member_page_has_the_profile_the_role_the_joining_time_and_the_pointer_state
     // A newer announce that the chain does not hold yet.
     assert!(w.fetched.lock().unwrap().note_announce(Announce::sign(
         &key(2),
-        w.site_id(),
+        w.community_id(),
         2,
         "zNew",
         [9; 32]
@@ -1837,10 +1863,10 @@ fn a_private_profile_shows_other_members_the_name_and_role_only() {
 
 // ---- backup pointer ----
 
-fn pointer(w: &World, cid: &str) -> pukaar_sites_rules::BackupPointer {
-    pukaar_sites_rules::BackupPointer {
+fn pointer(w: &World, cid: &str) -> pukaar_communities_rules::BackupPointer {
+    pukaar_communities_rules::BackupPointer {
         version: 1,
-        site_id: w.site_id(),
+        community_id: w.community_id(),
         user: acct(2),
         cid: cid.into(),
         sha256: [6; 32],
@@ -1875,28 +1901,29 @@ fn a_member_queues_a_backup_pointer_and_a_stranger_does_not() {
 #[test]
 fn a_restore_takes_the_cid_from_the_chain_and_a_typed_cid_only_as_a_fallback() {
     let w = World::new();
-    let at = crate::chain::backup_pda(&PROGRAM, &w.site_id(), &acct(2));
+    let at = crate::chain::backup_pda(&PROGRAM, &w.community_id(), &acct(2));
     // Nothing on the chain: the typed CID is used, and without one the error says what to do.
-    let typed = restore_source(&*w.rpc, &PROGRAM, &w.site_id(), &acct(2), " typedcid ").unwrap();
+    let typed =
+        restore_source(&*w.rpc, &PROGRAM, &w.community_id(), &acct(2), " typedcid ").unwrap();
     assert_eq!((typed.cid.as_str(), typed.sha), ("typedcid", None));
     assert!(
-        restore_source(&*w.rpc, &PROGRAM, &w.site_id(), &acct(2), "")
+        restore_source(&*w.rpc, &PROGRAM, &w.community_id(), &acct(2), "")
             .unwrap_err()
             .contains("no backup")
     );
     // The chain holds one: it wins over the typed CID, and its SHA-256 is kept.
     w.rpc.put(&at, &PROGRAM, pointer(&w, "chaincid").encode());
-    let src = restore_source(&*w.rpc, &PROGRAM, &w.site_id(), &acct(2), "typedcid").unwrap();
+    let src = restore_source(&*w.rpc, &PROGRAM, &w.community_id(), &acct(2), "typedcid").unwrap();
     assert_eq!((src.cid.as_str(), src.sha), ("chaincid", Some([6; 32])));
     // The chain cannot be read: the typed CID still works.
     assert_eq!(
-        restore_source(&Offline, &PROGRAM, &w.site_id(), &acct(2), "typedcid")
+        restore_source(&Offline, &PROGRAM, &w.community_id(), &acct(2), "typedcid")
             .unwrap()
             .cid,
         "typedcid"
     );
     assert!(
-        restore_source(&Offline, &PROGRAM, &w.site_id(), &acct(2), "")
+        restore_source(&Offline, &PROGRAM, &w.community_id(), &acct(2), "")
             .unwrap_err()
             .contains("Could not read the chain")
     );

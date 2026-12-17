@@ -4,17 +4,17 @@ use pukaar_logic::node::Node;
 use pukaar_logic::reducer::Rank;
 use std::collections::BTreeMap;
 
-/// The key that holds `rank` (the test site has one of the first two).
+/// The key that holds `rank` (the test community has one of the first two).
 fn roles_key(roles: &BTreeMap<Key, Rank>, rank: Rank) -> Key {
     *roles.iter().find(|(_, r)| **r == rank).unwrap().0
 }
 
-/// A node of the test site: its key, the chain roles of everyone, and the site setup.
+/// A node of the test community: its key, the chain roles of everyone, and the community setup.
 pub fn node(key: SigningKey, roles: &BTreeMap<Key, Rank>) -> Node {
-    equip(Node::join(key, crate::util::SITE), roles)
+    equip(Node::join(key, crate::util::COMMUNITY), roles)
 }
 
-/// Give a node the chain roles and the site setup (a loaded or restored node has none).
+/// Give a node the chain roles and the community setup (a loaded or restored node has none).
 pub fn equip(mut n: Node, roles: &BTreeMap<Key, Rank>) -> Node {
     let roles = roles.clone();
     n.roles = Box::new(move |k, _, _| roles.get(k).copied());
@@ -31,7 +31,7 @@ pub fn second_device(n: &Node, roles: &BTreeMap<Key, Rank>) -> Node {
 }
 
 /// Everyone shares one replica through `copy_all`, like a perfectly connected LAN.
-pub struct Site {
+pub struct Community {
     pub admin: Node,
     pub steward: Node,
     pub asha: Node,
@@ -47,8 +47,8 @@ pub fn copy_all(from: &Node, to: &mut Node) {
     }
 }
 
-impl Site {
-    pub fn new() -> Site {
+impl Community {
+    pub fn new() -> Community {
         let keys: Vec<SigningKey> = (0..5).map(|_| new_key()).collect();
         let ranks = [
             Rank::SuperAdmin,
@@ -64,14 +64,16 @@ impl Site {
             .collect();
         let mut nodes: Vec<Node> = keys.into_iter().map(|k| node(k, &roles)).collect();
         for n in &mut nodes {
-            n.names
-                .insert(roles_key(&roles, Rank::SuperAdmin), "Site admin".into());
+            n.names.insert(
+                roles_key(&roles, Rank::SuperAdmin),
+                "Community admin".into(),
+            );
             n.names
                 .insert(roles_key(&roles, Rank::Steward), "Facilities".into());
         }
         let mut it = nodes.into_iter();
         let mut next = || it.next().unwrap();
-        Site {
+        Community {
             admin: next(),
             steward: next(),
             asha: next(),
@@ -108,8 +110,8 @@ impl Site {
     }
 }
 
-/// The site's five nodes plus `extra` (say, a second device).
-pub fn with<'a>(s: &'a mut Site, extra: &'a mut Node) -> [&'a mut Node; 6] {
+/// The community's five nodes plus `extra` (say, a second device).
+pub fn with<'a>(s: &'a mut Community, extra: &'a mut Node) -> [&'a mut Node; 6] {
     let [a, b, c, d, e] = s.nodes();
     [a, b, c, d, e, extra]
 }

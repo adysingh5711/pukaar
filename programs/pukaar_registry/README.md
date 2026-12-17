@@ -1,4 +1,4 @@
-> **LEGACY. Do not use for Pukaar.** This program runs on a LEZ localnet only, and it is pinned to LEZ v0.1.2 (SPEL and `nssa`). The Pukaar app never calls it. The team did not migrate it to LEZ v0.4. The program that the app uses is `programs/pukaar_sites`.
+> **LEGACY. Do not use for Pukaar.** This program runs on a LEZ localnet only, and it is pinned to LEZ v0.1.2 (SPEL and `nssa`). The Pukaar app never calls it. The team did not migrate it to LEZ v0.4. The program that the app uses is `programs/pukaar_communities`.
 
 # Spel Framework Template
 

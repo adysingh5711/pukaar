@@ -1,4 +1,4 @@
-//! Meetings between members of one site: one organizer and one to `MAX_INVITEES` invitees (see 1-1-meet.md).
+//! Meetings between members of one community: one organizer and one to `MAX_INVITEES` invitees (see 1-1-meet.md).
 //!
 //! A meeting with one invitee is the 1:1 meeting of 1-1-meet.md. With more, the organizer sends one
 //! sealed proposal to each invitee, with the whole list. Each invitee answers on their own (accept or
@@ -7,9 +7,9 @@
 //! it is declined when all declined; the organizer can cancel at any time. An invitee who accepted can
 //! leave: only their own part ends.
 //!
-//! Each member keeps the meetings in a local file (`meetings-<site>.json`): it is the source of truth.
+//! Each member keeps the meetings in a local file (`meetings-<community>.json`): it is the source of truth.
 //! A proposal, an accept, a decline and a cancel are signed by the sender and travel over Delivery
-//! inside a sealed box for the other person (`Wire::Meet`), so the site channel does not show who
+//! inside a sealed box for the other person (`Wire::Meet`), so the community channel does not show who
 //! meets whom. The free/busy summary (`Wire::Busy`) is signed and open to all members: times only,
 //! never a title. A member who shares nothing sends an empty summary with `shared: false`.
 //! Delivery gives no acknowledgement, so `resend` repeats the last message of each open meeting.
@@ -17,7 +17,7 @@
 
 use crate::event::{sha256, Key};
 use crate::lezkey::{open, seal, x25519_public};
-use crate::persist::SiteFile;
+use crate::persist::CommunityFile;
 use crate::profile::{decrypt, encrypt};
 use crate::sync::Wire;
 use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
@@ -455,7 +455,7 @@ pub struct BusyBody {
     pub ranges: Vec<Range>,
 }
 
-/// A body and the ed25519 signature (64 bytes) of its sender over domain, site and body.
+/// A body and the ed25519 signature (64 bytes) of its sender over domain, community and body.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Signed<T> {
     pub body: T,
@@ -465,24 +465,24 @@ pub struct Signed<T> {
 pub type Msg = Signed<Body>;
 
 impl<T: Serialize> Signed<T> {
-    fn message(domain: &[u8], site: &Key, body: &T) -> Vec<u8> {
+    fn message(domain: &[u8], community: &Key, body: &T) -> Vec<u8> {
         [
             domain,
-            &site[..],
+            &community[..],
             &postcard::to_allocvec(body).expect("postcard encode"),
         ]
         .concat()
     }
 
-    pub(crate) fn new(key: &SigningKey, domain: &[u8], site: &Key, body: T) -> Self {
+    pub(crate) fn new(key: &SigningKey, domain: &[u8], community: &Key, body: T) -> Self {
         let sig = key
-            .sign(&Self::message(domain, site, &body))
+            .sign(&Self::message(domain, community, &body))
             .to_bytes()
             .to_vec();
         Signed { body, sig }
     }
 
-    pub(crate) fn check(&self, domain: &[u8], site: &Key, from: &Key) -> bool {
+    pub(crate) fn check(&self, domain: &[u8], community: &Key, from: &Key) -> bool {
         let (Ok(vk), Ok(sig)) = (
             VerifyingKey::from_bytes(from),
             <[u8; 64]>::try_from(&self.sig[..]),
@@ -490,7 +490,7 @@ impl<T: Serialize> Signed<T> {
             return false;
         };
         vk.verify_strict(
-            &Self::message(domain, site, &self.body),
+            &Self::message(domain, community, &self.body),
             &ed25519_dalek::Signature::from_bytes(&sig),
         )
         .is_ok()
@@ -531,7 +531,7 @@ pub struct Slot {
 pub struct Meetings {
     pub list: Vec<Meeting>,
     peers: Vec<Peer>,
-    /// Share our free/busy summary with the site. Default on: it holds times only.
+    /// Share our free/busy summary with the community. Default on: it holds times only.
     pub share: bool,
     pub lead_min: u64,
     busy_ts: u64,
@@ -540,7 +540,7 @@ pub struct Meetings {
     #[serde(default)]
     pub backup_at_ms: u64,
     #[serde(skip)]
-    pub site: Key,
+    pub community: Key,
     #[serde(skip)]
     dir: PathBuf,
     /// A Storage job that runs now ("backing up" or "restoring"), and the last error of one.
@@ -550,15 +550,15 @@ pub struct Meetings {
     pub job_error: Option<String>,
 }
 
-impl SiteFile for Meetings {
+impl CommunityFile for Meetings {
     const PREFIX: &'static str = "meetings";
 
-    fn bind(&mut self, dir: PathBuf, site: Key) {
-        (self.dir, self.site) = (dir, site);
+    fn bind(&mut self, dir: PathBuf, community: Key) {
+        (self.dir, self.community) = (dir, community);
     }
 
-    fn site(&self) -> Key {
-        self.site
+    fn community(&self) -> Key {
+        self.community
     }
 
     fn folder(&self) -> &Path {
@@ -576,7 +576,7 @@ impl Default for Meetings {
             busy_ts: 0,
             backup_cid: None,
             backup_at_ms: 0,
-            site: [0; 32],
+            community: [0; 32],
             dir: PathBuf::new(),
             job: None,
             job_error: None,
@@ -767,11 +767,11 @@ impl Meetings {
     }
 
     /// A signed message for `to`, in a sealed box that only `to` can open.
-    fn sealed(key: &SigningKey, site: &Key, to: Key, kind: Kind) -> Option<(Msg, Vec<u8>)> {
+    fn sealed(key: &SigningKey, community: &Key, to: Key, kind: Kind) -> Option<(Msg, Vec<u8>)> {
         let msg = Signed::new(
             key,
             MEET_DOMAIN,
-            site,
+            community,
             Body {
                 from: key.verifying_key().to_bytes(),
                 to,
@@ -789,14 +789,14 @@ impl Meetings {
     fn send(
         &mut self,
         key: &SigningKey,
-        site: &Key,
+        community: &Key,
         to: &[Key],
         kind: &Kind,
         now: u64,
     ) -> Result<Vec<Vec<u8>>, String> {
         let sealed = to
             .iter()
-            .map(|t| Self::sealed(key, site, *t, kind.clone()))
+            .map(|t| Self::sealed(key, community, *t, kind.clone()))
             .collect::<Option<Vec<_>>>()
             .ok_or("That person's key is not valid.")?;
         let first = &sealed.first().ok_or("Nobody is invited.")?.0;
@@ -811,7 +811,7 @@ impl Meetings {
     pub fn propose(
         &mut self,
         key: &SigningKey,
-        site: &Key,
+        community: &Key,
         to: &[Key],
         range: Range,
         desc: &str,
@@ -844,7 +844,7 @@ impl Meetings {
             id,
             self.send(
                 key,
-                site,
+                community,
                 to,
                 &Kind::propose(id, range.0, range.1, desc, to),
                 now,
@@ -857,7 +857,7 @@ impl Meetings {
     pub fn answer(
         &mut self,
         key: &SigningKey,
-        site: &Key,
+        community: &Key,
         id: &Key,
         act: Act,
         now: u64,
@@ -872,7 +872,7 @@ impl Meetings {
             Act::Decline => Kind::Decline { id: *id },
             Act::Cancel => Kind::Cancel { id: *id },
         };
-        self.send(key, site, &to, &kind, now)
+        self.send(key, community, &to, &kind, now)
     }
 
     /// A `Wire::Meet` from Delivery. Only a message for us, from a member, with a good signature counts.
@@ -880,7 +880,7 @@ impl Meetings {
     pub fn on_meet(
         &mut self,
         key: &SigningKey,
-        site: &Key,
+        community: &Key,
         sealed: &[u8],
         members: &[Key],
         now: u64,
@@ -896,7 +896,7 @@ impl Meetings {
         let ok = m.body.to == key.verifying_key().to_bytes()
             && members.contains(&m.body.from)
             && guests
-            && m.check(MEET_DOMAIN, site, &m.body.from);
+            && m.check(MEET_DOMAIN, community, &m.body.from);
         if !ok {
             return vec![];
         }
@@ -905,7 +905,7 @@ impl Meetings {
     }
 
     /// A `Wire::Busy` from Delivery. True when it was news.
-    pub fn on_busy(&mut self, site: &Key, b: &Signed<BusyBody>, members: &[Key]) -> bool {
+    pub fn on_busy(&mut self, community: &Key, b: &Signed<BusyBody>, members: &[Key]) -> bool {
         let BusyBody {
             from,
             ts,
@@ -914,7 +914,7 @@ impl Meetings {
         } = &b.body;
         let ok = members.contains(from)
             && ranges.len() <= MAX_RANGES
-            && b.check(BUSY_DOMAIN, site, from);
+            && b.check(BUSY_DOMAIN, community, from);
         let held = self.peers.iter().position(|p| p.who == *from);
         if !ok || held.is_some_and(|i| self.peers[i].ts >= *ts) {
             return false;
@@ -934,7 +934,7 @@ impl Meetings {
     }
 
     /// Our summary at the number `busy_ts`: the ranges while we share, else an empty one that says so.
-    fn busy_wire(&self, key: &SigningKey, site: &Key, now: u64) -> Vec<u8> {
+    fn busy_wire(&self, key: &SigningKey, community: &Key, now: u64) -> Vec<u8> {
         let from = key.verifying_key().to_bytes();
         let ranges = if self.share {
             self.my_ranges(&from, now)
@@ -944,7 +944,7 @@ impl Meetings {
         Wire::Busy(Signed::new(
             key,
             BUSY_DOMAIN,
-            site,
+            community,
             BusyBody {
                 from,
                 ts: self.busy_ts,
@@ -959,14 +959,14 @@ impl Meetings {
     fn publish_busy(&mut self, key: &SigningKey, now: u64) -> Vec<u8> {
         self.busy_ts = now.max(self.busy_ts + 1);
         self.save();
-        self.busy_wire(key, &self.site, now)
+        self.busy_wire(key, &self.community, now)
     }
 
     /// Repeat our last message of each meeting that is not over, and our summary. Delivery gives no
     /// acknowledgement, and a peer may have been offline. The receiver ignores a repeat.
     // ponytail: one message per open meeting on each round (every 5 minutes). Acknowledgements, if volume matters.
     #[must_use]
-    pub fn resend(&self, key: &SigningKey, site: &Key, now: u64) -> Vec<Vec<u8>> {
+    pub fn resend(&self, key: &SigningKey, community: &Key, now: u64) -> Vec<Vec<u8>> {
         let me = key.verifying_key().to_bytes();
         let own = self
             .list
@@ -975,10 +975,10 @@ impl Meetings {
             .filter_map(|m| m.last_act(&me))
             .flat_map(|(kind, to)| {
                 to.into_iter().filter_map(move |t| {
-                    Self::sealed(key, site, t, kind.clone()).map(|(_, wire)| wire)
+                    Self::sealed(key, community, t, kind.clone()).map(|(_, wire)| wire)
                 })
             });
-        own.chain((self.busy_ts > 0).then(|| self.busy_wire(key, site, now)))
+        own.chain((self.busy_ts > 0).then(|| self.busy_wire(key, community, now)))
             .collect()
     }
 
@@ -1014,8 +1014,7 @@ impl Meetings {
     /// The history, encrypted for the owner of `key`: the bytes that go to Storage.
     #[must_use]
     pub fn backup_bytes(&self, key: &SigningKey) -> Vec<u8> {
-        let plain =
-            json!({ "schema": BACKUP_SCHEMA, "site": hex::encode(self.site), "list": self.list });
+        let plain = json!({ "schema": BACKUP_SCHEMA, "community": hex::encode(self.community), "list": self.list });
         encrypt(&Self::backup_key(key), plain.to_string().as_bytes())
     }
 
@@ -1025,13 +1024,13 @@ impl Meetings {
         #[derive(Deserialize)]
         struct Backup {
             schema: String,
-            site: String,
+            community: String,
             list: Vec<Meeting>,
         }
         let b: Backup = serde_json::from_slice(&decrypt(&Self::backup_key(key), bytes)?)
             .map_err(|_| "This is not a meetings backup.")?;
-        if b.schema != BACKUP_SCHEMA || b.site != hex::encode(self.site) {
-            return Err("This backup is for another site.".into());
+        if b.schema != BACKUP_SCHEMA || b.community != hex::encode(self.community) {
+            return Err("This backup is for another community.".into());
         }
         let me = key.verifying_key().to_bytes();
         let before = self.list.len();
@@ -1199,7 +1198,7 @@ impl Meetings {
 mod tests {
     use super::*;
 
-    const SITE: Key = [7; 32];
+    const COMMUNITY: Key = [7; 32];
     const NOW: u64 = 1_000_000_000_000;
     const HOUR: u64 = 3_600_000;
 
@@ -1213,7 +1212,7 @@ mod tests {
             Person {
                 key: SigningKey::from_bytes(&[seed; 32]),
                 m: Meetings {
-                    site: SITE,
+                    community: COMMUNITY,
                     ..Meetings::default()
                 },
             }
@@ -1240,10 +1239,10 @@ mod tests {
             for w in out {
                 match Wire::decode(&w) {
                     Some(Wire::Meet(b)) => {
-                        back.extend(to.m.on_meet(&to.key, &SITE, &b, members, at))
+                        back.extend(to.m.on_meet(&to.key, &COMMUNITY, &b, members, at))
                     }
                     Some(Wire::Busy(b)) => {
-                        to.m.on_busy(&SITE, &b, members);
+                        to.m.on_busy(&COMMUNITY, &b, members);
                     }
                     other => panic!("unexpected {other:?}"),
                 }
@@ -1259,8 +1258,15 @@ mod tests {
     }
 
     fn propose(a: &mut Person, b: &Person, start: u64) -> (Key, Vec<Vec<u8>>) {
-        a.m.propose(&a.key, &SITE, &[b.pk()], (start, start + HOUR), "", NOW)
-            .unwrap()
+        a.m.propose(
+            &a.key,
+            &COMMUNITY,
+            &[b.pk()],
+            (start, start + HOUR),
+            "",
+            NOW,
+        )
+        .unwrap()
     }
 
     #[test]
@@ -1279,7 +1285,9 @@ mod tests {
             b.m.my_ranges(&b.pk(), NOW).is_empty(),
             "a request does not make the invitee busy"
         );
-        let out = b.m.answer(&b.key, &SITE, &id, Act::Accept, NOW).unwrap();
+        let out =
+            b.m.answer(&b.key, &COMMUNITY, &id, Act::Accept, NOW)
+                .unwrap();
         b.deliver(out, &mut a, &members);
         for p in [&a, &b] {
             assert_eq!(p.m.find(&id).unwrap().status, Status::Confirmed);
@@ -1287,7 +1295,7 @@ mod tests {
         // the proof: a signed accept of the invitee that anyone can check
         let proof: Msg =
             postcard::from_bytes(a.m.find(&id).unwrap().accept.as_ref().unwrap()).unwrap();
-        assert!(proof.check(MEET_DOMAIN, &SITE, &b.pk()));
+        assert!(proof.check(MEET_DOMAIN, &COMMUNITY, &b.pk()));
         assert_eq!(proof.body.kind, Kind::Accept { id });
     }
 
@@ -1348,11 +1356,11 @@ mod tests {
         let min = 60_000;
         let to = [b.pk()];
         let try_range =
-            |a: &mut Person, r: Range| a.m.propose(&a.key, &SITE, &to, r, "", NOW).map(|_| ());
+            |a: &mut Person, r: Range| a.m.propose(&a.key, &COMMUNITY, &to, r, "", NOW).map(|_| ());
         // An odd start (not on the half hour) and a custom length of 45 minutes pass.
         let (start, end) = (NOW + 7 * min, NOW + 52 * min);
         let (id, out) =
-            a.m.propose(&a.key, &SITE, &[b.pk()], (start, end), "", NOW)
+            a.m.propose(&a.key, &COMMUNITY, &[b.pk()], (start, end), "", NOW)
                 .unwrap();
         a.deliver(out, &mut b, &members);
         // The invitee learns the start and end from the proposal itself.
@@ -1392,21 +1400,30 @@ mod tests {
         let (mut a, mut b, members) = pair();
         let (id, out) = propose(&mut a, &b, NOW + 2 * HOUR);
         a.deliver(out, &mut b, &members);
-        let out = b.m.answer(&b.key, &SITE, &id, Act::Decline, NOW).unwrap();
+        let out =
+            b.m.answer(&b.key, &COMMUNITY, &id, Act::Decline, NOW)
+                .unwrap();
         b.deliver(out, &mut a, &members);
         assert_eq!(a.m.find(&id).unwrap().status, Status::Declined);
         assert!(a.m.my_ranges(&a.pk(), NOW).is_empty());
         // a second meeting, confirmed, then cancelled by the invitee
         let (id, out) = propose(&mut a, &b, NOW + 5 * HOUR);
         a.deliver(out, &mut b, &members);
-        let out = b.m.answer(&b.key, &SITE, &id, Act::Accept, NOW).unwrap();
+        let out =
+            b.m.answer(&b.key, &COMMUNITY, &id, Act::Accept, NOW)
+                .unwrap();
         b.deliver(out, &mut a, &members);
-        let out = b.m.answer(&b.key, &SITE, &id, Act::Cancel, NOW).unwrap();
+        let out =
+            b.m.answer(&b.key, &COMMUNITY, &id, Act::Cancel, NOW)
+                .unwrap();
         b.deliver(out, &mut a, &members);
         assert_eq!(a.m.find(&id).unwrap().status, Status::Cancelled);
         assert!(a.m.my_ranges(&a.pk(), NOW).is_empty());
         // a declined meeting cannot be accepted later
-        assert!(b.m.answer(&b.key, &SITE, &id, Act::Accept, NOW).is_err());
+        assert!(b
+            .m
+            .answer(&b.key, &COMMUNITY, &id, Act::Accept, NOW)
+            .is_err());
     }
 
     #[test]
@@ -1415,14 +1432,17 @@ mod tests {
         let (id, out) = propose(&mut a, &b, NOW + HOUR);
         a.deliver(out, &mut b, &members);
         let late = NOW + 3 * HOUR;
-        assert!(b.m.answer(&b.key, &SITE, &id, Act::Accept, late).is_err());
+        assert!(b
+            .m
+            .answer(&b.key, &COMMUNITY, &id, Act::Accept, late)
+            .is_err());
         assert_eq!(b.m.find(&id).unwrap().shown(late), "unaccepted");
         assert_eq!(b.m.find(&id).unwrap().shown(NOW), "proposed");
         assert!(a
             .m
             .propose(
                 &a.key,
-                &SITE,
+                &COMMUNITY,
                 &[b.pk()],
                 (NOW - 2 * HOUR, NOW - HOUR),
                 "",
@@ -1439,7 +1459,7 @@ mod tests {
         // c is no member (not in the list): the message is dropped even with a good signature
         let (_, wire) = Meetings::sealed(
             &c.key,
-            &SITE,
+            &COMMUNITY,
             b.pk(),
             Kind::Propose {
                 id: [9; 32],
@@ -1459,7 +1479,7 @@ mod tests {
         let msg = Signed::new(
             &c.key,
             MEET_DOMAIN,
-            &SITE,
+            &COMMUNITY,
             Body {
                 from: c.pk(),
                 to: a.pk(),
@@ -1471,16 +1491,16 @@ mod tests {
         let mut forged = Signed::new(
             &c.key,
             MEET_DOMAIN,
-            &SITE,
+            &COMMUNITY,
             Body {
                 from: b.pk(),
                 to: a.pk(),
                 kind: Kind::Accept { id },
             },
         );
-        assert!(!forged.check(MEET_DOMAIN, &SITE, &b.pk()));
+        assert!(!forged.check(MEET_DOMAIN, &COMMUNITY, &b.pk()));
         forged.sig = vec![0; 3];
-        assert!(!forged.check(MEET_DOMAIN, &SITE, &b.pk()));
+        assert!(!forged.check(MEET_DOMAIN, &COMMUNITY, &b.pk()));
         // a repeat of a proposal is ignored
         assert!(a
             .m
@@ -1488,7 +1508,7 @@ mod tests {
                 &Signed::new(
                     &a.key,
                     MEET_DOMAIN,
-                    &SITE,
+                    &COMMUNITY,
                     Body {
                         from: a.pk(),
                         to: b.pk(),
@@ -1518,9 +1538,9 @@ mod tests {
         let mut older = newer.clone();
         older.body.ts -= 1;
         older.body.ranges.clear();
-        older.sig = Signed::new(&b.key, BUSY_DOMAIN, &SITE, older.body.clone()).sig;
-        assert!(a.m.on_busy(&SITE, &newer, &members));
-        assert!(!a.m.on_busy(&SITE, &older, &members));
+        older.sig = Signed::new(&b.key, BUSY_DOMAIN, &COMMUNITY, older.body.clone()).sig;
+        assert!(a.m.on_busy(&COMMUNITY, &newer, &members));
+        assert!(!a.m.on_busy(&COMMUNITY, &older, &members));
         assert_eq!(a.m.peer_ranges(&b.pk()).unwrap().len(), 1);
     }
 
@@ -1529,14 +1549,14 @@ mod tests {
         let (mut a, mut b, members) = pair();
         let (id, _lost) = propose(&mut a, &b, NOW + 2 * HOUR);
         // b was offline: the first message is lost, the resend brings it
-        let again = a.m.resend(&a.key, &SITE, NOW);
+        let again = a.m.resend(&a.key, &COMMUNITY, NOW);
         assert_eq!(again.len(), 2, "the proposal and the summary");
         a.deliver(again.clone(), &mut b, &members);
         assert_eq!(b.m.find(&id).unwrap().status, Status::Proposed);
         a.deliver(again, &mut b, &members);
         assert_eq!(b.m.list.len(), 1);
         assert_eq!(
-            a.m.resend(&a.key, &SITE, NOW + 3 * HOUR).len(),
+            a.m.resend(&a.key, &COMMUNITY, NOW + 3 * HOUR).len(),
             1,
             "a meeting that is over is not repeated"
         );
@@ -1547,10 +1567,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pukaar-meet-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (mut a, b, _) = pair();
-        a.m = Meetings::load(&dir, SITE);
+        a.m = Meetings::load(&dir, COMMUNITY);
         let (id, _) = propose(&mut a, &b, NOW + 2 * HOUR);
         assert_eq!(
-            Meetings::load(&dir, SITE).find(&id).unwrap().status,
+            Meetings::load(&dir, COMMUNITY).find(&id).unwrap().status,
             Status::Proposed,
             "survives a restart"
         );
@@ -1559,7 +1579,7 @@ mod tests {
             !String::from_utf8_lossy(&blob).contains("proposed"),
             "the backup is encrypted"
         );
-        let mut fresh = Meetings::load(&dir.join("new-device"), SITE);
+        let mut fresh = Meetings::load(&dir.join("new-device"), COMMUNITY);
         assert!(
             fresh.restore(&b.key, &blob).is_err(),
             "another key cannot read it"
@@ -1601,14 +1621,14 @@ mod tests {
         let range = (NOW + 2 * HOUR, NOW + 3 * HOUR);
         assert!(a
             .m
-            .propose(&a.key, &SITE, &[b.pk()], range, "bad\ttab", NOW)
+            .propose(&a.key, &COMMUNITY, &[b.pk()], range, "bad\ttab", NOW)
             .is_err());
         assert!(a.m.list.is_empty(), "a refused description saves nothing");
         // the longest allowed text still fits one sealed message
         let (id, out) =
             a.m.propose(
                 &a.key,
-                &SITE,
+                &COMMUNITY,
                 &[b.pk()],
                 range,
                 &"x".repeat(MAX_DESC_CHARS),
@@ -1626,7 +1646,7 @@ mod tests {
         // a repeat keeps the description; a proposal without one stays the old plain kind
         assert!(a
             .m
-            .resend(&a.key, &SITE, NOW)
+            .resend(&a.key, &COMMUNITY, NOW)
             .iter()
             .any(|w| matches!(Wire::decode(w), Some(Wire::Meet(_)))));
         assert_eq!(
@@ -1641,7 +1661,7 @@ mod tests {
         let bad = Signed::new(
             &a.key,
             MEET_DOMAIN,
-            &SITE,
+            &COMMUNITY,
             Body {
                 from: a.pk(),
                 to: b.pk(),
@@ -1698,11 +1718,11 @@ mod tests {
         let (id, out) = propose(&mut a, &b, NOW + 2 * HOUR);
         a.deliver(out, &mut b, &members);
         let out =
-            b.m.answer(&b.key, &SITE, &id, Act::Accept, NOW + 5)
+            b.m.answer(&b.key, &COMMUNITY, &id, Act::Accept, NOW + 5)
                 .unwrap();
         b.deliver_at(out, &mut a, &members, NOW + 5);
         let out =
-            b.m.answer(&b.key, &SITE, &id, Act::Cancel, NOW + 9)
+            b.m.answer(&b.key, &COMMUNITY, &id, Act::Cancel, NOW + 9)
                 .unwrap();
         b.deliver_at(out, &mut a, &members, NOW + 9);
         let want = vec![
@@ -1729,7 +1749,7 @@ mod tests {
         let (id, out) = propose(&mut a, &b, NOW + 5 * HOUR);
         a.deliver(out, &mut b, &members);
         let out =
-            b.m.answer(&b.key, &SITE, &id, Act::Decline, NOW + 3)
+            b.m.answer(&b.key, &COMMUNITY, &id, Act::Decline, NOW + 3)
                 .unwrap();
         b.deliver(out.clone(), &mut a, &members);
         b.deliver(out, &mut a, &members);
@@ -1758,8 +1778,10 @@ mod tests {
         for (_, to) in all.iter_mut().enumerate().filter(|(j, _)| *j != from) {
             for w in out {
                 match Wire::decode(w) {
-                    Some(Wire::Meet(b)) => drop(to.m.on_meet(&to.key, &SITE, &b, members, NOW)),
-                    Some(Wire::Busy(b)) => drop(to.m.on_busy(&SITE, &b, members)),
+                    Some(Wire::Meet(b)) => {
+                        drop(to.m.on_meet(&to.key, &COMMUNITY, &b, members, NOW))
+                    }
+                    Some(Wire::Busy(b)) => drop(to.m.on_busy(&COMMUNITY, &b, members)),
                     other => panic!("unexpected {other:?}"),
                 }
             }
@@ -1773,7 +1795,7 @@ mod tests {
     }
 
     fn try_act(p: &mut Person, id: &Key, act: Act) -> Result<Vec<Vec<u8>>, String> {
-        p.m.answer(&p.key, &SITE, id, act, NOW)
+        p.m.answer(&p.key, &COMMUNITY, id, act, NOW)
     }
 
     fn propose_to(
@@ -1782,7 +1804,7 @@ mod tests {
         range: Range,
         desc: &str,
     ) -> Result<(Key, Vec<Vec<u8>>), String> {
-        p.m.propose(&p.key, &SITE, to, range, desc, NOW)
+        p.m.propose(&p.key, &COMMUNITY, to, range, desc, NOW)
     }
 
     /// The organizer proposes to everybody else.
@@ -1860,7 +1882,7 @@ mod tests {
             .iter()
             .chain(&m.later_accepts)
             .map(|b| postcard::from_bytes::<Msg>(b).unwrap())
-            .inspect(|p| assert!(p.check(MEET_DOMAIN, &SITE, &p.body.from)))
+            .inspect(|p| assert!(p.check(MEET_DOMAIN, &COMMUNITY, &p.body.from)))
             .map(|p| p.body.from)
             .collect();
         assert_eq!(from, vec![members[1], members[3]]);
@@ -1946,7 +1968,7 @@ mod tests {
         act(&mut all, 2, &id, Act::Cancel, &members);
         assert_eq!(status_of(&all, &id), vec![Status::Cancelled; 3]);
         // a repeat of the leave changes nothing
-        let again = all[1].m.resend(&all[1].key, &SITE, NOW);
+        let again = all[1].m.resend(&all[1].key, &COMMUNITY, NOW);
         assert_eq!(
             again.len(),
             3,
@@ -1961,7 +1983,7 @@ mod tests {
         let (mut all, members) = crowd(2);
         let id = propose_all(&mut all, &members, "");
         act(&mut all, 1, &id, Act::Accept, &members);
-        let again = all[0].m.resend(&all[0].key, &SITE, NOW);
+        let again = all[0].m.resend(&all[0].key, &COMMUNITY, NOW);
         assert_eq!(
             again.len(),
             2,
@@ -1986,7 +2008,7 @@ mod tests {
             Signed::new(
                 &from.key,
                 MEET_DOMAIN,
-                &SITE,
+                &COMMUNITY,
                 Body {
                     from: from.pk(),
                     to,
@@ -2012,11 +2034,11 @@ mod tests {
             let (mut fresh, msg) = (Person::new(9), group(&all[0], to, list.clone()));
             assert!(fresh.m.apply(&msg, NOW).is_err(), "{list:?}");
         }
-        // somebody who is no member of the site cannot be invited
+        // somebody who is no member of the community cannot be invited
         let stranger = [99; 32];
         let (_, wire) = Meetings::sealed(
             &all[0].key,
-            &SITE,
+            &COMMUNITY,
             c,
             Kind::ProposeGroup {
                 id: [6; 32],
@@ -2091,7 +2113,9 @@ mod tests {
         let (mut c, mut d, members) = pair();
         let (id, out) = propose(&mut c, &d, NOW + 2 * HOUR);
         c.deliver(out, &mut d, &members);
-        let out = d.m.answer(&d.key, &SITE, &id, Act::Accept, NOW).unwrap();
+        let out =
+            d.m.answer(&d.key, &COMMUNITY, &id, Act::Accept, NOW)
+                .unwrap();
         d.deliver(out, &mut c, &members);
         for p in [&mut c, &mut d] {
             let mut v = serde_json::to_value(&p.m.list[0]).unwrap();
@@ -2102,7 +2126,9 @@ mod tests {
         }
         assert_eq!(d.m.find(&id).unwrap().answer(&d.pk()), Answer::Accepted);
         assert_eq!(d.m.my_ranges(&d.pk(), NOW).len(), 1);
-        let out = d.m.answer(&d.key, &SITE, &id, Act::Cancel, NOW).unwrap();
+        let out =
+            d.m.answer(&d.key, &COMMUNITY, &id, Act::Cancel, NOW)
+                .unwrap();
         d.deliver(out, &mut c, &members);
         assert_eq!(
             (c.m.find(&id).unwrap().status, d.m.find(&id).unwrap().status),

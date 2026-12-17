@@ -14,7 +14,7 @@ bs58 = "0.5"
 # The instruction bytes of the program (the rules crate derives Borsh for them).
 borsh = "1"
 chacha20poly1305 = "0.10"
-# Sealed box (libsodium crypto_box_seal) for the site keyring.
+# Sealed box (libsodium crypto_box_seal) for the community keyring.
 crypto_box = { version = "0.9", features = ["seal"] }
 ed25519-dalek = "2.1"
 getrandom = "0.2"
@@ -23,8 +23,8 @@ hex = "0.4"
 hkdf = "0.12"
 # BIP340 Schnorr on secp256k1, same crate and version as LEZ v0.4.1 (k256 0.13.4).
 k256 = { version = "0.13", default-features = false, features = ["schnorr"] }
-# Site, Member and Revocation records, PDA seeds and the join body: the program and the app share it.
-pukaar_sites_rules = { path = "../../../../programs/pukaar_sites/rules" }
+# Community, Member and Revocation records, PDA seeds and the join body: the program and the app share it.
+pukaar_communities_rules = { path = "../../../../programs/pukaar_communities/rules" }
 postcard = { version = "1.1", features = ["alloc"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

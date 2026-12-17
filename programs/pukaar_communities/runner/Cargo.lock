@@ -5949,7 +5949,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "pukaar_sites_rules"
+name = "pukaar_communities_rules"
 version = "0.1.0"
 dependencies = [
  "borsh",
@@ -5958,7 +5958,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "pukaar_sites_runner"
+name = "pukaar_communities_runner"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -5969,7 +5969,7 @@ dependencies = [
  "hkdf 0.12.4",
  "lee",
  "lee_core",
- "pukaar_sites_rules",
+ "pukaar_communities_rules",
  "sequencer_service_rpc",
  "sha2 0.10.9",
  "tokio",

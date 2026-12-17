@@ -29,29 +29,29 @@ fn h(n: u8) -> [u8; 32] {
     [n; 32]
 }
 
-fn site_id() -> [u8; 32] {
-    seed::site_id(&user(A).into_value(), &h(9))
+fn community_id() -> [u8; 32] {
+    seed::community_id(&user(A).into_value(), &h(9))
 }
 
 fn derive(seed: [u8; 32]) -> AccountId {
     AccountId::for_public_pda(&PROGRAM, &PdaSeed::new(seed))
 }
 
-fn site_acct() -> AccountId {
-    derive(seed::site(&site_id()))
+fn community_acct() -> AccountId {
+    derive(seed::community(&community_id()))
 }
 
 fn member_acct(n: u8) -> AccountId {
-    derive(seed::member(&site_id(), &user(n).into_value()))
+    derive(seed::member(&community_id(), &user(n).into_value()))
 }
 
 fn prog(id: AccountId) -> LezActor {
     LezActor::new(id, PROGRAM)
 }
 
-/// Site, signer Member, then the targets' Members (the signer's own is not repeated).
+/// Community, signer Member, then the targets' Members (the signer's own is not repeated).
 fn role_accounts(signer: u8, targets: &[u8]) -> Vec<AccountId> {
-    let mut v = vec![site_acct(), member_acct(signer)];
+    let mut v = vec![community_acct(), member_acct(signer)];
     for t in targets {
         if !v.contains(&member_acct(*t)) {
             v.push(member_acct(*t));
@@ -61,14 +61,14 @@ fn role_accounts(signer: u8, targets: &[u8]) -> Vec<AccountId> {
 }
 
 fn auth(claimed: Rank) -> Auth {
-    Auth { site_id: site_id(), now_ms: NOW, claimed }
+    Auth { community_id: community_id(), now_ms: NOW, claimed }
 }
 
-fn create_args() -> CreateSite {
-    CreateSite {
+fn create_args() -> CreateCommunity {
+    CreateCommunity {
         creator: user(A).into_value(),
         salt: h(9),
-        site_id: site_id(),
+        community_id: community_id(),
         pukaar_key: h(0xA1),
         details_cid: "details1".into(),
         details_sha256: h(11),
@@ -84,7 +84,7 @@ fn create_args() -> CreateSite {
 
 fn entry(n: u8, role: Role, nonce: u64, is_new: bool) -> ApproveEntry {
     let body = JoinBody {
-        site_id: site_id(),
+        community_id: community_id(),
         user_account: user(n).into_value(),
         user_schnorr_pk: [n; 32],
         pukaar_ed_pk: [n + 100; 32],
@@ -112,17 +112,17 @@ impl Chain {
         Self { states: HashMap::new(), clock_ms: NOW }
     }
 
-    /// A chain with the site created by A.
-    fn with_site() -> Self {
+    /// A chain with the community created by A.
+    fn with_community() -> Self {
         let mut c = Self::new();
-        let ix = Instruction::CreateSite(CreateSiteIx { args: create_args(), now_ms: NOW });
-        c.send(A, vec![site_acct(), member_acct(A)], ix).unwrap();
+        let ix = Instruction::CreateCommunity(CreateCommunityIx { args: create_args(), now_ms: NOW });
+        c.send(A, vec![community_acct(), member_acct(A)], ix).unwrap();
         c
     }
 
-    /// The site with D (admin), S (steward), R1 and R2 (residents), approved by A.
+    /// The community with D (admin), S (steward), R1 and R2 (residents), approved by A.
     fn full() -> Self {
-        let mut c = Self::with_site();
+        let mut c = Self::with_community();
         let items = vec![
             entry(D, Role::Admin, 1, true),
             entry(S, Role::Steward, 1, true),
@@ -180,7 +180,7 @@ impl Chain {
         let mut accounts = role_accounts(signer, &[]);
         accounts.extend(items.iter().map(|e| {
             let body = JoinBody::parse(e.item.request[..JOIN_BODY_LEN].try_into().unwrap()).unwrap();
-            derive(seed::member(&site_id(), &body.user_account))
+            derive(seed::member(&community_id(), &body.user_account))
         }));
         let ix = Instruction::ApproveBatch(ApproveBatchIx {
             auth: auth(claimed),
@@ -196,8 +196,8 @@ impl Chain {
         &self.states[&prog(id)]
     }
 
-    fn site(&self) -> Site {
-        Site::decode(self.state(site_acct())).unwrap()
+    fn community(&self) -> Community {
+        Community::decode(self.state(community_acct())).unwrap()
     }
 
     fn member(&self, n: u8) -> Member {
@@ -220,13 +220,13 @@ fn fails(c: &mut Chain, signer: u8, accounts: Vec<AccountId>, ix: Instruction, w
 #[test]
 fn instruction_indices_are_stable() {
     let b = |ix: &Instruction| borsh::to_vec(ix).unwrap()[0];
-    let rec = CheckpointRecord { site_id: h(1), heads_root: h(2), n_events: 0, signer_pk: h(0), sig_r: h(0), sig_s: h(0) };
+    let rec = CheckpointRecord { community_id: h(1), heads_root: h(2), n_events: 0, signer_pk: h(0), sig_r: h(0), sig_s: h(0) };
     assert_eq!(b(&Instruction::Anchor(AnchorIx { record: rec, now_ms: 0 })), 0);
-    assert_eq!(b(&Instruction::CreateSite(CreateSiteIx { args: create_args(), now_ms: 0 })), 2);
+    assert_eq!(b(&Instruction::CreateCommunity(CreateCommunityIx { args: create_args(), now_ms: 0 })), 2);
     let sa = SuperAdminIx { auth: auth(Rank::SuperAdmin), target: h(1) };
     assert_eq!(b(&Instruction::SuperAdminAdd(sa.clone())), 10);
     assert_eq!(b(&Instruction::SuperAdminTransfer(sa)), 12);
-    assert_eq!(b(&Instruction::SetBackup(SetBackupIx { site_id: site_id(), now_ms: 0, cid: "c".into(), sha256: h(1) })), 13);
+    assert_eq!(b(&Instruction::SetBackup(SetBackupIx { community_id: community_id(), now_ms: 0, cid: "c".into(), sha256: h(1) })), 13);
 }
 
 #[test]
@@ -238,12 +238,12 @@ fn account_id_matches_lee_core() {
 }
 
 #[test]
-fn create_site_writes_site_and_creator() {
-    let c = Chain::with_site();
-    let (s, m) = (c.site(), c.member(A));
+fn create_community_writes_community_and_creator() {
+    let c = Chain::with_community();
+    let (s, m) = (c.community(), c.member(A));
     assert_eq!(
-        (s.site_id, s.super_admins[0], s.roster_len, s.key_epoch, s.created_at_ms),
-        (site_id(), Some(user(A).into_value()), 1, 1, NOW)
+        (s.community_id, s.super_admins[0], s.roster_len, s.key_epoch, s.created_at_ms),
+        (community_id(), Some(user(A).into_value()), 1, 1, NOW)
     );
     assert_eq!((m.role, m.user, m.status), (Role::Admin, user(A).into_value(), MemberStatus::Active));
     // the clock reply cleared the stash: only the two records are written
@@ -251,34 +251,40 @@ fn create_site_writes_site_and_creator() {
 }
 
 #[test]
-fn create_site_negatives() {
-    let mut c = Chain::with_site();
-    let ix = Instruction::CreateSite(CreateSiteIx { args: create_args(), now_ms: NOW });
-    let accts = vec![site_acct(), member_acct(A)];
+fn create_community_negatives() {
+    let mut c = Chain::with_community();
+    let ix = Instruction::CreateCommunity(CreateCommunityIx { args: create_args(), now_ms: NOW });
+    let accts = vec![community_acct(), member_acct(A)];
     fails(&mut c, A, accts.clone(), ix.clone(), "already written");
     // somebody else signs for the creator
     fails(&mut Chain::new(), D, accts.clone(), ix.clone(), "the creator must sign");
-    // the transaction does not declare the Site PDA
+    // the transaction does not declare the Community PDA
     fails(&mut Chain::new(), A, vec![derive(h(5)), member_acct(A)], ix.clone(), "undeclared actor");
-    // a claimed site_id that is not sha256(creator, salt)
+    // a claimed community_id that is not sha256(creator, salt)
     let mut args = create_args();
-    args.site_id = h(7);
-    let bad = Instruction::CreateSite(CreateSiteIx { args, now_ms: NOW });
-    let accts7 = vec![derive(seed::site(&h(7))), derive(seed::member(&h(7), &user(A).into_value()))];
-    fails(&mut Chain::new(), A, accts7, bad, "site_id is not");
+    args.community_id = h(7);
+    let bad = Instruction::CreateCommunity(CreateCommunityIx { args, now_ms: NOW });
+    let accts7 = vec![derive(seed::community(&h(7))), derive(seed::member(&h(7), &user(A).into_value()))];
+    fails(&mut Chain::new(), A, accts7, bad, "community_id is not");
     // gates must be off and the access duration 0 in P1
     let mut args = create_args();
     args.access_duration_ms = 5;
-    fails(&mut Chain::new(), A, accts.clone(), Instruction::CreateSite(CreateSiteIx { args, now_ms: NOW }), "access_duration_ms stays 0");
+    fails(
+        &mut Chain::new(),
+        A,
+        accts.clone(),
+        Instruction::CreateCommunity(CreateCommunityIx { args, now_ms: NOW }),
+        "access_duration_ms stays 0",
+    );
     let mut args = create_args();
     args.gates.native_min = Some(1);
-    fails(&mut Chain::new(), A, accts, Instruction::CreateSite(CreateSiteIx { args, now_ms: NOW }), "gates stay off");
+    fails(&mut Chain::new(), A, accts, Instruction::CreateCommunity(CreateCommunityIx { args, now_ms: NOW }), "gates stay off");
 }
 
 #[test]
-fn approve_batch_writes_members_and_site() {
+fn approve_batch_writes_members_and_community() {
     let c = Chain::full();
-    let s = c.site();
+    let s = c.community();
     assert_eq!((s.roster_len, s.keyring_cid.as_str(), s.keyring_sha256, s.key_epoch), (5, "keyring2", h(23), 1));
     let m = c.member(S);
     assert_eq!(
@@ -290,7 +296,7 @@ fn approve_batch_writes_members_and_site() {
 
 #[test]
 fn approve_batch_negatives() {
-    let mut c = Chain::with_site();
+    let mut c = Chain::with_community();
     let ok = |n, role| entry(n, role, 1, true);
     // a stale roster_len
     assert!(c.approve(A, Rank::SuperAdmin, 7, vec![ok(D, Role::Admin)]).unwrap_err().contains("roster_len changed"));
@@ -299,7 +305,7 @@ fn approve_batch_negatives() {
     let err = c.approve(A, Rank::SuperAdmin, 1, vec![ok(S, Role::Steward), entry(R1, Role::Resident, 1, false)]).unwrap_err();
     assert!(err.contains("the claimed role is not the stored one"), "{err}");
     assert_eq!(c.states, before);
-    // a lie about the rank: A is the super admin, so claiming plain Admin is refused by the Site
+    // a lie about the rank: A is the super admin, so claiming plain Admin is refused by the Community
     assert!(c.approve(A, Rank::Admin, 1, vec![ok(R1, Role::Resident)]).unwrap_err().contains("claimed role"));
     assert_eq!(c.states, before);
     // a member who claims to be an admin
@@ -325,7 +331,7 @@ fn approve_batch_negatives() {
 
 #[test]
 fn a_wrong_member_pda_is_refused() {
-    let mut c = Chain::with_site();
+    let mut c = Chain::with_community();
     let mut accts = role_accounts(A, &[]);
     accts.push(derive(h(1))); // not the PDA of D
     let ix = Instruction::ApproveBatch(ApproveBatchIx {
@@ -406,7 +412,7 @@ fn revoke_batch_rotates_the_key() {
     // the happy path
     let (a, ix) = revoke(Rank::Admin, D, &[(R1, 1), (R2, 2)]);
     c.send(D, a, ix).unwrap();
-    let (s, m) = (c.site(), c.member(R2));
+    let (s, m) = (c.community(), c.member(R2));
     assert_eq!((s.key_epoch, s.keyring_cid.as_str(), s.keyring_sha256, s.roster_len), (2, "keyring3", h(33), 5));
     assert_eq!((m.status, m.revoked.unwrap().reason_sha256), (MemberStatus::Removed, h(2)));
     // a removed member can no longer sign
@@ -443,7 +449,7 @@ fn set_details_places_keyring() {
     c.send(D, role_accounts(D, &[]), ix(Instruction::SetDetails, Rank::Admin)).unwrap();
     c.send(D, role_accounts(D, &[]), ix(Instruction::SetPlaces, Rank::Admin)).unwrap();
     c.send(A, role_accounts(A, &[]), ix(Instruction::SetKeyring, Rank::SuperAdmin)).unwrap();
-    let s = c.site();
+    let s = c.community();
     assert_eq!((s.details_cid.as_str(), s.places_cid.as_str(), s.keyring_cid.as_str(), s.key_epoch), ("newcid", "newcid", "newcid", 1));
     fails(&mut c, S, role_accounts(S, &[]), ix(Instruction::SetDetails, Rank::Steward), "does not allow");
     let mut bad = ix(Instruction::SetDetails, Rank::Admin);
@@ -461,15 +467,15 @@ fn super_admin_add_remove_transfer() {
     fails(&mut c, D, role_accounts(D, &[S]), Instruction::SuperAdminAdd(sa(Rank::Admin, S)), "does not allow");
     // add R1, and then no third
     c.send(A, role_accounts(A, &[R1]), Instruction::SuperAdminAdd(sa(Rank::SuperAdmin, R1))).unwrap();
-    assert_eq!((c.site().super_admins[1], c.member(R1).role), (Some(user(R1).into_value()), Role::Admin));
+    assert_eq!((c.community().super_admins[1], c.member(R1).role), (Some(user(R1).into_value()), Role::Admin));
     fails(&mut c, A, role_accounts(A, &[S]), Instruction::SuperAdminAdd(sa(Rank::SuperAdmin, S)), "already two");
     // never remove self; remove the other one
     fails(&mut c, A, role_accounts(A, &[]), Instruction::SuperAdminRemove(sa(Rank::SuperAdmin, A)), "never removes");
     c.send(A, role_accounts(A, &[]), Instruction::SuperAdminRemove(sa(Rank::SuperAdmin, R1))).unwrap();
-    assert_eq!(c.site().super_admins, [Some(user(A).into_value()), None]);
+    assert_eq!(c.community().super_admins, [Some(user(A).into_value()), None]);
     // transfer: D takes the slot, A stays an admin
     c.send(A, role_accounts(A, &[D]), Instruction::SuperAdminTransfer(sa(Rank::SuperAdmin, D))).unwrap();
-    assert_eq!(c.site().super_admins, [Some(user(D).into_value()), None]);
+    assert_eq!(c.community().super_admins, [Some(user(D).into_value()), None]);
     assert_eq!(c.member(A).role, Role::Admin);
     // A now claims super admin and is refused
     fails(&mut c, A, role_accounts(A, &[S]), Instruction::SuperAdminAdd(sa(Rank::SuperAdmin, S)), "claimed role");
@@ -480,7 +486,7 @@ fn a_stale_or_future_clock_claim_fails() {
     let mut c = Chain::full();
     let ix = |now_ms| {
         Instruction::SetDetails(SetPointerIx {
-            auth: Auth { site_id: site_id(), now_ms, claimed: Rank::Admin },
+            auth: Auth { community_id: community_id(), now_ms, claimed: Rank::Admin },
             cid: "c".into(),
             sha256: h(1),
         })
@@ -497,8 +503,9 @@ fn a_stale_or_future_clock_claim_fails() {
 fn anchor_needs_an_active_member() {
     let mut c = Chain::full();
     let (pk1, pk2) = (c.member(R1).pukaar_key, c.member(R2).pukaar_key);
-    let rec = |signer_pk| CheckpointRecord { site_id: site_id(), heads_root: h(8), n_events: 3, signer_pk, sig_r: h(0), sig_s: h(0) };
-    let cp = derive(checkpoint_seed(&site_id(), &h(8)));
+    let rec =
+        |signer_pk| CheckpointRecord { community_id: community_id(), heads_root: h(8), n_events: 3, signer_pk, sig_r: h(0), sig_s: h(0) };
+    let cp = derive(checkpoint_seed(&community_id(), &h(8)));
     let ix = |pk| Instruction::Anchor(AnchorIx { record: rec(pk), now_ms: NOW });
     let accts = |n| vec![member_acct(n), cp];
     let (ix_r1, ix_r2, junk) = (ix(pk1), ix(pk2), ix(h(0)));
@@ -508,24 +515,24 @@ fn anchor_needs_an_active_member() {
     fails(&mut c, R1, accts(R1), junk, "signer_pk");
     c.send(R1, accts(R1), ix_r1).unwrap();
     assert_eq!(CheckpointRecord::decode(c.state(cp)), Some(rec(pk1)));
-    // the same (site, root) twice
+    // the same (community, root) twice
     fails(&mut c, R2, accts(R2), ix_r2, "already anchored");
     // a removed member
     let (a, revoke_r2) = revoke(Rank::Admin, D, &[(R2, 1)]);
     c.send(D, a, revoke_r2).unwrap();
     let other = Instruction::Anchor(AnchorIx { record: CheckpointRecord { heads_root: h(9), ..rec(pk1) }, now_ms: NOW });
-    let cp2 = derive(checkpoint_seed(&site_id(), &h(9)));
+    let cp2 = derive(checkpoint_seed(&community_id(), &h(9)));
     fails(&mut c, R2, vec![member_acct(R2), cp2], other, "not active");
 }
 
 fn backup_acct(n: u8) -> AccountId {
-    derive(seed::backup(&site_id(), &user(n).into_value()))
+    derive(seed::backup(&community_id(), &user(n).into_value()))
 }
 
 /// Signer Member, backup pointer of `pointer`.
 fn backup_call(signer: u8, pointer: u8, cid: &str, sha: u8) -> (Vec<AccountId>, Instruction) {
     let accounts = vec![member_acct(signer), backup_acct(pointer)];
-    (accounts, Instruction::SetBackup(SetBackupIx { site_id: site_id(), now_ms: NOW, cid: cid.into(), sha256: h(sha) }))
+    (accounts, Instruction::SetBackup(SetBackupIx { community_id: community_id(), now_ms: NOW, cid: cid.into(), sha256: h(sha) }))
 }
 
 #[test]
@@ -539,7 +546,7 @@ fn a_backup_overwrites_the_same_record_of_the_member() {
     let (a, ix) = backup_call(R1, R1, "cidtwo", 2);
     c.send(R1, a, ix).unwrap();
     assert_eq!((rec(&c, R1).cid.as_str(), rec(&c, R1).sha256, rec(&c, R1).rev), ("cidtwo", h(2), 2));
-    // one record for each (site, user): R2 starts its own, R1 is untouched
+    // one record for each (community, user): R2 starts its own, R1 is untouched
     let (a, ix) = backup_call(R2, R2, "cidthree", 3);
     c.send(R2, a, ix).unwrap();
     assert_eq!((rec(&c, R1).cid.as_str(), rec(&c, R2).cid.as_str()), ("cidtwo", "cidthree"));
@@ -606,7 +613,7 @@ fn a_call_from_another_program_is_refused() {
 /// without the PDA grant, are both refused.
 #[test]
 fn unsigned_calls_and_ungranted_effects_are_refused() {
-    let mut c = Chain::with_site();
+    let mut c = Chain::with_community();
     let ix = Instruction::SetDetails(SetPointerIx { auth: auth(Rank::SuperAdmin), cid: "c".into(), sha256: h(1) });
     let before = c.snapshot();
     let err = c.deliver(prog(user(A)), BTreeSet::new(), role_accounts(A, &[]), &ix).unwrap_err();
@@ -614,17 +621,17 @@ fn unsigned_calls_and_ungranted_effects_are_refused() {
     assert_eq!(c.states, before);
     let effect = Effect::SetPointer {
         kind: Pointer::Details,
-        site_id: site_id(),
+        community_id: community_id(),
         actor: Actor { account: user(A).into_value(), claimed: Rank::SuperAdmin },
         cid: "c".into(),
         sha256: h(1),
         now_ms: NOW,
     };
     let input = ReceiveInput {
-        receiver: prog(site_acct()),
+        receiver: prog(community_acct()),
         from: Some(prog(user(A))),
         grants: BTreeSet::new(),
-        pre_state: ActorState::from(c.state(site_acct()).to_vec()),
+        pre_state: ActorState::from(c.state(community_acct()).to_vec()),
         message: borsh::to_vec(&effect).unwrap(),
     };
     let r = catch_unwind(AssertUnwindSafe(|| drop(handle(&input))));

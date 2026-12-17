@@ -1,6 +1,6 @@
 //! The showcase file: the projects of one member, at most `MAX_PROJECTS`.
 //!
-//! `showcase.json` is one file per (site, author), like `profile.json`: the body is sealed under the site key of
+//! `showcase.json` is one file per (community, author), like `profile.json`: the body is sealed under the community key of
 //! `key_epoch` (no content key, no admin wraps, so only members read it) and the author signs the header with
 //! ed25519. A higher version replaces an older one. The file goes to Storage, its CID goes over Delivery in a
 //! `Wire::ShowcaseAnnounce` (a `profile::Announce` under `ANNOUNCE_DOMAIN`). No chain pointer: a reader takes a
@@ -84,7 +84,7 @@ pub struct Body {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope {
     pub schema: String,
-    pub site_id: String,
+    pub community_id: String,
     /// The LEZ account of the author.
     pub user: String,
     pub pukaar_key: String,
@@ -366,7 +366,7 @@ fn sig_message(e: &Envelope) -> Result<Vec<u8>, String> {
     Ok([
         e.schema.as_bytes(),
         &[0],
-        &unhex::<32>(&e.site_id)?,
+        &unhex::<32>(&e.community_id)?,
         &unhex::<32>(&e.user)?,
         &unhex::<32>(&e.pukaar_key)?,
         &e.version.to_be_bytes(),
@@ -377,21 +377,21 @@ fn sig_message(e: &Envelope) -> Result<Vec<u8>, String> {
     .concat())
 }
 
-/// Seal the list under the site key of `key_epoch` and sign it.
+/// Seal the list under the community key of `key_epoch` and sign it.
 pub fn build(
     author: &SigningKey,
-    site_id: &Key,
+    community_id: &Key,
     user: &Key,
     version: u64,
     key_epoch: u64,
     body: &Body,
-    site_key: &Key,
+    community_key: &Key,
 ) -> Result<Envelope, String> {
     let body = check(body)?;
-    let boxed = encrypt(site_key, &serde_json::to_vec(&body).expect("json"));
+    let boxed = encrypt(community_key, &serde_json::to_vec(&body).expect("json"));
     let mut e = Envelope {
         schema: SCHEMA.into(),
-        site_id: hex::encode(site_id),
+        community_id: hex::encode(community_id),
         user: hex::encode(user),
         pukaar_key: hex::encode(author.verifying_key().to_bytes()),
         version,
@@ -423,12 +423,12 @@ pub fn verify(e: &Envelope) -> Result<(), String> {
         .map_err(|_| "bad showcase signature".to_string())
 }
 
-/// Check the signature, open the body with the site key of its epoch, and check every cap again.
-pub fn open(e: &Envelope, site_keys: &BTreeMap<u64, Key>) -> Result<Body, String> {
+/// Check the signature, open the body with the community key of its epoch, and check every cap again.
+pub fn open(e: &Envelope, community_keys: &BTreeMap<u64, Key>) -> Result<Body, String> {
     verify(e)?;
-    let sk = site_keys
+    let sk = community_keys
         .get(&e.key_epoch)
-        .ok_or_else(|| format!("no site key for epoch {}", e.key_epoch))?;
+        .ok_or_else(|| format!("no community key for epoch {}", e.key_epoch))?;
     let boxed = [
         hex::decode(&e.nonce).map_err(|_| "bad nonce hex")?,
         hex::decode(&e.ciphertext).map_err(|_| "bad ciphertext hex")?,
@@ -751,9 +751,9 @@ mod tests {
         assert_eq!(open(&e, &keys).unwrap(), check(&body).unwrap());
         assert!(
             open(&e, &BTreeMap::from([(1, [8u8; 32])])).is_err(),
-            "wrong site key"
+            "wrong community key"
         );
-        assert!(open(&e, &BTreeMap::new()).is_err(), "no site key");
+        assert!(open(&e, &BTreeMap::new()).is_err(), "no community key");
         let no_cid = Image {
             cid: String::new(),
             sha256: "0".repeat(64),

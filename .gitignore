@@ -62,8 +62,8 @@ Grant.md
 # Local planning notes (not for the repo)
 docs/idea-docs/
 
-# pukaar_sites guest ELF (built by programs/pukaar_sites/build.sh)
-programs/pukaar_sites/*.bin
+# pukaar_communities guest ELF (built by programs/pukaar_communities/build.sh)
+programs/pukaar_communities/*.bin
 
 docs/superpowers/
 docs/seo-reports/

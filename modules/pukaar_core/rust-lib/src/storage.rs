@@ -249,7 +249,7 @@ fn note_bring_up(r: &Result<(), String>) {
     *STATUS.lock().unwrap() = (r.is_ok(), r.as_ref().err().cloned());
 }
 
-/// `site_info.storage`: the fetch result (`pending`, `error`) plus `ready`. A fetch error wins over
+/// `community_info.storage`: the fetch result (`pending`, `error`) plus `ready`. A fetch error wins over
 /// the bring-up error, because it came later.
 pub fn merge_status(storage: &mut Value, ready: bool, error: Option<String>) {
     storage["ready"] = json!(ready);

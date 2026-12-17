@@ -41,14 +41,14 @@
       lib = nixpkgs.lib;
       systems = [ "aarch64-darwin" "x86_64-darwin" "aarch64-linux" "x86_64-linux" ];
       # The builder copies only rust-lib/ into the crate build, so the path dependency of `logic` on
-      # programs/pukaar_sites/rules (outside this folder) cannot resolve. Copy the rules crate from
+      # programs/pukaar_communities/rules (outside this folder) cannot resolve. Copy the rules crate from
       # the repo into logic/ at build time and point the path at the copy. Git keeps one copy.
       srcFor = system: nixpkgs.legacyPackages.${system}.runCommand "pukaar_core-src" { } ''
         cp -r ${./.} $out
         chmod -R u+w $out
-        cp -r ${../../programs/pukaar_sites/rules} $out/rust-lib/logic/pukaar_sites_rules
+        cp -r ${../../programs/pukaar_communities/rules} $out/rust-lib/logic/pukaar_communities_rules
         substituteInPlace $out/rust-lib/logic/Cargo.toml \
-          --replace-fail '../../../../programs/pukaar_sites/rules' 'pukaar_sites_rules'
+          --replace-fail '../../../../programs/pukaar_communities/rules' 'pukaar_communities_rules'
       '';
       # Build scripts of the wallet tree download files. The Nix sandbox has no network, so Nix fetches them
       # (fixed hash) and the scripts read them from the variables of `rustEnv`. LEZ v0.4.1 locks

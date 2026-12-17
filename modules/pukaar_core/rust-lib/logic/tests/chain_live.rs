@@ -13,12 +13,12 @@ const RPC_URL: &str = "https://testnet.lez.logos.co";
 /// The zone of the LEZ v0.4.1 testnet (`getZoneId`). A reset gives a new one: the app must refuse to send.
 const ZONE_V0_4_1_TESTNET: &str =
     "52a0e23142834d7fd34215a14622015982d3c0b2e5c0252a74addf9bb6671bcb";
-/// NEEDS THE V0.4.1 DEPLOY: the account id (base58) of the deployed `pukaar_sites` program on the v0.4.1 testnet.
+/// NEEDS THE V0.4.1 DEPLOY: the account id (base58) of the deployed `pukaar_communities` program on the v0.4.1 testnet.
 /// Empty until then; the roster test below fails with a message while it is.
 const NEEDS_DEPLOY_PROGRAM_ID_B58: &str = "";
-/// NEEDS THE V0.4.1 DEPLOY: the id (64 hex) of the test site that `create_site` made there, whose members are the
+/// NEEDS THE V0.4.1 DEPLOY: the id (64 hex) of the test community that `create_community` made there, whose members are the
 /// test users 1 (super admin), 2 (admin) and 3 (removed), `roster_len` 4.
-const NEEDS_DEPLOY_SITE_ID_HEX: &str = "";
+const NEEDS_DEPLOY_COMMUNITY_ID_HEX: &str = "";
 
 fn rpc() -> HttpRpc {
     HttpRpc::new(RPC_URL)
@@ -65,18 +65,18 @@ fn the_zone_the_clock_and_the_account_shape_are_those_of_lez_v0_4_1() {
 }
 
 #[test]
-#[ignore = "needs the v0.4.1 deploy of pukaar_sites: set NEEDS_DEPLOY_* above"]
-fn the_real_testnet_site_has_the_expected_roles() {
+#[ignore = "needs the v0.4.1 deploy of pukaar_communities: set NEEDS_DEPLOY_* above"]
+fn the_real_testnet_community_has_the_expected_roles() {
     assert!(
-        !NEEDS_DEPLOY_PROGRAM_ID_B58.is_empty() && !NEEDS_DEPLOY_SITE_ID_HEX.is_empty(),
-        "deploy pukaar_sites on the LEZ v0.4.1 testnet, make the test site, and set NEEDS_DEPLOY_* in this file"
+        !NEEDS_DEPLOY_PROGRAM_ID_B58.is_empty() && !NEEDS_DEPLOY_COMMUNITY_ID_HEX.is_empty(),
+        "deploy pukaar_communities on the LEZ v0.4.1 testnet, make the test community, and set NEEDS_DEPLOY_* in this file"
     );
     let program: AccountId = bs58::decode(NEEDS_DEPLOY_PROGRAM_ID_B58)
         .into_vec()
         .unwrap()
         .try_into()
         .unwrap();
-    let site: [u8; 32] = hex::decode(NEEDS_DEPLOY_SITE_ID_HEX)
+    let community: [u8; 32] = hex::decode(NEEDS_DEPLOY_COMMUNITY_ID_HEX)
         .unwrap()
         .try_into()
         .unwrap();
@@ -86,7 +86,7 @@ fn the_real_testnet_site_has_the_expected_roles() {
             .verifying_key()
             .to_bytes()
     };
-    let c = Chain::shared(program, site, acct(1));
+    let c = Chain::shared(program, community, acct(1));
     for n in [2, 3] {
         c.lock().unwrap().track(acct(n));
     }

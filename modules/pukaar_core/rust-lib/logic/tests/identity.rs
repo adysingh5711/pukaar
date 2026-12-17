@@ -11,29 +11,29 @@ fn tmp(tag: &str) -> PathBuf {
     std::env::temp_dir().join(format!("pukaar-id-{tag}-{}", std::process::id()))
 }
 
-fn blob(s: &Site) -> String {
-    export_identity(&s.asha.key, &s.asha.store.site, PW).unwrap()
+fn blob(s: &Community) -> String {
+    export_identity(&s.asha.key, &s.asha.store.community, PW).unwrap()
 }
 
 #[test]
-fn export_then_import_restores_key_and_site() {
-    let s = Site::new();
+fn export_then_import_restores_key_and_community() {
+    let s = Community::new();
     let b = blob(&s);
     assert!(b.starts_with("pukaar-id-1:"));
-    let (key, site) = import_identity(&b, PW).unwrap();
+    let (key, community) = import_identity(&b, PW).unwrap();
     assert_eq!(key.to_bytes(), s.asha.key.to_bytes());
-    assert_eq!(site, s.asha.store.site);
+    assert_eq!(community, s.asha.store.community);
 }
 
-/// Made by v0.2.0 (key = [7; 32], site = [9; 32], password PW). Every backup a user holds must
+/// Made by v0.2.0 (key = [7; 32], community = [9; 32], password PW). Every backup a user holds must
 /// keep importing: changing the KDF or the layout means a new version prefix, not this one.
 const V1_BACKUP: &str = "pukaar-id-1:b1332844aff36cca3fb8e05bc8c48c776c5ff90fa5b5f4e06b4e51982b6c69be37a11d42b9c72290c1e041db800009f6f2851a61a6afedce695238e2533402efc8ef35f279e9275caba9968119fe1175f97802fd9863e7b2a7bc80004cda98886390744a016b32c202a5f29453c82df9884b4acb43dcb36f";
 
 #[test]
 fn an_existing_v1_backup_still_imports() {
-    let (key, site) = import_identity(V1_BACKUP, PW).unwrap();
+    let (key, community) = import_identity(V1_BACKUP, PW).unwrap();
     assert_eq!(key.to_bytes(), [7; 32]);
-    assert_eq!(site, [9; 32]);
+    assert_eq!(community, [9; 32]);
 }
 
 /// The UI gives a core call 20 s in all; the import's own work (Argon2id, ~15 ms here) must stay
@@ -51,26 +51,26 @@ fn import_fits_the_ui_call_budget() {
 
 #[test]
 fn the_blob_does_not_contain_the_key() {
-    let s = Site::new();
+    let s = Community::new();
     assert!(!blob(&s).contains(&hex::encode(s.asha.key.to_bytes())));
 }
 
 #[test]
 fn two_exports_differ() {
-    let s = Site::new();
+    let s = Community::new();
     assert_ne!(blob(&s), blob(&s), "fresh salt and nonce each time");
 }
 
 #[test]
 fn wrong_password_fails() {
-    let s = Site::new();
+    let s = Community::new();
     let e = import_identity(&blob(&s), "not the password").unwrap_err();
     assert!(e.contains("wrong password"), "{e}");
 }
 
 #[test]
 fn tampered_blob_fails() {
-    let s = Site::new();
+    let s = Community::new();
     let mut b = blob(&s).into_bytes();
     let i = b.len() - 3;
     b[i] = if b[i] == b'0' { b'1' } else { b'0' };
@@ -80,7 +80,7 @@ fn tampered_blob_fails() {
 
 #[test]
 fn wrong_version_and_junk_are_refused() {
-    let s = Site::new();
+    let s = Community::new();
     let v2 = blob(&s).replacen("pukaar-id-1:", "pukaar-id-2:", 1);
     assert!(import_identity(&v2, PW).unwrap_err().contains("version"));
     for junk in [
@@ -96,25 +96,25 @@ fn wrong_version_and_junk_are_refused() {
 
 #[test]
 fn short_password_is_rejected() {
-    let s = Site::new();
-    let e = export_identity(&s.asha.key, &s.asha.store.site, "short").unwrap_err();
+    let s = Community::new();
+    let e = export_identity(&s.asha.key, &s.asha.store.community, "short").unwrap_err();
     assert!(e.contains("at least 8"), "{e}");
 }
 
 #[test]
 fn pasted_whitespace_is_tolerated() {
-    let s = Site::new();
+    let s = Community::new();
     let b = format!("  {}\n", blob(&s));
     assert!(import_identity(&b, PW).is_ok());
 }
 
 #[test]
 fn import_into_a_fresh_device_gives_an_empty_node_with_the_same_identity() {
-    let s = Site::new();
+    let s = Community::new();
     let dir = tmp("fresh");
     let n = import_into(&dir, &blob(&s), PW, 0).unwrap();
     assert_eq!(n.me(), s.asha.me());
-    assert_eq!(n.store.site, s.asha.store.site);
+    assert_eq!(n.store.community, s.asha.store.community);
     assert!(n.store.events.is_empty(), "history arrives through sync");
     let back = load(&dir).unwrap().unwrap();
     assert_eq!(back.me(), s.asha.me());
@@ -122,8 +122,8 @@ fn import_into_a_fresh_device_gives_an_empty_node_with_the_same_identity() {
 }
 
 #[test]
-fn import_is_refused_when_a_site_exists() {
-    let s = Site::new();
+fn import_is_refused_when_a_community_exists() {
+    let s = Community::new();
     let dir = tmp("taken");
     save(&s.ravi, &dir).unwrap();
     let e = import_into(&dir, &blob(&s), PW, 0).err().unwrap();
@@ -134,7 +134,7 @@ fn import_is_refused_when_a_site_exists() {
 
 #[test]
 fn a_failed_import_writes_nothing() {
-    let s = Site::new();
+    let s = Community::new();
     let dir = tmp("nothing");
     assert!(import_into(&dir, &blob(&s), "wrong password", 0).is_err());
     assert!(load(&dir).unwrap().is_none());
@@ -154,8 +154,8 @@ fn note(n: &mut Node) -> Result<pukaar_logic::event::Event, String> {
 }
 
 /// Asha has two events out there (seq 0 and 1); then she restores on a new device.
-fn restored(tag: &str) -> (Site, Node, PathBuf) {
-    let mut s = Site::new();
+fn restored(tag: &str) -> (Community, Node, PathBuf) {
+    let mut s = Community::new();
     note(&mut s.asha).unwrap();
     note(&mut s.asha).unwrap();
     s.sync();

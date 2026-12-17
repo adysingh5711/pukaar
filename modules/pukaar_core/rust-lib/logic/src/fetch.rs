@@ -1,6 +1,6 @@
 //! Storage fetchers: they fill the cached copy of what the chain only points to.
 //!
-//! The `Site` record holds the CID and the SHA-256 of `details.json`, `places.json` and the keyring.
+//! The `Community` record holds the CID and the SHA-256 of `details.json`, `places.json` and the keyring.
 //! A `Member` record holds the same for `profile.json`. `fetch_cycle` downloads each file through
 //! the `Store` trait, checks the SHA-256 against the chain value, and fills `Fetched`. A node copies
 //! `Fetched` into its own fields (`Node::apply_fetched`). Nothing here runs inside a module call:
@@ -23,7 +23,7 @@ use crate::rpc::{refresh, Rpc, SharedChain};
 use crate::showcase::{self, Project};
 use crate::sync::{Wire, BLOB_CHUNK, MAX_CHUNKS, MAX_FALLBACK};
 use ed25519_dalek::SigningKey;
-use pukaar_sites_rules::{Member, Rank, Site};
+use pukaar_communities_rules::{Community, Member, Rank};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -43,8 +43,8 @@ pub trait Store: Send + Sync {
     }
 }
 
-pub const DETAILS_SCHEMA: &str = "pukaar.site.details/1";
-pub const PLACES_SCHEMA: &str = "pukaar.site.places/1";
+pub const DETAILS_SCHEMA: &str = "pukaar.community.details/1";
+pub const PLACES_SCHEMA: &str = "pukaar.community.places/1";
 /// A blob over this size is refused, whatever the chain says.
 const MAX_BLOB: usize = 1 << 20;
 
@@ -90,7 +90,7 @@ const MAX_CHUNKS_PER_MIN: usize = 400;
 /// Chain read, then fetch, again while the fetch found new accounts.
 const ROUNDS: usize = 3;
 
-/// `details.json`: the site settings the old genesis event held.
+/// `details.json`: the community settings the old genesis event held.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Details {
     pub schema: String,
@@ -213,8 +213,8 @@ pub struct Fetched {
     /// How many files of the chain records have not arrived (or did not match) yet.
     pub pending: usize,
     pub error: Option<String>,
-    /// Our site keys, from the keyring. Empty when we are not in it.
-    site_keys: BTreeMap<u64, Key>,
+    /// Our community keys, from the keyring. Empty when we are not in it.
+    community_keys: BTreeMap<u64, Key>,
     announces: BTreeMap<Key, Announce>,
     /// Where `announces` are saved after each change (`persist_in`).
     announces_file: Option<PathBuf>,
@@ -240,7 +240,7 @@ pub struct Fetched {
     /// are accepted as chunks, and only with this SHA-256.
     asked: HashMap<String, (Key, Instant)>,
     parts: HashMap<String, Partial>,
-    /// Wire messages for the module to put on the site channel (`BlobReq`).
+    /// Wire messages for the module to put on the community channel (`BlobReq`).
     pub out: Vec<Wire>,
     /// How long before we ask again for the same file. Tests make it short.
     pub req_every: Duration,
@@ -263,7 +263,7 @@ impl Default for Fetched {
             showcase: BTreeMap::new(),
             pending: 0,
             error: None,
-            site_keys: BTreeMap::new(),
+            community_keys: BTreeMap::new(),
             announces: BTreeMap::new(),
             announces_file: None,
             showcase_announces: BTreeMap::new(),
@@ -294,7 +294,7 @@ impl Fetched {
     }
 
     /// Keep the announce when its signature holds and its version is the highest for that author.
-    /// The caller checked the site. True when it was kept.
+    /// The caller checked the community. True when it was kept.
     pub fn note_announce(&mut self, a: Announce) -> bool {
         let kept = a.verify().is_ok() && keep_newest(&mut self.announces, a);
         if kept {
@@ -303,7 +303,7 @@ impl Fetched {
         kept
     }
 
-    /// `note_announce` for a showcase announce. The caller checked the site and that the author is an active member.
+    /// `note_announce` for a showcase announce. The caller checked the community and that the author is an active member.
     pub fn note_showcase(&mut self, a: Announce) -> bool {
         let kept = a.verify_in(showcase::ANNOUNCE_DOMAIN).is_ok()
             && keep_newest(&mut self.showcase_announces, a);
@@ -375,26 +375,26 @@ impl Fetched {
         newer
     }
 
-    /// Keep the announces in `dir` (one file per site, like the known accounts of the chain cache) and load
+    /// Keep the announces in `dir` (one file per community, like the known accounts of the chain cache) and load
     /// what an earlier run kept. The files that we hold are kept in `dir` too (`insert`). A restart then does not lose an edit that no admin batch sent yet. The file
     /// is only a cache: each announce is checked again as it loads, and a damaged file is ignored.
-    pub fn persist_in(&mut self, dir: &Path, site: &Key) {
+    pub fn persist_in(&mut self, dir: &Path, community: &Key) {
         self.blobs = Some(dir.to_path_buf());
-        let file = dir.join(format!("announces-{}", hex::encode(site)));
+        let file = dir.join(format!("announces-{}", hex::encode(community)));
         let kept: Vec<Announce> = std::fs::read(&file)
             .ok()
             .and_then(|b| postcard::from_bytes(&b).ok())
             .unwrap_or_default();
-        for a in kept.into_iter().filter(|a| a.site == *site) {
+        for a in kept.into_iter().filter(|a| a.community == *community) {
             self.note_announce(a);
         }
         self.announces_file = Some(file);
-        let file = dir.join(format!("showcase-announces-{}", hex::encode(site)));
+        let file = dir.join(format!("showcase-announces-{}", hex::encode(community)));
         let kept: Vec<Announce> = std::fs::read(&file)
             .ok()
             .and_then(|b| postcard::from_bytes(&b).ok())
             .unwrap_or_default();
-        for a in kept.into_iter().filter(|a| a.site == *site) {
+        for a in kept.into_iter().filter(|a| a.community == *community) {
             self.note_showcase(a);
         }
         self.showcase_file = Some(file);
@@ -599,12 +599,12 @@ impl Fetched {
         self.announces.values().cloned().collect()
     }
 
-    /// Our site keys by epoch (empty when we are not in the keyring).
-    pub fn site_keys(&self) -> BTreeMap<u64, Key> {
-        self.site_keys.clone()
+    /// Our community keys by epoch (empty when we are not in the keyring).
+    pub fn community_keys(&self) -> BTreeMap<u64, Key> {
+        self.community_keys.clone()
     }
 
-    /// `site_info.storage`.
+    /// `community_info.storage`.
     pub fn status_json(&self) -> serde_json::Value {
         serde_json::json!({ "pending": self.pending, "error": self.error })
     }
@@ -727,15 +727,15 @@ fn about_of(b: &profile::Body) -> About {
 }
 
 /// Steward or above, super admins included.
-pub fn is_staff(site: &Site, m: &Member) -> bool {
-    site.is_super(&m.user) || Rank::from(m.role) >= Rank::Steward
+pub fn is_staff(community: &Community, m: &Member) -> bool {
+    community.is_super(&m.user) || Rank::from(m.role) >= Rank::Steward
 }
 
 /// An announce moves the pointer of a member when readers would accept the file: a resident's own, or an
 /// admin's own (an admin who names themselves is an admin too, O5). A steward's own file needs the signature
 /// of an admin, so a steward's announce does not count.
-pub fn takes_announce(site: &Site, m: &Member) -> bool {
-    !is_staff(site, m) || site.is_super(&m.user) || Rank::from(m.role) >= Rank::Admin
+pub fn takes_announce(community: &Community, m: &Member) -> bool {
+    !is_staff(community, m) || community.is_super(&m.user) || Rank::from(m.role) >= Rank::Admin
 }
 
 /// The reader error for a staff profile that no admin signed (O5). It is no storage fault.
@@ -745,7 +745,7 @@ const NOT_BY_ADMIN: &str = "a staff name needs the signature of an admin";
 /// who names themselves is an admin too). `admins` are the Pukaar keys of the active admins.
 fn read_profile(
     bytes: &[u8],
-    site: &Site,
+    community: &Community,
     m: &Member,
     version: u64,
     me: &SigningKey,
@@ -754,12 +754,12 @@ fn read_profile(
 ) -> Result<profile::Body, String> {
     let e = profile::from_bytes(bytes)?;
     let author = account(&e.pukaar_key);
-    let own = author == Some(m.pukaar_key) && !is_staff(site, m);
-    if e.site_id != hex::encode(site.site_id) || e.user != hex::encode(m.user) {
+    let own = author == Some(m.pukaar_key) && !is_staff(community, m);
+    if e.community_id != hex::encode(community.community_id) || e.user != hex::encode(m.user) {
         return Err("the file belongs to someone else".into());
     }
     if !own && !author.is_some_and(|a| admins.contains(&a)) {
-        return Err(if is_staff(site, m) {
+        return Err(if is_staff(community, m) {
             NOT_BY_ADMIN
         } else {
             "the file belongs to someone else"
@@ -773,15 +773,15 @@ fn read_profile(
 }
 
 fn cycle(store: &dyn Store, chain: &SharedChain, fx: &SharedFetched, me: &SigningKey) -> bool {
-    let (Some(site), members) = chain.lock().unwrap().snapshot() else {
+    let (Some(community), members) = chain.lock().unwrap().snapshot() else {
         return false;
     };
-    let site_hex = hex::encode(site.site_id);
+    let community_hex = hex::encode(community.community_id);
     let announces = fx.lock().unwrap().announces.clone();
     // The newest profile of a member: the announce when its version is higher than the chain pointer.
     // A staff profile counts only with the signature of an admin (O5): a steward's own announce is not used.
     let pointer = |m: &Member| match announces.get(&m.pukaar_key) {
-        Some(a) if a.version > m.profile_version && takes_announce(&site, m) => {
+        Some(a) if a.version > m.profile_version && takes_announce(&community, m) => {
             (a.cid.clone(), a.sha256, a.version)
         }
         _ => (m.profile_cid.clone(), m.profile_sha256, m.profile_version),
@@ -790,8 +790,9 @@ fn cycle(store: &dyn Store, chain: &SharedChain, fx: &SharedFetched, me: &Signin
         .values()
         .filter(|a| !members.iter().any(|m| m.pukaar_key == a.author))
         .collect();
-    let active =
-        |m: &Member| m.status == pukaar_sites_rules::MemberStatus::Active && m.revoked.is_none();
+    let active = |m: &Member| {
+        m.status == pukaar_communities_rules::MemberStatus::Active && m.revoked.is_none()
+    };
     // A showcase counts only from an active member whose chain key signed the announce. Its covers are read too.
     let (shows, held) = {
         let f = fx.lock().unwrap();
@@ -817,9 +818,9 @@ fn cycle(store: &dyn Store, chain: &SharedChain, fx: &SharedFetched, me: &Signin
         })
         .collect();
     let mut want = vec![
-        (site.keyring_cid.clone(), site.keyring_sha256),
-        (site.details_cid.clone(), site.details_sha256),
-        (site.places_cid.clone(), site.places_sha256),
+        (community.keyring_cid.clone(), community.keyring_sha256),
+        (community.details_cid.clone(), community.details_sha256),
+        (community.places_cid.clone(), community.places_sha256),
     ];
     want.extend(members.iter().map(pointer).map(|(c, s, _)| (c, s)));
     want.extend(strangers.iter().map(|a| (a.cid.clone(), a.sha256)));
@@ -902,12 +903,12 @@ fn cycle(store: &dyn Store, chain: &SharedChain, fx: &SharedFetched, me: &Signin
         .collect();
     let file = |cid: &str| by_cid.get(cid).map(|b| b.as_slice());
 
-    // The keyring: our site keys, and the accounts to read.
-    let mut site_keys = std::mem::take(&mut f.site_keys);
-    if let Some(bytes) = file(&site.keyring_cid) {
+    // The keyring: our community keys, and the accounts to read.
+    let mut community_keys = std::mem::take(&mut f.community_keys);
+    if let Some(bytes) = file(&community.keyring_cid) {
         let ring = profile::keyring_from_bytes(bytes).and_then(|r| {
-            if r.site_id != site_hex || r.epoch != site.key_epoch {
-                return Err("the keyring is for another site or epoch".to_string());
+            if r.community_id != community_hex || r.epoch != community.key_epoch {
+                return Err("the keyring is for another community or epoch".to_string());
             }
             Ok(r)
         });
@@ -917,8 +918,8 @@ fn cycle(store: &dyn Store, chain: &SharedChain, fx: &SharedFetched, me: &Signin
                     Ok(entries) => grew |= chain.lock().unwrap().set_keyring(&entries),
                     Err(e) => errors.push(format!("keyring: {e}")),
                 }
-                // Not in the keyring (waiting for approval, or removed): no site key, and no storage fault.
-                site_keys = profile::open_keyring(&r, me).unwrap_or_else(|e| {
+                // Not in the keyring (waiting for approval, or removed): no community key, and no storage fault.
+                community_keys = profile::open_keyring(&r, me).unwrap_or_else(|e| {
                     if !profile::is_no_access(&e) {
                         errors.push(format!("keyring: {e}"));
                     }
@@ -929,8 +930,8 @@ fn cycle(store: &dyn Store, chain: &SharedChain, fx: &SharedFetched, me: &Signin
         }
     }
 
-    let details = file(&site.details_cid).map(Details::from_bytes);
-    let places = file(&site.places_cid).map(Places::from_bytes);
+    let details = file(&community.details_cid).map(Details::from_bytes);
+    let places = file(&community.places_cid).map(Places::from_bytes);
     let (mut config, mut reasons) = (f.config.clone(), f.reasons.clone());
     match details {
         Some(Ok(d)) => (config, reasons) = (Some(d.config()), d.reasons()),
@@ -949,17 +950,17 @@ fn cycle(store: &dyn Store, chain: &SharedChain, fx: &SharedFetched, me: &Signin
     let mut signed = f.signed.clone();
     let admins: BTreeSet<Key> = members
         .iter()
-        .filter(|m| active(m) && (site.is_super(&m.user) || Rank::from(m.role) >= Rank::Admin))
+        .filter(|m| active(m) && (community.is_super(&m.user) || Rank::from(m.role) >= Rank::Admin))
         .map(|m| m.pukaar_key)
         .collect();
     for m in &members {
         let (cid, _, version) = pointer(m);
         let Some(bytes) = file(&cid) else { continue };
-        match read_profile(bytes, &site, m, version, me, &site_keys, &admins) {
+        match read_profile(bytes, &community, m, version, me, &community_keys, &admins) {
             Ok(b) => {
                 names.insert(m.pukaar_key, clean(&b.display_name));
                 about.insert(m.pukaar_key, about_of(&b));
-                if is_staff(&site, m) {
+                if is_staff(&community, m) {
                     signed.insert(m.pukaar_key);
                 } else {
                     signed.remove(&m.pukaar_key);
@@ -971,7 +972,7 @@ fn cycle(store: &dyn Store, chain: &SharedChain, fx: &SharedFetched, me: &Signin
                 about.remove(&m.pukaar_key);
                 signed.remove(&m.pukaar_key);
             }
-            Err(e) if site_keys.is_empty() && profile::is_no_access(&e) => {} // we hold no site key: expected
+            Err(e) if community_keys.is_empty() && profile::is_no_access(&e) => {} // we hold no community key: expected
             Err(e) => errors.push(format!(
                 "profile {}: {e}",
                 crate::node::fingerprint(&m.pukaar_key)
@@ -983,7 +984,7 @@ fn cycle(store: &dyn Store, chain: &SharedChain, fx: &SharedFetched, me: &Signin
         let Some(e) = file(&a.cid).and_then(|b| profile::from_bytes(b).ok()) else {
             continue;
         };
-        let genuine = e.site_id == site_hex
+        let genuine = e.community_id == community_hex
             && e.pukaar_key == hex::encode(a.author)
             && e.version == a.version
             && profile::verify(&e).is_ok();
@@ -992,7 +993,7 @@ fn cycle(store: &dyn Store, chain: &SharedChain, fx: &SharedFetched, me: &Signin
         }
         // A joiner that waits for approval: show the name if our key can open the profile.
         if genuine {
-            if let Ok(body) = profile::open(&e, me, &site_keys) {
+            if let Ok(body) = profile::open(&e, me, &community_keys) {
                 names.insert(a.author, clean(&body.display_name));
                 about.insert(a.author, about_of(&body));
             }
@@ -1008,14 +1009,14 @@ fn cycle(store: &dyn Store, chain: &SharedChain, fx: &SharedFetched, me: &Signin
         }
         let Some(bytes) = file(&a.cid) else { continue };
         let read = showcase::from_bytes(bytes).and_then(|e| {
-            if e.site_id != site_hex
+            if e.community_id != community_hex
                 || e.user != hex::encode(m.user)
                 || e.pukaar_key != hex::encode(m.pukaar_key)
                 || e.version != a.version
             {
                 return Err("the file does not match its announce".to_string());
             }
-            showcase::open(&e, &site_keys)
+            showcase::open(&e, &community_keys)
         });
         match read {
             Ok(b) => {
@@ -1034,7 +1035,7 @@ fn cycle(store: &dyn Store, chain: &SharedChain, fx: &SharedFetched, me: &Signin
                     },
                 );
             }
-            Err(e) if site_keys.is_empty() && profile::is_no_access(&e) => {}
+            Err(e) if community_keys.is_empty() && profile::is_no_access(&e) => {}
             Err(e) => errors.push(format!(
                 "showcase {}: {e}",
                 crate::node::fingerprint(&m.pukaar_key)
@@ -1050,7 +1051,7 @@ fn cycle(store: &dyn Store, chain: &SharedChain, fx: &SharedFetched, me: &Signin
         .retain(|c, _| keep.contains(c.as_str()) || recent.contains(c));
     f.asked.retain(|c, _| keep.contains(c.as_str()));
     f.parts.retain(|c, _| keep.contains(c.as_str()));
-    f.site_keys = site_keys;
+    f.community_keys = community_keys;
     f.pending = pending;
     f.error = errors.into_iter().next();
     if (

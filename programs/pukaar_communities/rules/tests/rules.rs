@@ -1,10 +1,10 @@
-//! Table tests of the Site and Member rules. `W` plays the program: for each instruction it runs the
-//! apply of every shard (signer `Member`, `Site`, targets) and commits only if all pass.
+//! Table tests of the Community and Member rules. `W` plays the program: for each instruction it runs the
+//! apply of every shard (signer `Member`, `Community`, targets) and commits only if all pass.
 //! Role cases are ported from `pukaar_core/rust-lib/logic/tests/{super_admin,lifecycle}.rs`.
 //! The notice cases there wait for P4.
 #![allow(clippy::type_complexity)]
 
-use pukaar_sites_rules::*;
+use pukaar_communities_rules::*;
 use std::collections::BTreeMap;
 
 const NOW: u64 = 1_000_000;
@@ -29,11 +29,11 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-fn create_args() -> CreateSite {
-    CreateSite {
+fn create_args() -> CreateCommunity {
+    CreateCommunity {
         creator: acct(A),
         salt: h(9),
-        site_id: seed::site_id(&acct(A), &h(9)),
+        community_id: seed::community_id(&acct(A), &h(9)),
         pukaar_key: h(0xA1),
         details_cid: "details1".into(),
         details_sha256: h(11),
@@ -47,8 +47,15 @@ fn create_args() -> CreateSite {
     }
 }
 
-fn body(n: u8, site_id: [u8; 32], nonce: u64) -> JoinBody {
-    JoinBody { site_id, user_account: acct(n), user_schnorr_pk: [n; 32], pukaar_ed_pk: [n + 100; 32], nonce, valid_until_ms: NOW + 1000 }
+fn body(n: u8, community_id: [u8; 32], nonce: u64) -> JoinBody {
+    JoinBody {
+        community_id,
+        user_account: acct(n),
+        user_schnorr_pk: [n; 32],
+        pukaar_ed_pk: [n + 100; 32],
+        nonce,
+        valid_until_ms: NOW + 1000,
+    }
 }
 
 /// Body ‖ two unchecked signatures (O11 off).
@@ -59,19 +66,19 @@ fn req(b: &JoinBody) -> [u8; JOIN_REQ_LEN] {
 type R = Result<(), RuleError>;
 
 struct W {
-    site: Site,
+    community: Community,
     m: BTreeMap<AccountId, Member>,
     nonce: u64,
 }
 
 impl W {
     fn new() -> W {
-        let (site, creator) = apply_create(&create_args(), NOW).unwrap();
-        W { site, m: BTreeMap::from([(acct(A), creator)]), nonce: 0 }
+        let (community, creator) = apply_create(&create_args(), NOW).unwrap();
+        W { community, m: BTreeMap::from([(acct(A), creator)]), nonce: 0 }
     }
 
-    /// `Site::new()` of the ported tests, with the steward promoted to admin "Deputy".
-    fn deputy_site() -> W {
+    /// `Community::new()` of the ported tests, with the steward promoted to admin "Deputy".
+    fn deputy_community() -> W {
         let mut w = W::new();
         let a = w.me(A);
         w.approve(a, &[(D, Role::Admin), (S, Role::Steward), (ASHA, Role::Resident), (RAVI, Role::Resident), (MEERA, Role::Resident)])
@@ -81,7 +88,7 @@ impl W {
 
     /// The true rank, as an honest client claims it.
     fn rank(&self, n: u8) -> Rank {
-        if self.site.is_super(&acct(n)) { Rank::SuperAdmin } else { self.m[&acct(n)].role.into() }
+        if self.community.is_super(&acct(n)) { Rank::SuperAdmin } else { self.m[&acct(n)].role.into() }
     }
 
     fn me(&self, n: u8) -> Actor {
@@ -94,17 +101,17 @@ impl W {
 
     fn signer(&self, a: &Actor) -> R {
         let m = self.m.get(&a.account).ok_or(RuleError::NotActive)?;
-        check_signer(m, &self.site.site_id, a, NOW)
+        check_signer(m, &self.community.community_id, a, NOW)
     }
 
     fn approve(&mut self, a: Actor, items: &[(u8, Role)]) -> R {
-        let len = self.site.roster_len;
+        let len = self.community.roster_len;
         self.approve_at(a, items, len)
     }
 
     fn approve_at(&mut self, a: Actor, items: &[(u8, Role)], expected_roster_len: u32) -> R {
         self.signer(&a)?;
-        let sid = self.site.site_id;
+        let sid = self.community.community_id;
         let (mut out, mut new) = (vec![], 0);
         for &(n, role) in items {
             let pre = self.m.get(&acct(n));
@@ -119,16 +126,16 @@ impl W {
             };
             out.push(apply_approve(pre, &item, &sid, &a, NOW)?);
         }
-        let site = apply_approve_site(&self.site, &a, expected_roster_len, new, "keyring2", h(14), NOW)?;
-        self.site = site;
+        let community = apply_approve_community(&self.community, &a, expected_roster_len, new, "keyring2", h(14), NOW)?;
+        self.community = community;
         out.into_iter().for_each(|m| drop(self.m.insert(m.user, m)));
         Ok(())
     }
 
     fn set_role(&mut self, a: Actor, n: u8, role: Role) -> R {
         self.signer(&a)?;
-        check_site_claim(&self.site, &a)?;
-        check_not_super(&self.site, &[acct(n)])?;
+        check_community_claim(&self.community, &a)?;
+        check_not_super(&self.community, &[acct(n)])?;
         let m = apply_set_role(self.get(n)?, role, &a, NOW)?;
         self.m.insert(m.user, m);
         Ok(())
@@ -140,40 +147,40 @@ impl W {
 
     fn revoke_why(&mut self, a: Actor, n: u8, reason: [u8; 32]) -> R {
         self.signer(&a)?;
-        let site = apply_revoke_site(&self.site, &a, &[acct(n)], "keyring3", h(15), NOW)?;
+        let community = apply_revoke_community(&self.community, &a, &[acct(n)], "keyring3", h(15), NOW)?;
         let m = apply_revoke(self.get(n)?, reason, &a, NOW)?;
-        self.site = site;
+        self.community = community;
         self.m.insert(m.user, m);
         Ok(())
     }
 
     fn sup_add(&mut self, a: Actor, n: u8) -> R {
         self.signer(&a)?;
-        let site = apply_super_admin_add(&self.site, &a, &acct(n), NOW)?;
+        let community = apply_super_admin_add(&self.community, &a, &acct(n), NOW)?;
         let m = apply_super_admin_promote(self.get(n)?, &a, NOW)?;
-        self.site = site;
+        self.community = community;
         self.m.insert(m.user, m);
         Ok(())
     }
 
     fn sup_remove(&mut self, a: Actor, n: u8) -> R {
         self.signer(&a)?;
-        self.site = apply_super_admin_remove(&self.site, &a, &acct(n), NOW)?;
+        self.community = apply_super_admin_remove(&self.community, &a, &acct(n), NOW)?;
         Ok(())
     }
 
     fn sup_transfer(&mut self, a: Actor, n: u8) -> R {
         self.signer(&a)?;
-        let site = apply_super_admin_transfer(&self.site, &a, &acct(n), NOW)?;
+        let community = apply_super_admin_transfer(&self.community, &a, &acct(n), NOW)?;
         let m = apply_super_admin_promote(self.get(n)?, &a, NOW)?;
-        self.site = site;
+        self.community = community;
         self.m.insert(m.user, m);
         Ok(())
     }
 
     fn set_profile(&mut self, a: Actor, n: u8, version: u64) -> R {
         self.signer(&a)?;
-        check_site_claim(&self.site, &a)?;
+        check_community_claim(&self.community, &a)?;
         let m = apply_set_profile(self.get(n)?, "profile2", h(21), version, &a, NOW)?;
         self.m.insert(m.user, m);
         Ok(())
@@ -181,7 +188,7 @@ impl W {
 
     fn anchor(&self, n: u8) -> R {
         let rec = CheckpointRecord {
-            site_id: self.site.site_id,
+            community_id: self.community.community_id,
             heads_root: h(30),
             n_events: 1,
             signer_pk: self.get(n)?.pukaar_key,
@@ -193,7 +200,7 @@ impl W {
     }
 
     fn supers(&self) -> Vec<AccountId> {
-        self.site.super_admins.iter().flatten().copied().collect()
+        self.community.super_admins.iter().flatten().copied().collect()
     }
 }
 
@@ -258,8 +265,8 @@ fn can_table() {
         // pointers: admins only
         (St, SetProfile, Some(Re), false),
         (Ad, SetProfile, Some(Su), true),
-        (St, SetSite, None, false),
-        (Ad, SetSite, None, true),
+        (St, SetCommunity, None, false),
+        (Ad, SetCommunity, None, true),
         // anchor: any active member
         (Re, Anchor, None, true),
     ];
@@ -272,7 +279,7 @@ fn can_table() {
 
 #[test]
 fn role_change_and_revoke_cannot_touch_the_genesis_super_admin() {
-    let mut w = W::deputy_site();
+    let mut w = W::deputy_community();
     run(
         &mut w,
         &[
@@ -288,7 +295,7 @@ fn role_change_and_revoke_cannot_touch_the_genesis_super_admin() {
 
 #[test]
 fn only_a_super_admin_grants_or_changes_the_admin_role() {
-    let mut w = W::deputy_site();
+    let mut w = W::deputy_community();
     run(
         &mut w,
         &[
@@ -310,7 +317,7 @@ fn only_a_super_admin_grants_or_changes_the_admin_role() {
 
 #[test]
 fn a_super_admin_adds_one_more_member_and_no_third() {
-    let mut w = W::deputy_site();
+    let mut w = W::deputy_community();
     run(
         &mut w,
         &[
@@ -329,7 +336,7 @@ fn a_super_admin_adds_one_more_member_and_no_third() {
 /// On chain the two removals are ordered: the second signer is no longer a super admin.
 #[test]
 fn mutual_removal_keeps_the_first() {
-    let mut w = W::deputy_site();
+    let mut w = W::deputy_community();
     run(
         &mut w,
         &[
@@ -348,7 +355,7 @@ fn mutual_removal_keeps_the_first() {
 /// Two super admins each remove the other and add a new one: only the first fits.
 #[test]
 fn adds_over_the_limit_keep_the_first() {
-    let mut w = W::deputy_site();
+    let mut w = W::deputy_community();
     run(
         &mut w,
         &[
@@ -364,7 +371,7 @@ fn adds_over_the_limit_keep_the_first() {
 
 #[test]
 fn transfer_hands_over_and_works_with_two() {
-    let mut w = W::deputy_site();
+    let mut w = W::deputy_community();
     run(
         &mut w,
         &[
@@ -385,7 +392,7 @@ fn transfer_hands_over_and_works_with_two() {
 
 #[test]
 fn there_is_always_a_super_admin() {
-    let mut w = W::deputy_site();
+    let mut w = W::deputy_community();
     run(
         &mut w,
         &[
@@ -400,7 +407,7 @@ fn there_is_always_a_super_admin() {
 
 #[test]
 fn revoke_needs_an_admin_and_a_reason_and_keeps_who_when_why() {
-    let mut w = W::deputy_site();
+    let mut w = W::deputy_community();
     run(
         &mut w,
         &[
@@ -417,15 +424,15 @@ fn revoke_needs_an_admin_and_a_reason_and_keeps_who_when_why() {
     let s = &w.m[&acct(S)];
     assert_eq!(effective_status(s, NOW), Effective::Removed);
     assert_eq!(s.revoked, Some(Revocation { by: acct(D), at_ms: NOW, reason_sha256: h(5) }));
-    assert_eq!(w.site.key_epoch, 2, "one revoke, one rotation");
-    assert_eq!((w.site.keyring_cid.as_str(), w.site.keyring_sha256), ("keyring3", h(15)));
+    assert_eq!(w.community.key_epoch, 2, "one revoke, one rotation");
+    assert_eq!((w.community.keyring_cid.as_str(), w.community.keyring_sha256), ("keyring3", h(15)));
 }
 
 #[test]
 fn a_removed_member_cannot_act_until_approved_again() {
-    let mut w = W::deputy_site();
+    let mut w = W::deputy_community();
     w.revoke(w.me(A), D).unwrap();
-    let len = w.site.roster_len;
+    let len = w.community.roster_len;
     run(
         &mut w,
         &[
@@ -440,12 +447,12 @@ fn a_removed_member_cannot_act_until_approved_again() {
     );
     let d = &w.m[&acct(D)];
     assert_eq!((d.revoked.clone(), d.status, d.role), (None, MemberStatus::Active, Role::Resident));
-    assert_eq!(w.site.roster_len, len, "the same record: the roster does not grow");
+    assert_eq!(w.community.roster_len, len, "the same record: the roster does not grow");
 }
 
 #[test]
 fn non_admins_cannot_approve() {
-    let mut w = W::deputy_site();
+    let mut w = W::deputy_community();
     run(
         &mut w,
         &[
@@ -464,19 +471,19 @@ fn non_admins_cannot_approve() {
 fn create_makes_the_creator_super_admin_and_first_member() {
     let w = W::new();
     let m = &w.m[&acct(A)];
-    assert_eq!(w.site.super_admins, [Some(acct(A)), None]);
+    assert_eq!(w.community.super_admins, [Some(acct(A)), None]);
     assert_eq!((m.role, m.status, m.granted_by), (Role::Admin, MemberStatus::Active, acct(A)));
-    assert_eq!((w.site.roster_len, w.site.key_epoch, w.site.created_at_ms), (1, 1, NOW));
-    assert_eq!(w.site.site_id, seed::site_id(&acct(A), &h(9)));
+    assert_eq!((w.community.roster_len, w.community.key_epoch, w.community.created_at_ms), (1, 1, NOW));
+    assert_eq!(w.community.community_id, seed::community_id(&acct(A), &h(9)));
     assert_eq!(w.rank(A), Rank::SuperAdmin);
 }
 
 #[test]
 fn create_table() {
-    let rows: &[(&str, fn(&mut CreateSite), R)] = &[
+    let rows: &[(&str, fn(&mut CreateCommunity), R)] = &[
         ("ok", |_| {}, Ok(())),
-        ("site_id of another salt", |a| a.salt = h(8), Err(RuleError::WrongSiteId)),
-        ("site_id of another creator", |a| a.creator = acct(D), Err(RuleError::WrongSiteId)),
+        ("community_id of another salt", |a| a.salt = h(8), Err(RuleError::WrongCommunityId)),
+        ("community_id of another creator", |a| a.creator = acct(D), Err(RuleError::WrongCommunityId)),
         ("empty details CID", |a| a.details_cid.clear(), Err(RuleError::BadCid)),
         ("129-byte places CID", |a| a.places_cid = "a".repeat(129), Err(RuleError::BadCid)),
         ("128-byte places CID", |a| a.places_cid = "a".repeat(CID_MAX), Ok(())),
@@ -494,10 +501,10 @@ fn create_table() {
 
 #[test]
 fn two_admins_approving_at_once_cannot_both_win() {
-    let mut w = W::deputy_site();
-    let seen = w.site.roster_len;
+    let mut w = W::deputy_community();
+    let seen = w.community.roster_len;
     w.approve_at(w.me(A), &[(OUT, Role::Resident)], seen).unwrap();
-    assert_eq!(w.site.roster_len, seen + 1);
+    assert_eq!(w.community.roster_len, seen + 1);
     assert_eq!(w.approve_at(w.me(D), &[(8, Role::Resident)], seen), Err(RuleError::StaleRoster));
     assert_eq!(w.approve_at(w.me(D), &[(8, Role::Resident)], seen + 1), Ok(()));
 }
@@ -505,7 +512,7 @@ fn two_admins_approving_at_once_cannot_both_win() {
 #[test]
 fn approve_item_table() {
     let w = W::new();
-    let sid = w.site.site_id;
+    let sid = w.community.community_id;
     let admin = w.me(A);
     let good = || ApproveItem {
         request: req(&body(OUT, sid, 5)),
@@ -516,7 +523,7 @@ fn approve_item_table() {
     };
     let rows: &[(&str, fn(&mut ApproveItem), R)] = &[
         ("ok", |_| {}, Ok(())),
-        ("request for another site", |i| i.request = req(&body(OUT, h(99), 5)), Err(RuleError::JoinWrongSite)),
+        ("request for another community", |i| i.request = req(&body(OUT, h(99), 5)), Err(RuleError::JoinWrongCommunity)),
         ("account not bound to the key", |i| i.request[18 + 32] ^= 1, Err(RuleError::KeyBinding)),
         ("schnorr key not bound to the account", |i| i.request[18 + 64] ^= 1, Err(RuleError::KeyBinding)),
         ("bad domain", |i| i.request[0] = b'x', Err(RuleError::BadJoinRequest)),
@@ -540,7 +547,7 @@ fn approve_item_table() {
 
 #[test]
 fn join_request_is_162_bytes_and_290_with_both_signatures() {
-    // domain + site_id + user_account + user_schnorr_pk + pukaar_ed_pk + nonce + valid_until_ms
+    // domain + community_id + user_account + user_schnorr_pk + pukaar_ed_pk + nonce + valid_until_ms
     assert_eq!(JOIN_DOMAIN.len() + 32 + 32 + 32 + 32 + 8 + 8, 162);
     assert_eq!(JOIN_BODY_LEN, 162);
     assert_eq!(JOIN_BODY_LEN + 64 + 64, JOIN_REQ_LEN);
@@ -555,7 +562,7 @@ fn join_request_is_162_bytes_and_290_with_both_signatures() {
 fn check_join_request_table() {
     let sid = h(1);
     let mut old = W::new().m[&acct(A)].clone();
-    old.site_id = sid;
+    old.community_id = sid;
     old.user = acct(OUT);
     old.last_req_nonce = 7;
     let other = Member { user: acct(D), ..old.clone() };
@@ -565,7 +572,7 @@ fn check_join_request_table() {
         ("nonce above the last", req(&body(OUT, sid, 8)), Some(&old), NOW, Ok(())),
         ("nonce equal to the last", req(&body(OUT, sid, 7)), Some(&old), NOW, Err(RuleError::StaleNonce)),
         ("nonce below the last", req(&body(OUT, sid, 2)), Some(&old), NOW, Err(RuleError::StaleNonce)),
-        ("wrong site_id", req(&body(OUT, h(2), 8)), Some(&old), NOW, Err(RuleError::JoinWrongSite)),
+        ("wrong community_id", req(&body(OUT, h(2), 8)), Some(&old), NOW, Err(RuleError::JoinWrongCommunity)),
         ("record of another user", req(&body(OUT, sid, 8)), Some(&other), NOW, Err(RuleError::WrongRecord)),
         ("valid until now", at(NOW), Some(&old), NOW, Ok(())),
         ("valid until 1 ms ago", at(NOW - 1), Some(&old), NOW, Err(RuleError::JoinExpired)),
@@ -586,11 +593,11 @@ fn account_id_matches_lez_v0_4_1() {
     assert_eq!(hex(&lez_account_id(&pk0)), "a3b531a5663f74825b2aade813c53fe1c042a1a7c1512e1966f4bdb43e31aa7b");
 }
 
-// ---------- set_role, set_profile, site pointers ----------
+// ---------- set_role, set_profile, community pointers ----------
 
 #[test]
 fn set_role_table() {
-    let mut w = W::deputy_site();
+    let mut w = W::deputy_community();
     run(
         &mut w,
         &[
@@ -622,7 +629,7 @@ fn set_role_table() {
 
 #[test]
 fn profile_version_must_grow() {
-    let mut w = W::deputy_site();
+    let mut w = W::deputy_community();
     let v = w.m[&acct(ASHA)].profile_version;
     assert_eq!(v, 1);
     run(
@@ -643,10 +650,10 @@ fn profile_version_must_grow() {
 }
 
 #[test]
-fn site_pointer_table() {
-    type Set = fn(&Site, &Actor, &str, [u8; 32], u64) -> Result<Site, RuleError>;
-    let w = W::deputy_site();
-    let sets: [(&str, Set, fn(&Site) -> (&str, [u8; 32])); 3] = [
+fn community_pointer_table() {
+    type Set = fn(&Community, &Actor, &str, [u8; 32], u64) -> Result<Community, RuleError>;
+    let w = W::deputy_community();
+    let sets: [(&str, Set, fn(&Community) -> (&str, [u8; 32])); 3] = [
         ("details", apply_set_details, |s| (&s.details_cid, s.details_sha256)),
         ("places", apply_set_places, |s| (&s.places_cid, s.places_sha256)),
         ("keyring", apply_set_keyring, |s| (&s.keyring_cid, s.keyring_sha256)),
@@ -661,11 +668,11 @@ fn site_pointer_table() {
             (w.me(D), "", Err(RuleError::BadCid)),
         ];
         for (actor, cid, want) in rows {
-            let got = set(&w.site, &actor, cid, h(40), NOW + 1);
+            let got = set(&w.community, &actor, cid, h(40), NOW + 1);
             assert_eq!(got.as_ref().map(|_| ()).map_err(|e| *e), want, "{what} {actor:?}");
             if let Ok(s) = got {
                 assert_eq!(get(&s), ("new1", h(40)), "{what}");
-                assert_eq!((s.updated_at_ms, s.key_epoch), (NOW + 1, w.site.key_epoch), "{what}");
+                assert_eq!((s.updated_at_ms, s.key_epoch), (NOW + 1, w.community.key_epoch), "{what}");
             }
         }
     }
@@ -675,9 +682,9 @@ fn site_pointer_table() {
 
 #[test]
 fn signer_check_table() {
-    let mut w = W::deputy_site();
+    let mut w = W::deputy_community();
     w.revoke(w.me(A), RAVI).unwrap();
-    let sid = w.site.site_id;
+    let sid = w.community.community_id;
     let rows: &[(&str, u8, Actor, [u8; 32], R)] = &[
         ("admin claims admin", D, claim(D, Rank::Admin), sid, Ok(())),
         ("super admin claims super admin", A, claim(A, Rank::SuperAdmin), sid, Ok(())),
@@ -685,23 +692,23 @@ fn signer_check_table() {
         ("admin claims steward", D, claim(D, Rank::Steward), sid, Err(RuleError::ClaimMismatch)),
         ("removed resident", RAVI, claim(RAVI, Rank::Resident), sid, Err(RuleError::NotActive)),
         ("record of another account", D, claim(S, Rank::Admin), sid, Err(RuleError::WrongRecord)),
-        ("record of another site", D, claim(D, Rank::Admin), h(99), Err(RuleError::WrongRecord)),
+        ("record of another community", D, claim(D, Rank::Admin), h(99), Err(RuleError::WrongRecord)),
     ];
-    for (what, rec, actor, site_id, want) in rows {
-        assert_eq!(&check_signer(&w.m[&acct(*rec)], site_id, actor, NOW), want, "{what}");
+    for (what, rec, actor, community_id, want) in rows {
+        assert_eq!(&check_signer(&w.m[&acct(*rec)], community_id, actor, NOW), want, "{what}");
     }
-    // the Site half of the claim: a plain admin claiming super, a super admin claiming plain admin
-    assert_eq!(check_site_claim(&w.site, &claim(D, Rank::SuperAdmin)), Err(RuleError::ClaimMismatch));
-    assert_eq!(check_site_claim(&w.site, &claim(A, Rank::Admin)), Err(RuleError::ClaimMismatch));
-    assert_eq!(check_site_claim(&w.site, &claim(A, Rank::SuperAdmin)), Ok(()));
-    // anchor: only for the checkpoint's own site
-    let rec = CheckpointRecord { site_id: h(99), heads_root: h(1), n_events: 1, signer_pk: h(2), sig_r: h(3), sig_s: h(4) };
+    // the Community half of the claim: a plain admin claiming super, a super admin claiming plain admin
+    assert_eq!(check_community_claim(&w.community, &claim(D, Rank::SuperAdmin)), Err(RuleError::ClaimMismatch));
+    assert_eq!(check_community_claim(&w.community, &claim(A, Rank::Admin)), Err(RuleError::ClaimMismatch));
+    assert_eq!(check_community_claim(&w.community, &claim(A, Rank::SuperAdmin)), Ok(()));
+    // anchor: only for the checkpoint's own community
+    let rec = CheckpointRecord { community_id: h(99), heads_root: h(1), n_events: 1, signer_pk: h(2), sig_r: h(3), sig_s: h(4) };
     assert_eq!(check_anchor_signer(&w.m[&acct(ASHA)], &rec, &acct(ASHA), NOW), Err(RuleError::WrongRecord));
 }
 
 #[test]
 fn effective_status_table() {
-    let w = W::deputy_site();
+    let w = W::deputy_community();
     let m = |n| w.m[&acct(n)].clone();
     let removed = Member { status: MemberStatus::Removed, ..m(S) };
     let revoked = Member { revoked: Some(Revocation { by: acct(A), at_ms: 1, reason_sha256: h(1) }), ..m(S) };
@@ -740,7 +747,7 @@ fn max_cid() -> String {
     "z".repeat(CID_MAX)
 }
 
-fn max_site() -> Site {
+fn max_community() -> Community {
     let (mut s, _) = apply_create(&create_args(), NOW).unwrap();
     s.super_admins = [Some(h(1)), Some(h(2))];
     (s.details_cid, s.places_cid, s.keyring_cid) = (max_cid(), max_cid(), max_cid());
@@ -765,14 +772,14 @@ fn max_member() -> Member {
 
 #[test]
 fn records_round_trip() {
-    let w = W::deputy_site();
-    let sites = [w.site.clone(), max_site()];
+    let w = W::deputy_community();
+    let communities = [w.community.clone(), max_community()];
     let members = [w.m[&acct(ASHA)].clone(), max_member()];
-    for s in sites {
+    for s in communities {
         let b = s.encode();
-        assert_eq!(Site::decode(&b), Some(s));
-        assert_eq!(Site::decode(&b[..b.len() - 1]), None);
-        assert_eq!(Site::decode(&[b.clone(), vec![0]].concat()), None);
+        assert_eq!(Community::decode(&b), Some(s));
+        assert_eq!(Community::decode(&b[..b.len() - 1]), None);
+        assert_eq!(Community::decode(&[b.clone(), vec![0]].concat()), None);
     }
     for m in members {
         let b = m.encode();
@@ -783,21 +790,21 @@ fn records_round_trip() {
 
 #[test]
 fn records_fit_the_shard_limit() {
-    // Site: 1 + 32*3 + 2*33 + 3*(4+128+32) + 8 + gates(17+50+34+33+33) + 8+8+4+8+8
+    // Community: 1 + 32*3 + 2*33 + 3*(4+128+32) + 8 + gates(17+50+34+33+33) + 8+8+4+8+8
     // Member: 1 + 32*3 + 1+1 + 32+8+8 + notice 74 + revoked 73 + 4 + (4+128+32) + 8 + attestation 42 + 32+8+8
-    let (site, member) = (max_site().encode().len(), max_member().encode().len());
-    assert_eq!((site, member), (866, 560));
-    assert!(site <= SHARD_MAX && member <= SHARD_MAX);
+    let (community, member) = (max_community().encode().len(), max_member().encode().len());
+    assert_eq!((community, member), (866, 560));
+    assert!(community <= SHARD_MAX && member <= SHARD_MAX);
     assert_eq!(SHARD_MAX, 102_400);
 }
 
 #[test]
 fn seed_vectors() {
     // python3: hashlib.sha256 over the same bytes
-    let sid = seed::site_id(&h(1), &h(2));
+    let sid = seed::community_id(&h(1), &h(2));
     let rows = [
-        ("site_id", sid, "90718851df4ca0db581828abba56be7e3c452da6adcb51d692b5f9ff02aaac10"),
-        ("site", seed::site(&sid), "3ecf057b22f93b0b7e99f2b01df20815434437957fb5173f82794ee628068c54"),
+        ("community_id", sid, "90718851df4ca0db581828abba56be7e3c452da6adcb51d692b5f9ff02aaac10"),
+        ("community", seed::community(&sid), "3ecf057b22f93b0b7e99f2b01df20815434437957fb5173f82794ee628068c54"),
         ("member", seed::member(&sid, &h(3)), "0d77d948b0dda96d1c0b4002b0812601d6f63bf1ae06c7c6f751d4e40eba520f"),
         ("roster page 1", seed::roster(&sid, 1), "4f0eafeeab3047dd8858caa348620b525d0a57a4c9554091e2a4ceea02d75fcd"),
         ("join batch", seed::join_batch(&sid, &h(4)), "aea68a4f46a504fa606b5d4f62c89da71a48e50237a32100756c25a51e198607"),

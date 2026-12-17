@@ -1,15 +1,15 @@
-//! Chain reads over JSON-RPC, and the cached copy of one site that the rest of the app uses.
+//! Chain reads over JSON-RPC, and the cached copy of one community that the rest of the app uses.
 //!
 //! The HTTP call sits behind the `Rpc` trait, so tests use a fake. The program has no member list:
-//! `Site.roster_len` is a count, and the `Roster` page seed of the rules crate is unused. So the
+//! `Community.roster_len` is a count, and the `Roster` page seed of the rules crate is unused. So the
 //! app reads the members it knows by account: the creator, the super admins, its own account and
 //! the accounts it learned from the keyring (`set_keyring`) and from hints (`hint`: an event, a join
 //! request or a profile announce). The chain `Member` record is the truth. Reads only, no transaction.
 
-use crate::chain::{b58, member_pda, shard_of, site_pda, AccountId, Roster};
+use crate::chain::{b58, community_pda, member_pda, shard_of, AccountId, Roster};
 use crate::event::Key;
 use crate::node::fingerprint;
-use pukaar_sites_rules::{Member, MemberStatus, Rank};
+use pukaar_communities_rules::{Member, MemberStatus, Rank};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
@@ -124,8 +124,8 @@ pub fn check_zone(rpc: &dyn Rpc, expected: &[u8; 32]) -> Result<(), ZoneMismatch
     }
 }
 
-/// The error of a read when the Site record does not exist (a site not created yet, or a wrong id).
-pub const NOT_ON_CHAIN: &str = "the site is not on the chain";
+/// The error of a read when the Community record does not exist (a community not created yet, or a wrong id).
+pub const NOT_ON_CHAIN: &str = "the community is not on the chain";
 
 /// The bytes of this program's actor state in account `id`. Empty when the account holds no record.
 pub fn get_account(rpc: &dyn Rpc, program: &AccountId, id: &AccountId) -> Result<Vec<u8>, String> {
@@ -141,13 +141,13 @@ pub const LEPTA_PER_LEZ: u128 = 1_000_000_000;
 // ---- Fees: the one place to change them. ----
 // Measured on a local LEZ v0.4.1 sequencer, Dec 2026, at base fee 8 (exec) and 8 (storage); `getFeeState` on the
 // testnet shows the next block's exec fee up to 9, so every figure below plans for 9. A successful call pays
-// `cycles * base_fee_exec + wire_bytes * base_fee_stor` whatever its `gas_limit` (lepta, at fee 8): create_site
+// `cycles * base_fee_exec + wire_bytes * base_fee_stor` whatever its `gas_limit` (lepta, at fee 8): create_community
 // 857,272; approve_batch of 3 1,744,888 (the dearest); set_profile 1,159,192; revoke 961,640; set_role 902,912;
 // super_admin add/transfer/remove 928,416/938,080/726,288; set_details/places/keyring about 717,000; anchor
 // 678,368; set_backup 624,192/651,344. A call that fails inside the program pays its whole declared gas, about
 // `8 * gas_limit` plus 5.7 to 12 k of bytes (4.0 M at 500 k).
 
-/// The execution gas limit that a write declares. create_site passes at 150,000 and reverts at 100,000, and every
+/// The execution gas limit that a write declares. create_community passes at 150,000 and reverts at 100,000, and every
 /// measured call fits: the dearest, approve_batch of 3 (1.74 M lepta, about 218,000 gas), is far below 500,000.
 /// A batch of 10 would not fit. The per-member step is derived, not measured: approve(1) was never run, and
 /// set_role(1) (902,912 lepta) is its floor, so the step is at most `(1,744,888 - 902,912) / 2 = 420,988` lepta
@@ -189,29 +189,29 @@ pub fn lez(lepta: u128) -> String {
     format!("{whole}.{}", format!("{frac:09}").trim_end_matches('0'))
 }
 
-/// Read the Site, then the Member of every account in `users` (plus the creator and the super
+/// Read the Community, then the Member of every account in `users` (plus the creator and the super
 /// admins). Returns the roster and the block id read before the accounts.
 pub fn read_roster(
     rpc: &dyn Rpc,
     program: &AccountId,
-    site_id: &[u8; 32],
+    community_id: &[u8; 32],
     users: &BTreeSet<AccountId>,
 ) -> Result<(Roster, u64), String> {
     // The block comes first: the accounts below are at least this new.
     let block = last_block(rpc)?;
-    let mut roster = Roster::new(*program, *site_id);
-    let site_at = site_pda(program, site_id);
-    let data = get_account(rpc, program, &site_at)?;
+    let mut roster = Roster::new(*program, *community_id);
+    let community_at = community_pda(program, community_id);
+    let data = get_account(rpc, program, &community_at)?;
     if data.is_empty() {
         return Err(NOT_ON_CHAIN.into());
     }
-    roster.apply(&site_at, &data)?;
-    let site = roster.site.clone().ok_or("no Site record")?;
+    roster.apply(&community_at, &data)?;
+    let community = roster.community.clone().ok_or("no Community record")?;
     let mut who = users.clone();
-    who.insert(site.creator);
-    who.extend(site.super_admins.iter().flatten());
+    who.insert(community.creator);
+    who.extend(community.super_admins.iter().flatten());
     for u in &who {
-        let at = member_pda(program, site_id, u);
+        let at = member_pda(program, community_id, u);
         roster.apply(&at, &get_account(rpc, program, &at)?)?;
     }
     Ok((roster, block))
@@ -266,23 +266,23 @@ pub fn rank_name(r: Rank) -> &'static str {
     }
 }
 
-/// The last good read of one site, with the error of the last failed one.
+/// The last good read of one community, with the error of the last failed one.
 pub struct Chain {
     program: AccountId,
-    site_id: [u8; 32],
+    community_id: [u8; 32],
     roster: Roster,
     /// The block id read before the newest good read. 0 until the first one.
     pub block: u64,
     pub ok: bool,
     pub error: Option<String>,
-    /// The last read found no Site record: not an outage, the site does not exist (yet).
+    /// The last read found no Community record: not an outage, the community does not exist (yet).
     pub missing: bool,
     /// When the newest good read ended (ms since 1970). 0 until the first one.
     pub read_ms: u64,
     /// Our own account: it pays the fee of every write.
     me: AccountId,
     /// Its native balance in lepta at the last good read, `None` until the first one. Read apart from the
-    /// roster: it shows before the site exists, so the user can fund the account first.
+    /// roster: it shows before the community exists, so the user can fund the account first.
     pub balance: Option<u128>,
     /// Accounts we trust enough to keep: our own, the ones `track` got, every account of a keyring that we
     /// saw (so a member that a revoke left out of the next keyring is still read, and listed as removed),
@@ -299,18 +299,18 @@ pub struct Chain {
     busy: bool,
 }
 
-/// How many unverified accounts one site may ask us to read.
+/// How many unverified accounts one community may ask us to read.
 pub const MAX_HINTS: usize = 256;
 
 pub type SharedChain = Arc<Mutex<Chain>>;
 
 impl Chain {
     /// `me` is our own LEZ account: its Member record gives us our role.
-    pub fn shared(program: AccountId, site_id: [u8; 32], me: AccountId) -> SharedChain {
+    pub fn shared(program: AccountId, community_id: [u8; 32], me: AccountId) -> SharedChain {
         Arc::new(Mutex::new(Chain {
             program,
-            site_id,
-            roster: Roster::new(program, site_id),
+            community_id,
+            roster: Roster::new(program, community_id),
             block: 0,
             ok: false,
             error: None,
@@ -332,9 +332,9 @@ impl Chain {
         self.users.insert(user);
     }
 
-    /// Keep `users` in `dir` (32 bytes per account, one file per site) and load what an earlier run kept.
+    /// Keep `users` in `dir` (32 bytes per account, one file per community) and load what an earlier run kept.
     pub fn persist_in(&mut self, dir: &std::path::Path) {
-        let file = dir.join(format!("accounts-{}", hex::encode(self.site_id)));
+        let file = dir.join(format!("accounts-{}", hex::encode(self.community_id)));
         let kept = std::fs::read(&file).unwrap_or_default();
         self.users.extend(
             kept.as_chunks::<32>()
@@ -358,8 +358,8 @@ impl Chain {
         }
     }
 
-    /// The keyring of the site: read every account in it. `entries` are (account, Pukaar key). Call
-    /// it only with a keyring whose SHA-256 matched `Site.keyring_sha256`. A `Member` record whose
+    /// The keyring of the community: read every account in it. `entries` are (account, Pukaar key). Call
+    /// it only with a keyring whose SHA-256 matched `Community.keyring_sha256`. A `Member` record whose
     /// key differs from the entry is ignored at the next read. A newer keyring replaces the older.
     /// True when it names an account that the last keyring did not.
     pub fn set_keyring(&mut self, entries: &[(AccountId, Key)]) -> bool {
@@ -388,10 +388,10 @@ impl Chain {
         self.hints.insert(user)
     }
 
-    /// The Site record and the records of every member the chain gave us.
-    pub fn snapshot(&self) -> (Option<pukaar_sites_rules::Site>, Vec<Member>) {
+    /// The Community record and the records of every member the chain gave us.
+    pub fn snapshot(&self) -> (Option<pukaar_communities_rules::Community>, Vec<Member>) {
         (
-            self.roster.site.clone(),
+            self.roster.community.clone(),
             self.roster.members().cloned().collect(),
         )
     }
@@ -443,18 +443,18 @@ impl Chain {
     }
 
     pub fn status_json(&self) -> Value {
-        let site = self.roster.site.as_ref();
+        let community = self.roster.community.as_ref();
         json!({
             "block": self.block, "ok": self.ok, "error": self.error, "missing": self.missing, "read_ms": self.read_ms,
-            "roster_len": site.map(|s| s.roster_len), "known": self.roster.members().count(),
-            "details_cid": site.map(|s| &s.details_cid), "places_cid": site.map(|s| &s.places_cid),
+            "roster_len": community.map(|s| s.roster_len), "known": self.roster.members().count(),
+            "details_cid": community.map(|s| &s.details_cid), "places_cid": community.map(|s| &s.places_cid),
         })
     }
 
     fn row(&self, m: &Member, names: &BTreeMap<Key, String>) -> Value {
         let sup = self
             .roster
-            .site
+            .community
             .as_ref()
             .is_some_and(|s| s.is_super(&m.user));
         json!({
@@ -478,7 +478,7 @@ impl Chain {
         Some(v)
     }
 
-    /// The `members`, `super_admins` and `revoked` lists of `site_info`, in a fixed order.
+    /// The `members`, `super_admins` and `revoked` lists of `community_info`, in a fixed order.
     pub fn people_json(&self, names: &BTreeMap<Key, String>) -> Value {
         let now = now_ms();
         let mut all: Vec<&Member> = self.roster.members().collect();
@@ -524,13 +524,13 @@ impl Chain {
 /// Read the chain now and store the result. The lock is held only to take the inputs and to store
 /// the result, never during the network calls. A failed read keeps the old cache and sets `error`.
 pub fn refresh(chain: &Mutex<Chain>, rpc: &dyn Rpc) {
-    let (program, site_id, users, me) = {
+    let (program, community_id, users, me) = {
         let c = chain.lock().unwrap();
         let all = c.users.iter().chain(c.expect.keys()).chain(&c.hints);
-        (c.program, c.site_id, all.copied().collect(), c.me)
+        (c.program, c.community_id, all.copied().collect(), c.me)
     };
     let funds = balance(rpc, &me);
-    let r = read_roster(rpc, &program, &site_id, &users);
+    let r = read_roster(rpc, &program, &community_id, &users);
     let mut c = chain.lock().unwrap();
     c.busy = false;
     c.balance = funds.ok().or(c.balance); // a failed read keeps the last balance
@@ -591,8 +591,8 @@ mod tests {
     }
 
     const PROGRAM: &str = "Gs1EWbwJKSBGRBiR7xasYtkrfCyUGJ52Vx4ASsDLooVK";
-    const SITE_ID: &str = "89169de759a670a419cbe3d179e972c2cd03513f020570b296bd64e5b7904dc0";
-    const SITE: &str = include_str!("../tests/fixtures/getaccount_site.json");
+    const COMMUNITY_ID: &str = "89169de759a670a419cbe3d179e972c2cd03513f020570b296bd64e5b7904dc0";
+    const COMMUNITY: &str = include_str!("../tests/fixtures/getaccount_site.json");
 
     fn program() -> AccountId {
         bs58::decode(PROGRAM)
@@ -601,8 +601,8 @@ mod tests {
             .try_into()
             .unwrap()
     }
-    fn site_id() -> [u8; 32] {
-        hex::decode(SITE_ID).unwrap().try_into().unwrap()
+    fn community_id() -> [u8; 32] {
+        hex::decode(COMMUNITY_ID).unwrap().try_into().unwrap()
     }
     /// The LEZ account of test user `n` (seed `[n; 32]`), as in the testnet scenario.
     fn acct(n: u8) -> AccountId {
@@ -615,9 +615,9 @@ mod tests {
     }
 
     fn fake() -> Fake {
-        let (p, s) = (program(), site_id());
+        let (p, s) = (program(), community_id());
         let mut m = HashMap::new();
-        m.insert(b58(&site_pda(&p, &s)), SITE.to_string());
+        m.insert(b58(&community_pda(&p, &s)), COMMUNITY.to_string());
         for (n, f) in [
             (
                 1u8,
@@ -643,7 +643,7 @@ mod tests {
 
     /// A chain that tracks t1, t2 and t3, as the join requests of 2.3b will make it.
     fn chain() -> SharedChain {
-        let c = Chain::shared(program(), site_id(), acct(2));
+        let c = Chain::shared(program(), community_id(), acct(2));
         for n in [1, 3] {
             c.lock().unwrap().track(acct(n));
         }
@@ -797,7 +797,7 @@ mod tests {
     /// Change the record of test user `n` that the fake chain serves.
     fn edit(f: &Fake, n: u8, change: impl Fn(&mut Member)) {
         let p = program();
-        let at = b58(&member_pda(&p, &site_id(), &acct(n)));
+        let at = b58(&member_pda(&p, &community_id(), &acct(n)));
         let mut m =
             crate::chain::decode_member(&shard_of(&f.accounts.lock().unwrap()[&at], &p).unwrap())
                 .unwrap();
@@ -815,10 +815,12 @@ mod tests {
     fn a_promoted_or_revoked_author_is_judged_by_the_newest_role() {
         use crate::event::Body;
         let (c, f) = (chain(), fake());
-        edit(&f, 2, |m| m.role = pukaar_sites_rules::Role::Resident);
+        edit(&f, 2, |m| m.role = pukaar_communities_rules::Role::Resident);
         refresh(&c, &f); // block 100: t2 is a resident
-        let mut n =
-            crate::node::Node::join(ed25519_dalek::SigningKey::from_bytes(&[2; 32]), site_id());
+        let mut n = crate::node::Node::join(
+            ed25519_dalek::SigningKey::from_bytes(&[2; 32]),
+            community_id(),
+        );
         n.attach_chain(c.clone());
         n.config = crate::reducer::Config {
             categories: vec!["water".into()],
@@ -857,14 +859,14 @@ mod tests {
             "a resident cannot acknowledge"
         );
         *f.block.lock().unwrap() = Some(200);
-        edit(&f, 2, |m| m.role = pukaar_sites_rules::Role::Steward);
+        edit(&f, 2, |m| m.role = pukaar_communities_rules::Role::Steward);
         refresh(&c, &f);
         assert!(
             !n.state().rejected.contains_key(&old.id),
             "promoted: the old event counts with the newest role"
         );
         *f.block.lock().unwrap() = Some(300);
-        let revoke = pukaar_sites_rules::Revocation {
+        let revoke = pukaar_communities_rules::Revocation {
             by: acct(1),
             at_ms: 1,
             reason_sha256: [0; 32],
@@ -903,7 +905,7 @@ mod tests {
             );
         }
         *f.block.lock().unwrap() = Some(105);
-        let t2 = b58(&member_pda(&program(), &site_id(), &acct(2)));
+        let t2 = b58(&member_pda(&program(), &community_id(), &acct(2)));
         f.accounts.lock().unwrap().insert(t2, r#"{"result":{"data":{"actor_states":{"Gs1EWbwJKSBGRBiR7xasYtkrfCyUGJ52Vx4ASsDLooVK":[1,2,3]}}}}"#.into());
         refresh(&c, &f);
         let g = c.lock().unwrap();
@@ -913,7 +915,7 @@ mod tests {
     }
 
     #[test]
-    fn a_site_that_is_not_on_the_chain_is_an_error() {
+    fn a_community_that_is_not_on_the_chain_is_an_error() {
         let c = Chain::shared(program(), [7; 32], acct(1));
         refresh(&c, &fake());
         let g = c.lock().unwrap();
@@ -993,13 +995,15 @@ mod tests {
         serde_json::from_str(&n.identity_json()).unwrap()
     }
 
-    /// A node of t2 (an admin) on the real site: the chain feeds its roles, lists and identity.
+    /// A node of t2 (an admin) on the real community: the chain feeds its roles, lists and identity.
     #[test]
     fn a_node_reads_roles_lists_and_identity_from_the_cache() {
         use crate::event::Body;
         let c = chain();
-        let mut n =
-            crate::node::Node::join(ed25519_dalek::SigningKey::from_bytes(&[2; 32]), site_id());
+        let mut n = crate::node::Node::join(
+            ed25519_dalek::SigningKey::from_bytes(&[2; 32]),
+            community_id(),
+        );
         n.attach_chain(c.clone());
         // details.json and places.json come in 2.3b: stand in for them here.
         n.config = crate::reducer::Config {
@@ -1039,7 +1043,7 @@ mod tests {
             (Some("Admin"), Some(false))
         );
         assert!(me["revoked"].is_null());
-        let info: Value = serde_json::from_str(&n.site_info_json()).unwrap();
+        let info: Value = serde_json::from_str(&n.community_info_json()).unwrap();
         assert_eq!(info["members"].as_array().unwrap().len(), 2);
         assert_eq!(info["revoked"].as_array().unwrap().len(), 1);
         assert_eq!(info["super_admins"].as_array().unwrap().len(), 1);
@@ -1060,7 +1064,7 @@ mod tests {
             ..fake()
         };
         refresh(&c, &gone);
-        let info: Value = serde_json::from_str(&n.site_info_json()).unwrap();
+        let info: Value = serde_json::from_str(&n.community_info_json()).unwrap();
         assert_eq!(info["members"].as_array().unwrap().len(), 2);
         assert_eq!(
             (
@@ -1072,8 +1076,10 @@ mod tests {
         assert!(info["chain"]["error"].as_str().unwrap().contains("offline"));
 
         // t3 sees its own removal.
-        let mut n3 =
-            crate::node::Node::join(ed25519_dalek::SigningKey::from_bytes(&[3; 32]), site_id());
+        let mut n3 = crate::node::Node::join(
+            ed25519_dalek::SigningKey::from_bytes(&[3; 32]),
+            community_id(),
+        );
         n3.attach_chain(c);
         let me = idj(&n3);
         assert!(

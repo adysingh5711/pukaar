@@ -25,7 +25,7 @@ bs58 = "0.5"
 hex = "0.4"
 pukaar_logic = { path = "logic", features = ["http"] }
 serde_json = "1"
-# The LEZ wallet crate signs and sends the writes (same tag as the runner of programs/pukaar_sites).
+# The LEZ wallet crate signs and sends the writes (same tag as the runner of programs/pukaar_communities).
 wallet = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1" }
 lee = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", tag = "v0.4.1" }
 # `WalletCore<C>` is generic over its client: the writer names `SequencerClient` (the wallet does not re-export it).

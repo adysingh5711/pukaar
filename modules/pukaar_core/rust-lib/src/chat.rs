@@ -33,9 +33,9 @@ const OPENING_GROUP: &str = "Waiting for the other members to join the group.";
 const OLD_GROUP: &str = "Rejoining: you restarted, so this group moves to a new chat. Your message waits and goes to the new chat.";
 const MOVING: &str = "A member restarted, so this group moves to a new chat. Your message waits and goes to the new chat.";
 const NOBODY: &str = "Nobody else of this group is known. Make a new group instead.";
-const NOT_GROUP: &str = "That is not a group of this site.";
+const NOT_GROUP: &str = "That is not a group of this community.";
 /// Shown when chat, not Pukaar, created the shared Delivery node (see `delivery_adopted`).
-const OTHER_MODE: &str = "Chat started the shared Delivery node first, so it runs in the chat's setup and not in Pukaar's. Messages should work. If the site stops syncing, restart Basecamp.";
+const OTHER_MODE: &str = "Chat started the shared Delivery node first, so it runs in the chat's setup and not in Pukaar's. Messages should work. If the community stops syncing, restart Basecamp.";
 
 fn proxy() -> PluginProxy {
     LogosModuleSDK::new().plugin(MODULE)
@@ -92,13 +92,13 @@ fn chat_of(id: &str) -> Result<Chat, String> {
     }
 }
 
-/// Chat is for active members of the site, both ends.
+/// Chat is for active members of the community, both ends.
 fn active(node: &Node, who: &Key) -> Result<(), String> {
     let members = node.approved_keys();
     if members.contains(&node.me()) && members.contains(who) {
         Ok(())
     } else {
-        Err("Chat is for active members of this site.".into())
+        Err("Chat is for active members of this community.".into())
     }
 }
 
@@ -117,7 +117,7 @@ fn status_json() -> Value {
     }
 }
 
-/// Start the module, then announce its address to the site when it is new (a new one at each start; the
+/// Start the module, then announce its address to the community when it is new (a new one at each start; the
 /// announce repeats from `send_queued`). With a new address we also ask the others for theirs: they may have
 /// restarted while we were away, and Delivery does not keep their announces for us.
 pub fn ensure() -> Result<Value, String> {
@@ -126,10 +126,10 @@ pub fn ensure() -> Result<Value, String> {
         .and_then(|st| {
             let addr = st["address"].as_str().unwrap_or_default().to_owned();
             chats(|node, book, outbox| {
-                let (site, now) = (node.store.site, now_ms());
-                if let Some(a) = book.announce(&node.key, &site, &addr, now) {
+                let (community, now) = (node.store.community, now_ms());
+                if let Some(a) = book.announce(&node.key, &community, &addr, now) {
                     outbox.push(a);
-                    outbox.extend(book.ask(&node.key, &site, now));
+                    outbox.extend(book.ask(&node.key, &community, now));
                 }
                 Ok(())
             })?;
@@ -236,7 +236,7 @@ pub fn send(id: &str, text: &str) -> Result<Value, String> {
     }
 }
 
-/// The chat list: `{"threads", "known", "chat"}` (see `ChatBook::threads_json`; the groups of the site are in it). `known` lists the members whose
+/// The chat list: `{"threads", "known", "chat"}` (see `ChatBook::threads_json`; the groups of the community are in it). `known` lists the members whose
 /// chat address has arrived. A conversation that someone opened with us is linked to the member by the sender
 /// of its first message.
 // ponytail: the first message of each conversation without a link is read on every call (a chat of another app
@@ -309,9 +309,9 @@ pub fn mark_read(id: &str) -> Result<Value, String> {
 /// others for their chat address (at most once a minute), with ours: the one who opens a chat refreshes the addresses.
 pub fn messages(id: &str) -> Result<Value, String> {
     chats(|node, book, outbox| {
-        let site = node.store.site;
-        if let Some(ask) = book.ask(&node.key, &site, now_ms()) {
-            outbox.extend(book.resend(&node.key, &site));
+        let community = node.store.community;
+        if let Some(ask) = book.ask(&node.key, &community, now_ms()) {
+            outbox.extend(book.resend(&node.key, &community));
             outbox.push(ask);
         }
         Ok(())
@@ -408,7 +408,7 @@ pub fn group_create(name: &str, who: &[Key]) -> Result<Value, String> {
     Ok(json!({ "ok": true, "convo": convo }))
 }
 
-/// Add members to a group of the site. Any member of the group can; the ones that are in already are skipped.
+/// Add members to a group of the community. Any member of the group can; the ones that are in already are skipped.
 pub fn group_add(convo: &str, who: &[Key]) -> Result<Value, String> {
     let who = chats(|node, book, _| {
         if !book.is_group(convo) {

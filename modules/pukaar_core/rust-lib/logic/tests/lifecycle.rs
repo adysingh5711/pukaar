@@ -49,7 +49,7 @@ fn status(n: &Node, issue: Id) -> Status {
 
 #[test]
 fn claim_reopen_claim_confirm() {
-    let mut s = Site::new();
+    let mut s = Community::new();
     let i = report(&mut s.asha);
     s.sync();
     s.steward
@@ -119,7 +119,7 @@ fn claim_reopen_claim_confirm() {
 
 #[test]
 fn an_unanswered_report_has_no_ack_or_claim_time() {
-    let mut s = Site::new();
+    let mut s = Community::new();
     report(&mut s.asha);
     let v = &issues(&s.asha, 20)[0];
     assert!(v["acked_ts"].is_null() && v["claimed_ts"].is_null());
@@ -127,7 +127,7 @@ fn an_unanswered_report_has_no_ack_or_claim_time() {
 
 #[test]
 fn forbidden_transitions_are_inert_and_visible() {
-    let mut s = Site::new();
+    let mut s = Community::new();
     let i = report(&mut s.asha);
     s.sync();
     let e1 = s
@@ -172,7 +172,7 @@ fn forbidden_transitions_are_inert_and_visible() {
 
 #[test]
 fn fixer_cannot_confirm_own_fix() {
-    let mut s = Site::new();
+    let mut s = Community::new();
     let i = s
         .steward
         .publish(
@@ -235,7 +235,7 @@ fn fixer_cannot_confirm_own_fix() {
 
 #[test]
 fn two_residents_reopen_a_wontfix() {
-    let mut s = Site::new();
+    let mut s = Community::new();
     let i = report(&mut s.asha);
     s.sync();
     s.steward
@@ -274,7 +274,7 @@ fn two_residents_reopen_a_wontfix() {
 
 #[test]
 fn membership_and_caps() {
-    let mut s = Site::new();
+    let mut s = Community::new();
     // no chain role: the node signs, the reducer rejects and keeps the event
     let mut stranger = node(new_key(), &s.roles);
     let r = report(&mut stranger);
@@ -295,7 +295,7 @@ fn membership_and_caps() {
 
 #[test]
 fn anchored_checkpoint_shows_in_timeline() {
-    let mut s = Site::new();
+    let mut s = Community::new();
     let i = report(&mut s.asha);
     s.sync();
     let cp: serde_json::Value = serde_json::from_str(&s.ravi.checkpoint_json()).unwrap();
@@ -340,10 +340,10 @@ fn anchored_checkpoint_shows_in_timeline() {
 }
 
 #[test]
-fn site_info_reports_the_latest_anchor() {
-    let mut s = Site::new();
+fn community_info_reports_the_latest_anchor() {
+    let mut s = Community::new();
     let info =
-        |n: &Node| -> serde_json::Value { serde_json::from_str(&n.site_info_json()).unwrap() };
+        |n: &Node| -> serde_json::Value { serde_json::from_str(&n.community_info_json()).unwrap() };
     assert!(
         info(&s.steward)["last_anchor"].is_null(),
         "nothing anchored yet"
@@ -383,9 +383,9 @@ fn site_info_reports_the_latest_anchor() {
 }
 
 #[test]
-fn site_info_lists_the_map_and_identity_has_the_chain_role() {
-    let s = Site::new();
-    let info = json(&s.admin.site_info_json());
+fn community_info_lists_the_map_and_identity_has_the_chain_role() {
+    let s = Community::new();
+    let info = json(&s.admin.community_info_json());
     assert_eq!(info["locations"][0]["code"], "W-03");
     assert_eq!(info["name"], "Dhun test");
     let me = json(&s.asha.identity_json());
@@ -398,12 +398,12 @@ fn site_info_lists_the_map_and_identity_has_the_chain_role() {
         (&boss["role"], &boss["super_admin"]),
         (&"Admin".into(), &true.into())
     );
-    assert_eq!(boss["site"], hex::encode(util::SITE));
+    assert_eq!(boss["community"], hex::encode(util::COMMUNITY));
 }
 
 #[test]
 fn updates_track_what_happens_next() {
-    let mut s = Site::new();
+    let mut s = Community::new();
     let i = report(&mut s.asha);
     s.sync();
     s.steward
@@ -470,7 +470,7 @@ fn updates_track_what_happens_next() {
 
 #[test]
 fn unlisted_place_needs_a_landmark() {
-    let mut s = Site::new();
+    let mut s = Community::new();
     let bare = s
         .asha
         .publish(
@@ -498,13 +498,13 @@ fn unlisted_place_needs_a_landmark() {
     let st = s.asha.state();
     assert!(st.rejected[&bare.id].contains("landmark"));
     assert_eq!(st.issues[&ok.id].landmark, "pipe behind tent 4");
-    let info: serde_json::Value = serde_json::from_str(&s.asha.site_info_json()).unwrap();
+    let info: serde_json::Value = serde_json::from_str(&s.asha.community_info_json()).unwrap();
     assert_eq!(info["locations"][0]["group"], "Water points");
 }
 
 #[test]
 fn finished_cards_carry_no_pending_next_step() {
-    let mut s = Site::new();
+    let mut s = Community::new();
     let (done, dup, other) = (
         report(&mut s.asha),
         report(&mut s.asha),
@@ -570,7 +570,7 @@ fn report_text(n: &mut Node, text: &str) -> Result<pukaar_logic::event::Event, S
 
 #[test]
 fn an_oversize_hindi_report_is_refused_and_nothing_is_inserted() {
-    let mut s = Site::new();
+    let mut s = Community::new();
     let hindi = "नल टपक रहा है ".repeat(15); // 210 chars, 540 bytes
     assert!(hindi.chars().count() < MAX_TEXT && hindi.len() > MAX_TEXT);
     let before = s.asha.store.events.len();
@@ -585,7 +585,7 @@ fn an_oversize_hindi_report_is_refused_and_nothing_is_inserted() {
 
 #[test]
 fn an_oversize_note_is_refused() {
-    let mut s = Site::new();
+    let mut s = Community::new();
     let i = report(&mut s.asha);
     s.sync();
     let before = s.steward.store.events.len();
@@ -607,7 +607,7 @@ fn an_oversize_note_is_refused() {
 
 #[test]
 fn an_event_over_the_size_cap_is_refused() {
-    let mut s = Site::new();
+    let mut s = Community::new();
     let before = s.admin.store.events.len();
     let e = s
         .admin
@@ -625,7 +625,7 @@ fn an_event_over_the_size_cap_is_refused() {
 
 #[test]
 fn the_board_lists_oldest_reports_first() {
-    let mut s = Site::new();
+    let mut s = Community::new();
     report_at(&mut s.asha, 30);
     report_at(&mut s.ravi, 10);
     report_at(&mut s.meera, 20);
@@ -638,9 +638,9 @@ fn the_board_lists_oldest_reports_first() {
 }
 
 #[test]
-fn sla_flags_follow_the_site_settings() {
-    // the test site: acknowledge within 12 h, fix within 48 h
-    let mut s = Site::new();
+fn sla_flags_follow_the_community_settings() {
+    // the test community: acknowledge within 12 h, fix within 48 h
+    let mut s = Community::new();
     let i = report_at(&mut s.asha, 10);
     s.sync();
     let flags = |n: &Node, now: u64| {
@@ -698,7 +698,7 @@ fn sla_flags_follow_the_site_settings() {
         (f.clone(), f.clone(), f.clone())
     );
     assert_eq!(flags(&s.asha, claim + 48 * H + 1), (f.clone(), f, t));
-    let info: serde_json::Value = serde_json::from_str(&s.asha.site_info_json()).unwrap();
+    let info: serde_json::Value = serde_json::from_str(&s.asha.community_info_json()).unwrap();
     assert_eq!(
         (info["sla_ack_h"].as_u64(), info["sla_fix_h"].as_u64()),
         (Some(12), Some(48))

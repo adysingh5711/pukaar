@@ -6,9 +6,9 @@ use util::*;
 
 #[test]
 fn out_of_order_events_wait_then_apply() {
-    let mut st = Store::new(SITE);
+    let mut st = Store::new(COMMUNITY);
     let k = new_key();
-    let evs = chain(&k, SITE, 3);
+    let evs = chain(&k, COMMUNITY, 3);
     assert_eq!(st.insert(evs[2].clone()), Accept::Pending);
     assert_eq!(st.insert(evs[1].clone()), Accept::Pending);
     assert_eq!(st.insert(evs[0].clone()), Accept::New);
@@ -18,21 +18,21 @@ fn out_of_order_events_wait_then_apply() {
 }
 
 #[test]
-fn an_event_for_another_site_is_rejected() {
-    let mut st = Store::new(SITE);
+fn an_event_for_another_community_is_rejected() {
+    let mut st = Store::new(COMMUNITY);
     let stray = chain(&new_key(), [8; 32], 1).remove(0);
     assert!(
-        matches!(st.insert(stray), Accept::Rejected("wrong site")),
-        "event for another site"
+        matches!(st.insert(stray), Accept::Rejected("wrong community")),
+        "event for another community"
     );
     assert!(st.events.is_empty() && st.pending.is_empty());
 }
 
 #[test]
 fn equivocation_is_caught() {
-    let mut st = Store::new(SITE);
+    let mut st = Store::new(COMMUNITY);
     let k = new_key();
-    let a = chain(&k, SITE, 2);
+    let a = chain(&k, COMMUNITY, 2);
     let mut u = a[0].u.clone();
     u.body = Body::Comment {
         issue: ZERO,
@@ -53,9 +53,9 @@ fn equivocation_is_caught() {
 }
 
 /// Two signed seq-0 events by `k`, lower id first.
-fn twins(k: &SigningKey, site: Id) -> (Event, Event) {
-    let a = branch(k, site, None, 1, "a").remove(0);
-    let b = branch(k, site, None, 1, "b").remove(0);
+fn twins(k: &SigningKey, community: Id) -> (Event, Event) {
+    let a = branch(k, community, None, 1, "a").remove(0);
+    let b = branch(k, community, None, 1, "b").remove(0);
     if a.id < b.id {
         (a, b)
     } else {
@@ -64,7 +64,7 @@ fn twins(k: &SigningKey, site: Id) -> (Event, Event) {
 }
 
 fn store_with(evs: &[&Event]) -> Store {
-    let mut st = Store::new(SITE);
+    let mut st = Store::new(COMMUNITY);
     for e in evs {
         st.insert((*e).clone());
     }
@@ -85,7 +85,7 @@ fn held_ids(st: &Store, k: Key, seq: u64) -> Vec<Id> {
 #[test]
 fn the_lower_id_wins_whichever_arrives_first() {
     let k = new_key();
-    let (low, high) = twins(&k, SITE);
+    let (low, high) = twins(&k, COMMUNITY);
     let me = k.verifying_key().to_bytes();
     for order in [[&low, &high], [&high, &low]] {
         let st = store_with(&order);
@@ -100,8 +100,8 @@ fn the_lower_id_wins_whichever_arrives_first() {
 fn a_displaced_branch_and_its_descendants_become_evidence() {
     let k = new_key();
     let me = k.verifying_key().to_bytes();
-    let (low, high) = twins(&k, SITE);
-    let high_kids = branch(&k, SITE, Some(&high), 2, "h");
+    let (low, high) = twins(&k, COMMUNITY);
+    let high_kids = branch(&k, COMMUNITY, Some(&high), 2, "h");
     let mut st = store_with(&[&high, &high_kids[0], &high_kids[1]]);
     assert_eq!(st.heads()[&me], (2, high_kids[1].id));
     assert_eq!(st.insert(low.clone()), Accept::New, "lower id displaces");
@@ -112,7 +112,7 @@ fn a_displaced_branch_and_its_descendants_become_evidence() {
         .iter()
         .all(|e| e.u.author != me || e.id == low.id));
     // the winner's own children extend it; the loser's stay out
-    let low_kids = branch(&k, SITE, Some(&low), 3, "l");
+    let low_kids = branch(&k, COMMUNITY, Some(&low), 3, "l");
     for e in &low_kids {
         assert_eq!(st.insert(e.clone()), Accept::New);
     }
@@ -134,7 +134,7 @@ fn the_alternatives_cap_keeps_the_lowest_ids_in_any_order() {
     let k = new_key();
     let me = k.verifying_key().to_bytes();
     let mut evs: Vec<Event> = (0..7)
-        .map(|i| branch(&k, SITE, None, 1, &format!("alt{i}-")).remove(0))
+        .map(|i| branch(&k, COMMUNITY, None, 1, &format!("alt{i}-")).remove(0))
         .collect();
     let mut lowest: Vec<Id> = evs.iter().map(|e| e.id).collect();
     lowest.sort();
@@ -150,13 +150,13 @@ fn the_alternatives_cap_keeps_the_lowest_ids_in_any_order() {
 
 #[test]
 fn lamport_must_increase_along_a_chain() {
-    let mut st = Store::new(SITE);
+    let mut st = Store::new(COMMUNITY);
     let k = new_key();
-    let first = chain(&k, SITE, 1).remove(0);
+    let first = chain(&k, COMMUNITY, 1).remove(0);
     st.insert(first.clone());
     let u = Unsigned {
         v: VERSION,
-        site: SITE,
+        community: COMMUNITY,
         author: k.verifying_key().to_bytes(),
         seq: 1,
         prev: first.id,

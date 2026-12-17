@@ -4,8 +4,8 @@ use super::*;
 use crate::chain::{b58, backup_pda, checkpoint_pda, AccountId};
 use crate::fetch::Fetched;
 use crate::rpc::{claim_of, Chain, CLAIM_MARGIN_MS};
-use pukaar_sites_rules::{
-    apply_create, BackupPointer, CheckpointRecord, CreateSite, GateConfig, Instruction,
+use pukaar_communities_rules::{
+    apply_create, BackupPointer, CheckpointRecord, CreateCommunity, GateConfig, Instruction,
 };
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -167,7 +167,7 @@ pub(crate) struct World {
     pub(crate) chain: SharedChain,
     pub(crate) fetched: SharedFetched,
     pub(crate) key: SigningKey,
-    pub(crate) site: Site,
+    pub(crate) community: Community,
     pub(crate) creator: Member,
     pub(crate) out: Mutex<Vec<Wire>>,
     pub(crate) q: Mutex<Queue>,
@@ -183,7 +183,7 @@ impl Drop for World {
 }
 
 impl World {
-    /// A site of creator 1 (super admin, us) with its three files in Storage.
+    /// A community of creator 1 (super admin, us) with its three files in Storage.
     pub(crate) fn new() -> World {
         let dir = std::env::temp_dir().join(format!(
             "pukaar-queue-{}-{}",
@@ -206,9 +206,9 @@ impl World {
             group: "Water".into(),
         }]);
         let salt = [5; 32];
-        let site_id = pukaar_sites_rules::seed::site_id(&acct(1), &salt);
+        let community_id = pukaar_communities_rules::seed::community_id(&acct(1), &salt);
         let ring = profile::rotate(
-            &site_id,
+            &community_id,
             &mut std::collections::BTreeMap::new(),
             &[(acct(1), pk(1))],
         )
@@ -218,10 +218,10 @@ impl World {
             places.to_bytes(),
             profile::keyring_to_bytes(&ring),
         );
-        let args = CreateSite {
+        let args = CreateCommunity {
             creator: acct(1),
             salt,
-            site_id,
+            community_id,
             pukaar_key: pk(1),
             details_cid: store.put(&d),
             details_sha256: sha256(&d),
@@ -233,7 +233,7 @@ impl World {
             access_duration_ms: 0,
             renew_window_ms: 0,
         };
-        let (site, creator) = apply_create(&args, 1_000).unwrap();
+        let (community, creator) = apply_create(&args, 1_000).unwrap();
         let w = World {
             rpc,
             store,
@@ -245,17 +245,17 @@ impl World {
                 on_send: Mutex::new(None),
                 send_err: Mutex::new(None),
             }),
-            chain: Chain::shared(PROGRAM, site_id, acct(1)),
+            chain: Chain::shared(PROGRAM, community_id, acct(1)),
             fetched: Fetched::shared(),
             key: key(1),
-            site,
+            community,
             creator,
             out: Mutex::new(vec![]),
             q: Mutex::new(Queue::load(&dir)),
             dir,
             http: Box::new(|_, _, _| Err("offline".into())),
         };
-        w.put_site(&w.site.clone());
+        w.put_community(&w.community.clone());
         w.put_member(&w.creator.clone());
         w.rpc.fund(&acct(1), 100_000_000); // far above the floor
         w.rpc.put(
@@ -266,31 +266,34 @@ impl World {
         w
     }
 
-    pub(crate) fn site_id(&self) -> Key {
-        self.site.site_id
+    pub(crate) fn community_id(&self) -> Key {
+        self.community.community_id
     }
 
-    pub(crate) fn put_site(&self, s: &Site) {
-        self.rpc
-            .put(&site_pda(&PROGRAM, &s.site_id), &PROGRAM, s.encode());
+    pub(crate) fn put_community(&self, s: &Community) {
+        self.rpc.put(
+            &community_pda(&PROGRAM, &s.community_id),
+            &PROGRAM,
+            s.encode(),
+        );
     }
 
     pub(crate) fn put_member(&self, m: &Member) {
         self.rpc.put(
-            &member_pda(&PROGRAM, &m.site_id, &m.user),
+            &member_pda(&PROGRAM, &m.community_id, &m.user),
             &PROGRAM,
             m.encode(),
         );
     }
 
-    pub(crate) fn member(&self, n: u8, role: pukaar_sites_rules::Role) -> Member {
+    pub(crate) fn member(&self, n: u8, role: pukaar_communities_rules::Role) -> Member {
         let mut m = self.creator.clone();
         (m.user, m.pukaar_key, m.role, m.granted_by) = (acct(n), pk(n), role, acct(1));
         m
     }
 
     pub(crate) fn read_member(&self, n: u8) -> Member {
-        let id = member_pda(&PROGRAM, &self.site_id(), &acct(n));
+        let id = member_pda(&PROGRAM, &self.community_id(), &acct(n));
         Member::decode(&self.rpc.accounts.lock().unwrap()[&b58(&id)].1).unwrap()
     }
 
@@ -298,7 +301,7 @@ impl World {
         self.q
             .lock()
             .unwrap()
-            .push(self.site_id(), intent, state, blobs, T0)
+            .push(self.community_id(), intent, state, blobs, T0)
     }
 
     pub(crate) fn tick(&self, now: u64) {
@@ -346,7 +349,7 @@ impl World {
     }
 }
 
-pub(crate) fn role_item(n: u8, r: pukaar_sites_rules::Role) -> Intent {
+pub(crate) fn role_item(n: u8, r: pukaar_communities_rules::Role) -> Intent {
     Intent::SetRole {
         items: vec![(acct(n), writes::role_code(r))],
     }
@@ -354,7 +357,7 @@ pub(crate) fn role_item(n: u8, r: pukaar_sites_rules::Role) -> Intent {
 
 #[test]
 fn a_role_change_goes_sent_landed_done() {
-    use pukaar_sites_rules::Role;
+    use pukaar_communities_rules::Role;
     let w = World::new();
     w.put_member(&w.member(2, Role::Resident));
     let id = w.push(role_item(2, Role::Steward), St::Queued, vec![]);
@@ -368,7 +371,7 @@ fn a_role_change_goes_sent_landed_done() {
     // The instruction is the builder's, with the chain clock and the rank we hold (super admin).
     let ctx = Ctx {
         program: PROGRAM,
-        site_id: w.site_id(),
+        community_id: w.community_id(),
         signer: acct(1),
         claimed: Rank::SuperAdmin,
         now_ms: claim_of(CLOCK_NOW),
@@ -398,7 +401,7 @@ fn a_role_change_goes_sent_landed_done() {
 
 #[test]
 fn a_rejected_write_keeps_its_reason_and_the_next_one_goes() {
-    use pukaar_sites_rules::Role;
+    use pukaar_communities_rules::Role;
     let w = World::new();
     w.put_member(&w.member(2, Role::Resident));
     w.put_member(&w.member(3, Role::Resident));
@@ -421,7 +424,7 @@ fn a_rejected_write_keeps_its_reason_and_the_next_one_goes() {
     w.tick(T0 + 10_000);
     assert_eq!(w.entry(b).state, St::Sent);
     assert_eq!(w.sent().len(), 2);
-    let s = w.q.lock().unwrap().status_json(&w.site_id(), T0);
+    let s = w.q.lock().unwrap().status_json(&w.community_id(), T0);
     assert_eq!(s["writes"][0]["state"], "rejected");
     assert_eq!(s["writes"][0]["reason"], "balance too low");
     assert_eq!(s["writes"][1]["state"], "sent");
@@ -430,7 +433,7 @@ fn a_rejected_write_keeps_its_reason_and_the_next_one_goes() {
 
 #[test]
 fn timeout_comes_only_after_ten_minutes() {
-    use pukaar_sites_rules::Role;
+    use pukaar_communities_rules::Role;
     let w = World::new();
     w.put_member(&w.member(2, Role::Resident));
     let id = w.push(role_item(2, Role::Steward), St::Queued, vec![]);
@@ -448,7 +451,7 @@ fn timeout_comes_only_after_ten_minutes() {
 
 #[test]
 fn included_but_not_applied_is_rejected_after_a_minute() {
-    use pukaar_sites_rules::Role;
+    use pukaar_communities_rules::Role;
     let w = World::new();
     w.put_member(&w.member(2, Role::Resident));
     let id = w.push(role_item(2, Role::Steward), St::Queued, vec![]);
@@ -464,7 +467,7 @@ fn included_but_not_applied_is_rejected_after_a_minute() {
 
 #[test]
 fn an_effect_that_is_on_the_chain_is_not_sent() {
-    use pukaar_sites_rules::Role;
+    use pukaar_communities_rules::Role;
     let w = World::new();
     w.put_member(&w.member(2, Role::Steward));
     let id = w.push(role_item(2, Role::Steward), St::Queued, vec![]);
@@ -475,7 +478,7 @@ fn an_effect_that_is_on_the_chain_is_not_sent() {
 
 #[test]
 fn a_restart_never_sends_twice() {
-    use pukaar_sites_rules::Role;
+    use pukaar_communities_rules::Role;
     let w = World::new();
     w.put_member(&w.member(2, Role::Resident));
     // "Sending" is on disk before the wallet is called.
@@ -527,7 +530,7 @@ fn a_restart_never_sends_twice() {
 
 #[test]
 fn a_definite_send_failure_is_rejected() {
-    use pukaar_sites_rules::Role;
+    use pukaar_communities_rules::Role;
     let w = World::new();
     w.put_member(&w.member(2, Role::Resident));
     w.fail_sends(SendError::Rejected("send failed: wrong zone".into()));
@@ -542,7 +545,7 @@ fn a_definite_send_failure_is_rejected() {
 
 #[test]
 fn an_unclear_send_failure_is_watched_not_rejected_and_never_resent() {
-    use pukaar_sites_rules::Role;
+    use pukaar_communities_rules::Role;
     let w = World::new();
     w.put_member(&w.member(2, Role::Resident));
     w.fail_sends(SendError::Unclear("send failed: timed out".into()));
@@ -566,7 +569,7 @@ fn an_unclear_send_failure_is_watched_not_rejected_and_never_resent() {
 
 #[test]
 fn an_unclear_send_failure_whose_effect_never_shows_times_out() {
-    use pukaar_sites_rules::Role;
+    use pukaar_communities_rules::Role;
     let w = World::new();
     w.put_member(&w.member(2, Role::Resident));
     w.fail_sends(SendError::Unclear("send failed: timed out".into()));
@@ -583,7 +586,7 @@ fn an_unclear_send_failure_whose_effect_never_shows_times_out() {
 
 #[test]
 fn without_key_import_every_write_fails_cleanly() {
-    use pukaar_sites_rules::Role;
+    use pukaar_communities_rules::Role;
     let w = World::new();
     *w.writer.import.lock().unwrap() = Err("key import not available: no such method".into());
     w.put_member(&w.member(2, Role::Resident));
@@ -595,10 +598,12 @@ fn without_key_import_every_write_fails_cleanly() {
         1,
         "one import at start"
     );
-    assert!(w.q.lock().unwrap().status_json(&w.site_id(), T0)["key"]
-        .as_str()
-        .unwrap()
-        .starts_with("key import not available"));
+    assert!(
+        w.q.lock().unwrap().status_json(&w.community_id(), T0)["key"]
+            .as_str()
+            .unwrap()
+            .starts_with("key import not available")
+    );
 
     let id = w.push(role_item(2, Role::Steward), St::Queued, vec![]);
     w.tick(T0 + 2);
@@ -612,7 +617,7 @@ fn without_key_import_every_write_fails_cleanly() {
     w.tick(T0 + 3);
     assert_eq!(w.sent().len(), 1);
     assert_eq!(
-        w.q.lock().unwrap().status_json(&w.site_id(), T0)["key"],
+        w.q.lock().unwrap().status_json(&w.community_id(), T0)["key"],
         "ok"
     );
 }
@@ -623,20 +628,21 @@ pub(crate) fn decode(tx: &Tx) -> Instruction {
 
 #[test]
 fn a_revoke_writes_the_reason_text_then_rotates_the_keyring() {
-    use pukaar_sites_rules::Role;
+    use pukaar_communities_rules::Role;
     let w = World::new();
     // Members 2 and 3 are in the keyring and on the chain.
     let mut keys = std::collections::BTreeMap::new();
     let ring = profile::rotate(
-        &w.site_id(),
+        &w.community_id(),
         &mut keys,
         &[(acct(1), pk(1)), (acct(2), pk(2)), (acct(3), pk(3))],
     )
     .unwrap();
     let ring_bytes = profile::keyring_to_bytes(&ring);
-    let mut site = w.site.clone();
-    (site.keyring_cid, site.keyring_sha256) = (w.store.put(&ring_bytes), sha256(&ring_bytes));
-    w.put_site(&site);
+    let mut community = w.community.clone();
+    (community.keyring_cid, community.keyring_sha256) =
+        (w.store.put(&ring_bytes), sha256(&ring_bytes));
+    w.put_community(&community);
     for n in [2, 3] {
         w.put_member(&w.member(n, Role::Resident));
     }
@@ -648,7 +654,7 @@ fn a_revoke_writes_the_reason_text_then_rotates_the_keyring() {
     let items = vec![r(2, "spam"), r(3, "abuse")];
     let mut q = w.q.lock().unwrap();
     q.push(
-        w.site_id(),
+        w.community_id(),
         Intent::Revoke {
             items: items.clone(),
         },
@@ -656,19 +662,19 @@ fn a_revoke_writes_the_reason_text_then_rotates_the_keyring() {
         vec![],
         T0,
     );
-    let ids = q.make_batches(&w.site_id(), vec![], T0);
+    let ids = q.make_batches(&w.community_id(), vec![], T0);
     drop(q);
     assert_eq!(ids.len(), 2, "details first, then the revoke");
     assert!(matches!(w.entry(ids[0]).intent, Intent::Details { .. }));
 
     // SetDetails: the chain pointer moves in the closure, as the program would do.
     let rpc = w.rpc.clone();
-    let (s2, sid) = (site.clone(), w.site_id());
+    let (s2, sid) = (community.clone(), w.community_id());
     w.on_send(move |tx| {
         if let Instruction::SetDetails(p) = borsh::from_slice(&tx.ix).unwrap() {
             let mut s = s2.clone();
             (s.details_cid, s.details_sha256) = (p.cid, p.sha256);
-            rpc.put(&site_pda(&PROGRAM, &sid), &PROGRAM, s.encode());
+            rpc.put(&community_pda(&PROGRAM, &sid), &PROGRAM, s.encode());
         }
     });
     w.tick(T0); // prepare the details: reads details.json, adds the texts, uploads
@@ -727,7 +733,7 @@ pub(crate) fn joiner_with(w: &World, n: u8, role: u8, cached: bool) -> ApproveRe
     let request = joinreq::build(
         &key(n),
         &derive_lez_secret(&[n; 32]),
-        w.site_id(),
+        w.community_id(),
         1,
         T0 + REQUEST_VALID_MS,
     )
@@ -736,11 +742,20 @@ pub(crate) fn joiner_with(w: &World, n: u8, role: u8, cached: bool) -> ApproveRe
         display_name: "Ravi".into(),
         ..Default::default()
     };
-    let file =
-        profile::build(&key(n), &w.site_id(), &acct(n), 1, 1, &body, None, &[pk(1)]).unwrap();
+    let file = profile::build(
+        &key(n),
+        &w.community_id(),
+        &acct(n),
+        1,
+        1,
+        &body,
+        None,
+        &[pk(1)],
+    )
+    .unwrap();
     let bytes = profile::to_bytes(&file);
     let cid = w.store.put(&bytes);
-    let a = Announce::sign(&key(n), w.site_id(), 1, &cid, sha256(&bytes));
+    let a = Announce::sign(&key(n), w.community_id(), 1, &cid, sha256(&bytes));
     let mut f = w.fetched.lock().unwrap();
     assert!(if cached {
         f.note_blob(a, bytes)
@@ -756,7 +771,7 @@ pub(crate) fn joiner_with(w: &World, n: u8, role: u8, cached: bool) -> ApproveRe
 }
 
 #[test]
-fn an_approval_adds_the_seat_and_the_site_wrap() {
+fn an_approval_adds_the_seat_and_the_community_wrap() {
     let w = World::new();
     let req = joiner(&w, 4, 0);
     w.push(
@@ -777,7 +792,7 @@ fn an_approval_adds_the_seat_and_the_site_wrap() {
         *roster_len, 1,
         "the roster length that the keyring was made against"
     );
-    // The joiner can read the new keyring, so it holds the site key and can open its own profile.
+    // The joiner can read the new keyring, so it holds the community key and can open its own profile.
     let ring = profile::keyring_from_bytes(&e.blobs[0].bytes).unwrap();
     assert_eq!(ring.epoch, 1);
     assert_eq!(profile::entries(&ring).unwrap().len(), 2);
@@ -821,9 +836,9 @@ fn another_admin_approving_first_makes_the_keyring_again() {
     w.tick(T0);
     assert_eq!(w.entry(id).state, St::Queued);
     // Another admin added a member meanwhile: roster_len is 2 now.
-    let mut s = w.site.clone();
+    let mut s = w.community.clone();
     s.roster_len = 2;
-    w.put_site(&s);
+    w.put_community(&s);
     w.tick(T0 + 1);
     let e = w.entry(id);
     assert_eq!((e.state, e.blobs.len()), (St::Preparing, 0));
@@ -918,11 +933,11 @@ fn what_we_upload_goes_in_the_cache_so_that_we_can_answer_for_it() {
 #[test]
 fn files_kept_on_disk_are_read_after_a_restart_without_storage() {
     let w = World::new();
-    let site = w.site_id();
+    let community = w.community_id();
     let run =
         |fx: &SharedFetched| crate::fetch::sync_once(&*w.rpc, &*w.store, &w.chain, fx, &w.key);
     let first = Fetched::shared();
-    first.lock().unwrap().persist_in(&w.dir, &site);
+    first.lock().unwrap().persist_in(&w.dir, &community);
     run(&first);
     assert_eq!(
         first.lock().unwrap().pending,
@@ -931,7 +946,7 @@ fn files_kept_on_disk_are_read_after_a_restart_without_storage() {
     );
     w.store.no_download.store(true, Ordering::Relaxed);
     let again = Fetched::shared();
-    again.lock().unwrap().persist_in(&w.dir, &site);
+    again.lock().unwrap().persist_in(&w.dir, &community);
     run(&again);
     let f = again.lock().unwrap();
     assert_eq!(
@@ -950,13 +965,13 @@ fn a_bad_disk_copy_is_removed_and_a_peer_cid_cannot_leave_the_folder() {
     let w = World::new();
     let (bytes, sha) = (b"profile".to_vec(), sha256(b"profile"));
     let mut f = Fetched::default();
-    f.persist_in(&w.dir, &w.site_id());
+    f.persist_in(&w.dir, &w.community_id());
     f.put("zDvAbc", &bytes);
     f.put("../escape", &bytes);
     assert!(!w.dir.join("escape").exists() && !w.dir.parent().unwrap().join("escape").exists());
     let on_disk = w.dir.join("blobs").join("zDvAbc");
     let mut again = Fetched::default();
-    again.persist_in(&w.dir, &w.site_id());
+    again.persist_in(&w.dir, &w.community_id());
     assert_eq!(
         again.cached("zDvAbc", &sha),
         Some(bytes),
@@ -1008,11 +1023,11 @@ fn a_profile_is_sealed_uploaded_and_announced() {
         St::Preparing,
         vec![],
     );
-    // We are a member, so we wait up to a minute for the site key.
+    // We are a member, so we wait up to a minute for the community key.
     w.tick(T0 + 1_000);
     let e = w.entry(id);
     assert_eq!(e.state, St::Preparing);
-    assert_eq!(e.reason.as_deref(), Some("waiting for the site key"));
+    assert_eq!(e.reason.as_deref(), Some("waiting for the community key"));
     w.tick(T0 + 61_000);
     assert_eq!(w.entry(id).state, St::Done);
     let out = w.out.lock().unwrap();
@@ -1025,7 +1040,10 @@ fn a_profile_is_sealed_uploaded_and_announced() {
         a.sha256,
         "the file that goes inline is the one that was uploaded"
     );
-    assert_eq!((a.version, a.site, a.author), (3, w.site_id(), pk(1)));
+    assert_eq!(
+        (a.version, a.community, a.author),
+        (3, w.community_id(), pk(1))
+    );
     let bytes = w.store.get(&a.cid);
     assert_eq!(sha256(&bytes), a.sha256);
     let file = profile::from_bytes(&bytes).unwrap();
@@ -1092,7 +1110,10 @@ fn a_failed_download_keeps_the_entry_preparing_with_its_reason_and_wait() {
         e.reason.as_deref(),
         Some("storage: timed out waiting for Storage")
     );
-    let s = w.q.lock().unwrap().status_json(&w.site_id(), T0 + 7_500);
+    let s =
+        w.q.lock()
+            .unwrap()
+            .status_json(&w.community_id(), T0 + 7_500);
     assert_eq!(
         (
             s["writes"][0]["state"].as_str(),
@@ -1108,15 +1129,17 @@ fn a_failed_download_keeps_the_entry_preparing_with_its_reason_and_wait() {
     w.store.no_download.store(false, Ordering::Relaxed);
     w.tick(T0 + 12_000);
     assert_eq!(w.entry(id).state, St::Queued);
-    assert!(
-        w.q.lock().unwrap().status_json(&w.site_id(), T0 + 13_000)["writes"][0]["waited_s"]
-            .is_null()
-    );
+    assert!(w
+        .q
+        .lock()
+        .unwrap()
+        .status_json(&w.community_id(), T0 + 13_000)["writes"][0]["waited_s"]
+        .is_null());
 }
 
 #[test]
 fn batches_hold_five() {
-    use pukaar_sites_rules::Role;
+    use pukaar_communities_rules::Role;
     let w = World::new();
     let approve = |n: u8| Intent::Approve {
         roster_len: 0,
@@ -1129,18 +1152,18 @@ fn batches_hold_five() {
     };
     let mut q = w.q.lock().unwrap();
     for n in 0..25 {
-        q.push(w.site_id(), approve(n), St::Held, vec![], T0);
+        q.push(w.community_id(), approve(n), St::Held, vec![], T0);
     }
     for n in 0..3 {
         q.push(
-            w.site_id(),
+            w.community_id(),
             role_item(10 + n, Role::Steward),
             St::Held,
             vec![],
             T0,
         );
     }
-    let other_site = q.push([1; 32], role_item(2, Role::Steward), St::Held, vec![], T0);
+    let other_community = q.push([1; 32], role_item(2, Role::Steward), St::Held, vec![], T0);
     let refresh = |n: u8| ProfReq {
         user: acct(n),
         prof: Prof {
@@ -1149,7 +1172,7 @@ fn batches_hold_five() {
             version: 2,
         },
     };
-    let ids = q.make_batches(&w.site_id(), (0..12).map(refresh).collect(), T0);
+    let ids = q.make_batches(&w.community_id(), (0..12).map(refresh).collect(), T0);
     let kinds: Vec<(&str, usize, St)> = ids
         .iter()
         .map(|i| q.entries.iter().find(|e| e.id == *i).unwrap())
@@ -1170,48 +1193,58 @@ fn batches_hold_five() {
         ]
     );
     assert_eq!(
-        q.held(&w.site_id()).count(),
+        q.held(&w.community_id()).count(),
         0,
         "the held ones were turned into batches"
     );
     assert_eq!(
-        q.entries.iter().find(|e| e.id == other_site).unwrap().state,
+        q.entries
+            .iter()
+            .find(|e| e.id == other_community)
+            .unwrap()
+            .state,
         St::Held,
-        "another site is untouched"
+        "another community is untouched"
     );
 }
 
 #[test]
 fn join_requests_are_kept_when_they_hold_up() {
     let w = World::new();
-    let make = |n: u8, site: Key, nonce: u64, valid: u64| {
-        joinreq::build(&key(n), &derive_lez_secret(&[n; 32]), site, nonce, valid)
+    let make = |n: u8, community: Key, nonce: u64, valid: u64| {
+        joinreq::build(
+            &key(n),
+            &derive_lez_secret(&[n; 32]),
+            community,
+            nonce,
+            valid,
+        )
     };
     let mut q = w.q.lock().unwrap();
-    let site = w.site_id();
-    assert!(q.keep_request(&site, &make(4, site, 5, T0 + 100), T0));
+    let community = w.community_id();
+    assert!(q.keep_request(&community, &make(4, community, 5, T0 + 100), T0));
     assert!(
-        !q.keep_request(&site, &make(4, site, 5, T0 + 100), T0),
+        !q.keep_request(&community, &make(4, community, 5, T0 + 100), T0),
         "same nonce: nothing new"
     );
     assert!(
-        !q.keep_request(&site, &make(4, site, 4, T0 + 100), T0),
+        !q.keep_request(&community, &make(4, community, 4, T0 + 100), T0),
         "older nonce"
     );
     assert!(
-        q.keep_request(&site, &make(4, site, 6, T0 + 200), T0),
+        q.keep_request(&community, &make(4, community, 6, T0 + 200), T0),
         "a newer one replaces"
     );
     assert!(
-        !q.keep_request(&site, &make(5, [3; 32], 1, T0 + 100), T0),
-        "another site"
+        !q.keep_request(&community, &make(5, [3; 32], 1, T0 + 100), T0),
+        "another community"
     );
     assert!(
-        !q.keep_request(&site, &make(5, site, 1, T0 - 1), T0),
+        !q.keep_request(&community, &make(5, community, 1, T0 - 1), T0),
         "expired"
     );
-    assert!(!q.keep_request(&site, &[0; 290], T0), "junk");
-    assert!(q.keep_request(&site, &make(1, site, 1, T0 + 100), T0));
+    assert!(!q.keep_request(&community, &[0; 290], T0), "junk");
+    assert!(q.keep_request(&community, &make(1, community, 1, T0 + 100), T0));
     assert_eq!(q.requests(&pk(1), T0).len(), 1, "ours is not listed");
     let (b, _) = q.request_for(&pk(4), T0).unwrap();
     assert_eq!(b.nonce, 6);
@@ -1227,11 +1260,17 @@ fn finished_entries_are_pruned_and_the_queue_reloads() {
     let w = World::new();
     let mut q = w.q.lock().unwrap();
     for _ in 0..40 {
-        let id = q.push(w.site_id(), Intent::SuperAdd(acct(2)), St::Done, vec![], T0);
+        let id = q.push(
+            w.community_id(),
+            Intent::SuperAdd(acct(2)),
+            St::Done,
+            vec![],
+            T0,
+        );
         assert!(id > 0);
     }
     let live = q.push(
-        w.site_id(),
+        w.community_id(),
         Intent::SuperAdd(acct(3)),
         St::Queued,
         vec![],
@@ -1252,7 +1291,7 @@ fn finished_entries_are_pruned_and_the_queue_reloads() {
 
 #[test]
 fn super_admin_writes_name_the_target() {
-    use pukaar_sites_rules::Role;
+    use pukaar_communities_rules::Role;
     let w = World::new();
     w.put_member(&w.member(2, Role::Admin));
     let id = w.push(Intent::SuperAdd(acct(2)), St::Queued, vec![]);
@@ -1263,26 +1302,26 @@ fn super_admin_writes_name_the_target() {
     };
     assert_eq!(ix.target, acct(2));
     // The target slot is on the chain: done.
-    let mut s = w.site.clone();
+    let mut s = w.community.clone();
     s.super_admins[1] = Some(acct(2));
-    w.put_site(&s);
+    w.put_community(&s);
     w.tick(T0 + 1);
     assert_eq!(w.entry(id).state, St::Done);
 }
 
 #[test]
-fn create_site_waits_for_nothing_and_ends_when_the_site_shows() {
+fn create_community_waits_for_nothing_and_ends_when_the_community_shows() {
     let w = World::new();
-    // A new site (salt 6) that the chain does not hold yet.
+    // A new community (salt 6) that the chain does not hold yet.
     let salt = [6; 32];
-    let site_id = pukaar_sites_rules::seed::site_id(&acct(1), &salt);
+    let community_id = pukaar_communities_rules::seed::community_id(&acct(1), &salt);
     let blobs: Vec<Blob> = ["details", "places", "keyring"]
         .iter()
         .map(|n| Blob::new(n.as_bytes().to_vec()))
         .collect();
     let id = w.q.lock().unwrap().push(
-        site_id,
-        Intent::CreateSite {
+        community_id,
+        Intent::CreateCommunity {
             salt,
             pukaar_key: pk(1),
         },
@@ -1298,12 +1337,12 @@ fn create_site_waits_for_nothing_and_ends_when_the_site_shows() {
     );
     assert!(w.entry(id).blobs.iter().all(|b| b.cid.is_some()));
     w.tick(T0 + 1);
-    let Instruction::CreateSite(ix) = decode(&w.sent()[0]) else {
-        panic!("not create_site")
+    let Instruction::CreateCommunity(ix) = decode(&w.sent()[0]) else {
+        panic!("not create_community")
     };
     assert_eq!(
-        (ix.args.site_id, ix.args.creator, ix.now_ms),
-        (site_id, acct(1), claim_of(CLOCK_NOW))
+        (ix.args.community_id, ix.args.creator, ix.now_ms),
+        (community_id, acct(1), claim_of(CLOCK_NOW))
     );
     assert_eq!(ix.args.keyring_sha256, sha256(b"keyring"));
     assert_eq!(w.entry(id).state, St::Sent);
@@ -1331,7 +1370,7 @@ fn a_saved_profile_job_without_bio_still_loads() {
 
 fn claim_in(tx: &Tx) -> u64 {
     match decode(tx) {
-        Instruction::CreateSite(i) => i.now_ms,
+        Instruction::CreateCommunity(i) => i.now_ms,
         Instruction::SetDetails(i) | Instruction::SetPlaces(i) | Instruction::SetKeyring(i) => {
             i.auth.now_ms
         }
@@ -1356,7 +1395,7 @@ fn set_clock(w: &World, ts: u64) {
 
 /// Send one write of each kind that needs no file work, against a clock at `ts`, at wall time `wall`.
 fn claims_at(ts: u64, wall: u64) -> Vec<u64> {
-    use pukaar_sites_rules::Role;
+    use pukaar_communities_rules::Role;
     let w = World::new();
     w.put_member(&w.member(2, Role::Admin));
     w.put_member(&w.member(3, Role::Resident));
@@ -1413,7 +1452,7 @@ fn a_clock_that_goes_backwards_gives_a_lower_claim_and_the_wall_clock_does_not_c
 
 #[test]
 fn the_margin_claim_passes_the_rules_and_the_old_claim_does_not() {
-    use pukaar_sites_rules::{
+    use pukaar_communities_rules::{
         apply_effect, check_clock, Actor, Effect, MemberStatus, Role, RuleError, CLOCK_TOLERANCE_MS,
     };
     let w = World::new();
@@ -1450,7 +1489,7 @@ fn the_margin_claim_passes_the_rules_and_the_old_claim_does_not() {
     let out = apply_effect(&rv(claim_of(read)), &admin.encode())
         .unwrap()
         .unwrap();
-    let m = pukaar_sites_rules::Member::decode(&out).unwrap();
+    let m = pukaar_communities_rules::Member::decode(&out).unwrap();
     assert_eq!(
         (m.status, m.revoked.unwrap().at_ms),
         (MemberStatus::Removed, claim_of(read))
@@ -1461,7 +1500,7 @@ fn the_margin_claim_passes_the_rules_and_the_old_claim_does_not() {
 
 #[test]
 fn a_balance_under_the_floor_holds_the_write_with_the_reason() {
-    use pukaar_sites_rules::Role;
+    use pukaar_communities_rules::Role;
     let w = World::new();
     w.put_member(&w.member(2, Role::Resident));
     w.rpc.fund(&acct(1), FLOOR_LEPTA - 1);
@@ -1475,7 +1514,7 @@ fn a_balance_under_the_floor_holds_the_write_with_the_reason() {
         w.sent().is_empty() && w.out.lock().unwrap().is_empty(),
         "nothing is signed or sent"
     );
-    let s = w.q.lock().unwrap().status_json(&w.site_id(), T0);
+    let s = w.q.lock().unwrap().status_json(&w.community_id(), T0);
     assert_eq!(
         (
             s["writes"][0]["state"].as_str(),
@@ -1490,7 +1529,7 @@ fn a_balance_under_the_floor_holds_the_write_with_the_reason() {
 
 #[test]
 fn the_floor_itself_sends() {
-    use pukaar_sites_rules::Role;
+    use pukaar_communities_rules::Role;
     let w = World::new();
     w.put_member(&w.member(2, Role::Resident));
     w.rpc.fund(&acct(1), FLOOR_LEPTA);
@@ -1531,7 +1570,7 @@ fn a_balance_that_drops_after_prepare_is_caught_at_the_send() {
 
 #[test]
 fn funds_that_arrive_resume_the_write_and_it_is_sent_once() {
-    use pukaar_sites_rules::Role;
+    use pukaar_communities_rules::Role;
     let w = World::new();
     w.put_member(&w.member(2, Role::Resident));
     w.rpc.fund(&acct(1), 0);
@@ -1553,7 +1592,7 @@ fn funds_that_arrive_resume_the_write_and_it_is_sent_once() {
 
 #[test]
 fn an_unreadable_balance_keeps_the_write_and_sends_nothing() {
-    use pukaar_sites_rules::Role;
+    use pukaar_communities_rules::Role;
     let w = World::new();
     w.put_member(&w.member(2, Role::Resident));
     w.rpc
@@ -1575,7 +1614,7 @@ fn an_unreadable_balance_keeps_the_write_and_sends_nothing() {
 
 fn record(w: &World, root: u8, n: u64) -> CheckpointRecord {
     CheckpointRecord {
-        site_id: w.site_id(),
+        community_id: w.community_id(),
         heads_root: [root; 32],
         n_events: n,
         signer_pk: pk(1),
@@ -1602,21 +1641,21 @@ fn an_anchor_is_built_with_our_member_and_the_checkpoint_and_ends_with_a_note() 
     // The instruction is the builder's, signed by us as a super admin, with the claim of the chain clock.
     let ctx = Ctx {
         program: PROGRAM,
-        site_id: w.site_id(),
+        community_id: w.community_id(),
         signer: acct(1),
         claimed: Rank::SuperAdmin,
         now_ms: claim_of(CLOCK_NOW),
     };
     let tx = &w.sent()[0];
     assert_eq!(*tx, writes::anchor(&ctx, [3; 32], 12, pk(1)));
-    // Our member record, then the checkpoint record of (site, root).
+    // Our member record, then the checkpoint record of (community, root).
     assert_eq!(
         tx.accounts[2].id,
-        member_pda(&PROGRAM, &w.site_id(), &acct(1))
+        member_pda(&PROGRAM, &w.community_id(), &acct(1))
     );
     assert_eq!(
         tx.accounts[3].id,
-        checkpoint_pda(&PROGRAM, &w.site_id(), &[3; 32])
+        checkpoint_pda(&PROGRAM, &w.community_id(), &[3; 32])
     );
     assert!(matches!(
         &w.out.lock().unwrap()[..],
@@ -1631,7 +1670,7 @@ fn an_anchor_is_built_with_our_member_and_the_checkpoint_and_ends_with_a_note() 
     );
     // The chain shows the record: the entry is done, and the queue keeps the block and the time of the read.
     w.rpc.put(
-        &checkpoint_pda(&PROGRAM, &w.site_id(), &[3; 32]),
+        &checkpoint_pda(&PROGRAM, &w.community_id(), &[3; 32]),
         &PROGRAM,
         record(&w, 3, 12).encode(),
     );
@@ -1651,7 +1690,7 @@ fn an_anchor_is_built_with_our_member_and_the_checkpoint_and_ends_with_a_note() 
 fn an_anchor_that_the_chain_holds_already_is_not_sent() {
     let w = World::new();
     w.rpc.put(
-        &checkpoint_pda(&PROGRAM, &w.site_id(), &[3; 32]),
+        &checkpoint_pda(&PROGRAM, &w.community_id(), &[3; 32]),
         &PROGRAM,
         record(&w, 3, 12).encode(),
     );
@@ -1663,7 +1702,7 @@ fn an_anchor_that_the_chain_holds_already_is_not_sent() {
         "a second call would fail and cost about 4 M lepta"
     );
     assert_eq!(
-        w.q.lock().unwrap().status_json(&w.site_id(), T0)["writes"][0]["kind"],
+        w.q.lock().unwrap().status_json(&w.community_id(), T0)["writes"][0]["kind"],
         "anchor"
     );
 }
@@ -1683,7 +1722,7 @@ fn an_anchor_waits_for_funds_like_any_write() {
 fn backup_record(w: &World, cid: &str, sha: u8, rev: u64) -> BackupPointer {
     BackupPointer {
         version: 1,
-        site_id: w.site_id(),
+        community_id: w.community_id(),
         user: acct(1),
         cid: cid.into(),
         sha256: [sha; 32],
@@ -1702,7 +1741,7 @@ fn backup_intent(cid: &str) -> Intent {
 #[test]
 fn a_backup_overwrites_the_pointer_and_is_done_when_the_chain_shows_the_new_cid() {
     let w = World::new();
-    let at = backup_pda(&PROGRAM, &w.site_id(), &acct(1));
+    let at = backup_pda(&PROGRAM, &w.community_id(), &acct(1));
     // An older backup is on the chain: the new CID still goes out, to the same account.
     w.rpc
         .put(&at, &PROGRAM, backup_record(&w, "oldcid", 3, 1).encode());
@@ -1711,7 +1750,7 @@ fn a_backup_overwrites_the_pointer_and_is_done_when_the_chain_shows_the_new_cid(
     assert_eq!((w.entry(id).state, w.sent().len()), (St::Sent, 1));
     let ctx = Ctx {
         program: PROGRAM,
-        site_id: w.site_id(),
+        community_id: w.community_id(),
         signer: acct(1),
         claimed: Rank::SuperAdmin,
         now_ms: claim_of(CLOCK_NOW),
@@ -1720,11 +1759,11 @@ fn a_backup_overwrites_the_pointer_and_is_done_when_the_chain_shows_the_new_cid(
     assert_eq!(*tx, writes::set_backup(&ctx, "newcid", [4; 32]));
     assert_eq!(
         (tx.accounts[2].id, tx.accounts[3].id),
-        (member_pda(&PROGRAM, &w.site_id(), &acct(1)), at)
+        (member_pda(&PROGRAM, &w.community_id(), &acct(1)), at)
     );
     assert!(
         w.out.lock().unwrap().is_empty(),
-        "a backup pointer is for us alone: nothing goes to the site"
+        "a backup pointer is for us alone: nothing goes to the community"
     );
     w.tick(T0 + 5_000);
     assert_eq!(
@@ -1737,13 +1776,13 @@ fn a_backup_overwrites_the_pointer_and_is_done_when_the_chain_shows_the_new_cid(
     w.tick(T0 + 10_000);
     assert_eq!(w.entry(id).state, St::Done);
     assert_eq!(
-        w.q.lock().unwrap().status_json(&w.site_id(), T0)["writes"][0]["kind"],
+        w.q.lock().unwrap().status_json(&w.community_id(), T0)["writes"][0]["kind"],
         "backup"
     );
     assert_eq!(
         w.q.lock()
             .unwrap()
-            .backup_write(&w.site_id())
+            .backup_write(&w.community_id())
             .map(Entry::state_name),
         Some("included")
     );
@@ -1753,7 +1792,7 @@ fn a_backup_overwrites_the_pointer_and_is_done_when_the_chain_shows_the_new_cid(
 fn a_backup_that_the_chain_holds_already_is_not_sent_and_waits_for_funds_like_any_write() {
     let w = World::new();
     w.rpc.put(
-        &backup_pda(&PROGRAM, &w.site_id(), &acct(1)),
+        &backup_pda(&PROGRAM, &w.community_id(), &acct(1)),
         &PROGRAM,
         backup_record(&w, "samecid", 4, 1).encode(),
     );
@@ -1772,7 +1811,7 @@ fn a_showcase_project_saves_when_github_fails_and_a_cover_goes_up_before_the_fil
     use crate::showcase::{self, Project};
     let mut w = World::new();
     crate::rpc::refresh(&w.chain, &*w.rpc);
-    crate::fetch::fetch_cycle(&*w.store, &w.chain, &w.fetched, &w.key); // our site key, from the keyring
+    crate::fetch::fetch_cycle(&*w.store, &w.chain, &w.fetched, &w.key); // our community key, from the keyring
     let p = Project {
         id: showcase::new_id(),
         name: "Tap".into(),
@@ -1796,7 +1835,7 @@ fn a_showcase_project_saves_when_github_fails_and_a_cover_goes_up_before_the_fil
         };
         assert!(a.verify_in(showcase::ANNOUNCE_DOMAIN).is_ok() && a.version == version);
         let file = showcase::from_bytes(&w.store.get(&a.cid)).unwrap();
-        showcase::open(&file, &w.fetched.lock().unwrap().site_keys())
+        showcase::open(&file, &w.fetched.lock().unwrap().community_keys())
             .unwrap()
             .projects
             .remove(0)
@@ -1860,7 +1899,7 @@ fn a_showcase_project_saves_when_github_fails_and_a_cover_goes_up_before_the_fil
     };
     let got = showcase::open(
         &showcase::from_bytes(&w.store.get(&a.cid)).unwrap(),
-        &w.fetched.lock().unwrap().site_keys(),
+        &w.fetched.lock().unwrap().community_keys(),
     )
     .unwrap()
     .projects

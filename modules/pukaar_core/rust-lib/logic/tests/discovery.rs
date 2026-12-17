@@ -2,7 +2,10 @@
 //! The program has no member list, so the app learns the accounts from the keyring and from the
 //! accounts that events, join requests and announces name. The chain `Member` record is the truth.
 use ed25519_dalek::SigningKey;
-use pukaar_logic::chain::{b58, member_pda, site_pda, AccountId};
+use pukaar_communities_rules::{
+    Community, GateConfig, Member, MemberStatus, Revocation, Role, RECORD_VERSION,
+};
+use pukaar_logic::chain::{b58, community_pda, member_pda, AccountId};
 use pukaar_logic::event::{sha256, Body, Key, Location};
 use pukaar_logic::fetch::{
     fetch_cycle, sync_once, Details, Fetched, Places, SharedFetched, Store, DETAILS_SCHEMA,
@@ -13,9 +16,6 @@ use pukaar_logic::profile::{self, Announce};
 use pukaar_logic::reducer::Rank;
 use pukaar_logic::rpc::{Chain, Rpc, SharedChain, MAX_HINTS};
 use pukaar_logic::sync::{Wire, BLOB_CHUNK, MAX_CHUNKS};
-use pukaar_sites_rules::{
-    GateConfig, Member, MemberStatus, Revocation, Role, Site, RECORD_VERSION,
-};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -23,7 +23,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 const PROGRAM: AccountId = [1; 32];
-const SITE: Key = [0xAA; 32];
+const COMMUNITY: Key = [0xAA; 32];
 
 fn sk(n: u8) -> SigningKey {
     SigningKey::from_bytes(&[n; 32])
@@ -134,7 +134,7 @@ struct World {
 fn member(n: u8, role: Role, profile: &(String, [u8; 32])) -> Member {
     Member {
         version: RECORD_VERSION,
-        site_id: SITE,
+        community_id: COMMUNITY,
         user: acct(n),
         pukaar_key: key(n),
         role,
@@ -160,7 +160,7 @@ impl World {
         (self.store.upload(bytes).unwrap(), sha256(bytes))
     }
 
-    /// A profile of user `n` named "User n", sealed under the site key of epoch 1.
+    /// A profile of user `n` named "User n", sealed under the community key of epoch 1.
     fn profile(&self, n: u8) -> (String, [u8; 32]) {
         let body = profile::Body {
             display_name: format!("User{n}"),
@@ -170,7 +170,7 @@ impl World {
         };
         let e = profile::build(
             &sk(n),
-            &SITE,
+            &COMMUNITY,
             &acct(n),
             1,
             1,
@@ -184,26 +184,26 @@ impl World {
 
     fn put_member(&self, m: &Member) {
         self.rpc
-            .put(&member_pda(&PROGRAM, &SITE, &m.user), &m.encode());
+            .put(&member_pda(&PROGRAM, &COMMUNITY, &m.user), &m.encode());
     }
 
-    /// User 1 created the site and is its super admin. `members` are the chain records (user, role),
-    /// `ring` the entries of the keyring file, `details` the site settings.
+    /// User 1 created the community and is its super admin. `members` are the chain records (user, role),
+    /// `ring` the entries of the keyring file, `details` the community settings.
     fn new(members: &[(u8, Role)], ring: &[(Key, Key)], details: &Details) -> World {
         let mut w = World {
             store: FakeStore::default(),
             rpc: FakeRpc::default(),
             keys: BTreeMap::new(),
         };
-        let keyring = profile::rotate(&SITE, &mut w.keys, ring).unwrap();
+        let keyring = profile::rotate(&COMMUNITY, &mut w.keys, ring).unwrap();
         let (d, p, k) = (
             w.put(&details.to_bytes()),
             w.put(&places().to_bytes()),
             w.put(&profile::keyring_to_bytes(&keyring)),
         );
-        let site = Site {
+        let community = Community {
             version: RECORD_VERSION,
-            site_id: SITE,
+            community_id: COMMUNITY,
             creator: acct(1),
             salt: [0; 32],
             super_admins: [Some(acct(1)), None],
@@ -221,7 +221,8 @@ impl World {
             created_at_ms: 1,
             updated_at_ms: 1,
         };
-        w.rpc.put(&site_pda(&PROGRAM, &SITE), &site.encode());
+        w.rpc
+            .put(&community_pda(&PROGRAM, &COMMUNITY), &community.encode());
         for (n, role) in members {
             let pr = w.profile(*n);
             w.put_member(&member(*n, *role, &pr));
@@ -231,8 +232,11 @@ impl World {
 
     /// The node of user `n` with a chain cache and fetchers, as `wire_chain` builds them.
     fn node(&self, n: u8) -> (Node, SharedChain, SharedFetched) {
-        let mut node = Node::join(sk(n), SITE);
-        let (c, f) = (Chain::shared(PROGRAM, SITE, acct(n)), Fetched::shared());
+        let mut node = Node::join(sk(n), COMMUNITY);
+        let (c, f) = (
+            Chain::shared(PROGRAM, COMMUNITY, acct(n)),
+            Fetched::shared(),
+        );
         node.attach_chain(c.clone());
         node.attach_fetched(f.clone());
         (node, c, f)
@@ -245,7 +249,7 @@ impl World {
 }
 
 fn info(n: &Node) -> Value {
-    serde_json::from_str(&n.site_info_json()).unwrap()
+    serde_json::from_str(&n.community_info_json()).unwrap()
 }
 
 fn names(v: &Value) -> Vec<String> {
@@ -262,7 +266,7 @@ fn names(v: &Value) -> Vec<String> {
 const TRIO: [(u8, Role); 3] = [(1, Role::Admin), (2, Role::Admin), (3, Role::Resident)];
 
 #[test]
-fn the_keyring_lists_the_members_and_the_fetchers_fill_site_info() {
+fn the_keyring_lists_the_members_and_the_fetchers_fill_community_info() {
     let w = World::new(&TRIO, &[seat(1), seat(2), seat(3)], &details());
     // User 3 knows only itself, the creator and the super admin. The keyring gives the rest.
     let (mut n, c, f) = w.node(3);
@@ -357,7 +361,7 @@ fn an_event_from_an_unknown_author_is_judged_by_the_record_at_its_account() {
     w.sync(&mut a, &c, &f);
     assert_eq!(names(&info(&a)), ["User1", "User2"], "user 5 is unknown");
 
-    let mut x = Node::join(sk(5), SITE);
+    let mut x = Node::join(sk(5), COMMUNITY);
     let e = {
         let b = report(&mut x);
         x.publish(b, 10).unwrap()
@@ -392,7 +396,7 @@ fn a_lying_author_account_is_rejected() {
     // Key 7 has no record and claims the account of user 5. Key 5 claims the account of user 2.
     // Key 6 claims an account that holds nothing.
     let mut send = |signer: u8, account: AccountId| {
-        let mut x = Node::join(sk(signer), SITE);
+        let mut x = Node::join(sk(signer), COMMUNITY);
         x.account = account;
         let b = report(&mut x);
         let e = x.publish(b, 10).unwrap();
@@ -569,23 +573,24 @@ fn a_join_request_and_an_announce_name_accounts_to_read() {
     let (mut a, c, f) = w.node(1);
 
     // User 7: a join request names the account. It is read, so an approval gives a role at once.
-    let req = pukaar_logic::joinreq::build(&sk(7), &derive_lez_secret(&[7; 32]), SITE, 1, u64::MAX);
+    let req =
+        pukaar_logic::joinreq::build(&sk(7), &derive_lez_secret(&[7; 32]), COMMUNITY, 1, u64::MAX);
     assert!(a.on_join_req(&req));
     assert!(!a.on_join_req(&req), "known already");
-    let other_site =
+    let other_community =
         pukaar_logic::joinreq::build(&sk(7), &derive_lez_secret(&[7; 32]), [1; 32], 1, u64::MAX);
-    assert!(!a.on_join_req(&other_site) && !a.on_join_req(&req[..100]));
+    assert!(!a.on_join_req(&other_community) && !a.on_join_req(&req[..100]));
 
     // User 6: an announce has only the Pukaar key. The profile file names the account.
     let pr = w.profile(6);
-    let ann = Announce::sign(&sk(6), SITE, 1, &pr.0, pr.1);
+    let ann = Announce::sign(&sk(6), COMMUNITY, 1, &pr.0, pr.1);
     assert!(a.on_announce(ann.clone()));
     assert!(
         !a.on_announce(Announce {
-            site: [2; 32],
+            community: [2; 32],
             ..ann.clone()
         }),
-        "another site"
+        "another community"
     );
     assert!(
         !a.on_announce(Announce { version: 2, ..ann }),
@@ -608,9 +613,19 @@ fn an_announce_with_a_higher_version_shows_the_newer_name() {
         display_name: "Asha K".into(),
         ..Default::default()
     };
-    let e = profile::build(&sk(3), &SITE, &acct(3), 2, 1, &body, Some(&w.keys[&1]), &[]).unwrap();
+    let e = profile::build(
+        &sk(3),
+        &COMMUNITY,
+        &acct(3),
+        2,
+        1,
+        &body,
+        Some(&w.keys[&1]),
+        &[],
+    )
+    .unwrap();
     let (cid, sha) = w.put(&profile::to_bytes(&e));
-    assert!(n.on_announce(Announce::sign(&sk(3), SITE, 2, &cid, sha)));
+    assert!(n.on_announce(Announce::sign(&sk(3), COMMUNITY, 2, &cid, sha)));
     w.sync(&mut n, &c, &f);
     assert_eq!(names(&info(&n)), ["Asha K", "User1", "User2"]);
 }
@@ -657,7 +672,7 @@ fn admin_and_dead_joiner(w: &World) -> (Node, Node, SharedChain, SharedFetched) 
     (a, j, jc, jf)
 }
 
-fn joiner_reaches_the_site(details: &Details, name_len: usize) {
+fn joiner_reaches_the_community(details: &Details, name_len: usize) {
     let w = World::new(&TRIO, &[seat(1), seat(2), seat(3)], details);
     let (a, mut j, jc, jf) = admin_and_dead_joiner(&w);
     let mut asked = 0;
@@ -683,8 +698,8 @@ fn joiner_reaches_the_site(details: &Details, name_len: usize) {
 }
 
 #[test]
-fn the_site_shows_through_delivery_when_storage_cannot_connect() {
-    joiner_reaches_the_site(&details(), "Dhun Camp".len());
+fn the_community_shows_through_delivery_when_storage_cannot_connect() {
+    joiner_reaches_the_community(&details(), "Dhun Camp".len());
 }
 
 #[test]
@@ -694,7 +709,7 @@ fn a_file_of_100_kb_comes_in_chunks_and_reassembles() {
         ..details()
     };
     assert!(big.to_bytes().len() > 100_000 && big.to_bytes().len().div_ceil(BLOB_CHUNK) > 30);
-    joiner_reaches_the_site(&big, 100_000);
+    joiner_reaches_the_community(&big, 100_000);
 }
 
 #[test]
@@ -732,7 +747,7 @@ fn an_offline_admin_leaves_the_joiner_asking_and_waiting() {
     let i = info(&n);
     assert!(
         i["storage"]["pending"].as_u64().unwrap() >= 3,
-        "still waiting for the site data"
+        "still waiting for the community data"
     );
     assert!(i["storage"]["error"].as_str().is_some());
 }
@@ -861,9 +876,19 @@ fn a_node_that_was_offline_gets_the_announces_it_missed_and_only_valid_newer_one
         display_name: "Asha K".into(),
         ..Default::default()
     };
-    let e = profile::build(&sk(3), &SITE, &acct(3), 2, 1, &body, Some(&w.keys[&1]), &[]).unwrap();
+    let e = profile::build(
+        &sk(3),
+        &COMMUNITY,
+        &acct(3),
+        2,
+        1,
+        &body,
+        Some(&w.keys[&1]),
+        &[],
+    )
+    .unwrap();
     let (cid, sha) = w.put(&profile::to_bytes(&e));
-    let newest = Announce::sign(&sk(3), SITE, 2, &cid, sha);
+    let newest = Announce::sign(&sk(3), COMMUNITY, 2, &cid, sha);
     assert!(holder.on_announce(newest.clone()));
 
     // The late node holds nothing: its request lists nothing, and the holder (an admin) answers with the one it has.
@@ -872,19 +897,19 @@ fn a_node_that_was_offline_gets_the_announces_it_missed_and_only_valid_newer_one
     assert_eq!(req, Wire::AnnounceReq(vec![]));
     let answer = holder.on_announce_req(&req, 0);
     assert_eq!(answer, vec![Wire::ProfileAnnounce(newest.clone())]);
-    // The answer is checked like any announce: a bad signature or another site is refused, the real one is kept.
+    // The answer is checked like any announce: a bad signature or another community is refused, the real one is kept.
     assert!(
         !late.on_announce(Announce {
             version: 3,
             ..newest.clone()
         }) && !late.on_announce(Announce {
-            site: [2; 32],
+            community: [2; 32],
             ..newest.clone()
         })
     );
     assert!(late.on_announce(newest.clone()));
     assert!(
-        !late.on_announce(Announce::sign(&sk(3), SITE, 1, "zOld", [0; 32])),
+        !late.on_announce(Announce::sign(&sk(3), COMMUNITY, 1, "zOld", [0; 32])),
         "an older version is not kept"
     );
 
@@ -897,9 +922,9 @@ fn a_node_that_was_offline_gets_the_announces_it_missed_and_only_valid_newer_one
 #[test]
 fn a_flood_of_announce_requests_gets_few_answers_and_junk_is_refused() {
     let mut f = Fetched::default();
-    let site = SITE;
+    let community = COMMUNITY;
     for n in 0..40u8 {
-        assert!(f.note_announce(Announce::sign(&sk(100 + n), site, 1, "zA", [n; 32])));
+        assert!(f.note_announce(Announce::sign(&sk(100 + n), community, 1, "zA", [n; 32])));
     }
     let first = f.answer_announces(&[]);
     assert_eq!(
@@ -954,7 +979,7 @@ fn a_showcase_reaches_another_member_with_its_cover_and_a_newer_version_replaces
     let publish = |user: AccountId, version: u64, projects: Vec<Project>| {
         let e = showcase::build(
             &sk(2),
-            &SITE,
+            &COMMUNITY,
             &user,
             version,
             1,
@@ -963,7 +988,7 @@ fn a_showcase_reaches_another_member_with_its_cover_and_a_newer_version_replaces
         )
         .unwrap();
         let (cid, sha) = w.put(&showcase::to_bytes(&e));
-        Announce::sign_in(ANNOUNCE_DOMAIN, &sk(2), SITE, version, &cid, sha)
+        Announce::sign_in(ANNOUNCE_DOMAIN, &sk(2), COMMUNITY, version, &cid, sha)
     };
     let a1 = publish(acct(2), 1, vec![p.clone()]);
     assert!(n2.on_showcase_announce(a1.clone()));
@@ -988,7 +1013,7 @@ fn a_showcase_reaches_another_member_with_its_cover_and_a_newer_version_replaces
     assert!(!n3.on_showcase_announce(Announce::sign_in(
         ANNOUNCE_DOMAIN,
         &sk(9),
-        SITE,
+        COMMUNITY,
         1,
         "zbx",
         [1; 32]

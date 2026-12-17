@@ -23,7 +23,7 @@ fn why(n: &Node, e: &Event) -> Option<String> {
     n.state().rejected.get(&e.id).cloned()
 }
 
-/// One node whose chain role is `rank` at every block, on a site with a resident reporter.
+/// One node whose chain role is `rank` at every block, on a community with a resident reporter.
 fn as_rank(rank: Rank) -> (Node, Node, Id) {
     let (reporter, actor) = (new_key(), new_key());
     let roles = [
@@ -39,7 +39,7 @@ fn as_rank(rank: Rank) -> (Node, Node, Id) {
 
 #[test]
 fn an_author_who_was_not_a_member_at_the_chain_block_is_rejected_and_kept() {
-    let mut s = Site::new();
+    let mut s = Community::new();
     // the provider knows the author as a resident only from block 10 up to block 50
     let author = s.asha.me();
     let window = move |k: &_, _: Option<&_>, block: u64| {
@@ -66,7 +66,7 @@ fn an_author_who_was_not_a_member_at_the_chain_block_is_rejected_and_kept() {
 #[test]
 fn the_chain_block_decides_not_the_arrival_time() {
     // an old event of a member who is revoked now still counts: it names a block where they were in
-    let mut s = Site::new();
+    let mut s = Community::new();
     let author = s.ravi.me();
     s.ravi.chain_block = 20;
     let old = report(&mut s.ravi);
@@ -122,7 +122,7 @@ fn only_staff_acknowledge_claim_and_close() {
 #[test]
 fn a_resident_who_is_not_the_reporter_votes_and_staff_do_not() {
     // two residents reopen a claimed fix, the reporter alone can too
-    let mut s = Site::new();
+    let mut s = Community::new();
     let i = report(&mut s.asha).id;
     s.sync();
     s.steward
@@ -206,7 +206,7 @@ fn a_resident_who_is_not_the_reporter_votes_and_staff_do_not() {
 
 #[test]
 fn a_checkpoint_from_a_non_member_is_rejected_too() {
-    let s = Site::new();
+    let s = Community::new();
     let mut stranger = node(new_key(), &s.roles);
     let e = stranger
         .publish(

@@ -4,7 +4,7 @@
 //! was not an approved member then has the event rejected, not dropped.
 
 use crate::event::{Body, Event, Id, Key, Location, OTHER_LOCATION};
-pub use pukaar_sites_rules::Rank;
+pub use pukaar_communities_rules::Rank;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The chain role of `who` at `chain_block` (`u64::MAX` means the newest block). `None` means not an
@@ -114,7 +114,7 @@ impl State {
     }
 }
 
-/// Role lookup: (site, user, time) to rank.
+/// Role lookup: (community, user, time) to rank.
 type RolesFn = dyn Fn(&Key, Option<&Key>, u64) -> Option<Rank>;
 
 /// The state after `ordered`. `config` and `locations` come from `details.json` and

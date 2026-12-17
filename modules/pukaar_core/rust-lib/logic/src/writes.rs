@@ -1,9 +1,9 @@
 //! Instruction builders: the bytes and the actors of every chain write. Pure, no network.
 //!
-//! The reference is `programs/pukaar_sites/guest/src/main.rs` (LEZ v0.4 actor model). The message is the
-//! Borsh form of `pukaar_sites_rules::Instruction`. It goes to the root actor `Actor(signer, program)`, which
+//! The reference is `programs/pukaar_communities/guest/src/main.rs` (LEZ v0.4 actor model). The message is the
+//! Borsh form of `pukaar_communities_rules::Instruction`. It goes to the root actor `Actor(signer, program)`, which
 //! the transaction declares `Signer`. The actors, in this order: the root, the clock actor
-//! (`clock_core::clock_actor()`), then the record PDA actors that the instruction touches (the Site, the
+//! (`clock_core::clock_actor()`), then the record PDA actors that the instruction touches (the Community, the
 //! signer's Member, the Member of every target), with doubles removed, each `Authority::None` (the root
 //! grants them from their seeds, the caller grants nothing). The signer pays the fee (O1: the derived account
 //! is the one account). The caller reads the chain clock and the claimed rank, and gives them in `Ctx`.
@@ -12,14 +12,14 @@
 //! `AccountMention` per `Mention`, `AccountIdentity::Public` where `sign`, `PublicNoSign` elsewhere,
 //! `program_account_id` = `Mention::program`.
 
-use crate::chain::{backup_pda, checkpoint_pda, member_pda, pda, site_pda, AccountId};
+use crate::chain::{backup_pda, checkpoint_pda, community_pda, member_pda, pda, AccountId};
 use crate::event::{sha256, Location, OTHER_LOCATION};
 use crate::fetch::{Details, Places, DETAILS_SCHEMA};
-use pukaar_sites_rules::{
-    seed, AnchorIx, ApproveBatchIx, ApproveEntry, ApproveItem, Auth, CheckpointRecord, CreateSite,
-    CreateSiteIx, GateConfig, Instruction, JoinBody, Pointer, ProfileItem, Rank, RevokeBatchIx,
-    RevokeItem, Role, RoleItem, SetBackupIx, SetPointerIx, SetProfileBatchIx, SetRoleBatchIx,
-    SuperAdminIx, JOIN_BODY_LEN,
+use pukaar_communities_rules::{
+    seed, AnchorIx, ApproveBatchIx, ApproveEntry, ApproveItem, Auth, CheckpointRecord,
+    CreateCommunity, CreateCommunityIx, GateConfig, Instruction, JoinBody, Pointer, ProfileItem,
+    Rank, RevokeBatchIx, RevokeItem, Role, RoleItem, SetBackupIx, SetPointerIx, SetProfileBatchIx,
+    SetRoleBatchIx, SuperAdminIx, JOIN_BODY_LEN,
 };
 
 /// The most items one batch carries. Sized against `rpc::GAS_LIMIT` (see `rpc::GAS_LIMIT`): 5 members
@@ -79,7 +79,7 @@ pub struct Tx {
 #[derive(Clone, Debug)]
 pub struct Ctx {
     pub program: AccountId,
-    pub site_id: [u8; 32],
+    pub community_id: [u8; 32],
     /// Our LEZ account.
     pub signer: AccountId,
     /// The rank we hold on the chain: a super admin claims `SuperAdmin`.
@@ -91,22 +91,22 @@ pub struct Ctx {
 impl Ctx {
     fn auth(&self) -> Auth {
         Auth {
-            site_id: self.site_id,
+            community_id: self.community_id,
             now_ms: self.now_ms,
             claimed: self.claimed,
         }
     }
 
-    /// The Site, our Member, then the Member of every target: the accounts of a role instruction.
-    fn site_accounts(&self, targets: &[AccountId]) -> Vec<AccountId> {
+    /// The Community, our Member, then the Member of every target: the accounts of a role instruction.
+    fn community_accounts(&self, targets: &[AccountId]) -> Vec<AccountId> {
         let mut v = vec![
-            site_pda(&self.program, &self.site_id),
-            member_pda(&self.program, &self.site_id, &self.signer),
+            community_pda(&self.program, &self.community_id),
+            member_pda(&self.program, &self.community_id, &self.signer),
         ];
         v.extend(
             targets
                 .iter()
-                .map(|t| member_pda(&self.program, &self.site_id, t)),
+                .map(|t| member_pda(&self.program, &self.community_id, t)),
         );
         v
     }
@@ -137,8 +137,8 @@ impl Ctx {
 /// A file in Storage that the chain points to: its CID and the SHA-256 of its bytes.
 pub type Pointed = (String, [u8; 32]);
 
-/// `create_site`: the signer makes the site and becomes its first member (Admin and super admin).
-pub fn create_site(
+/// `create_community`: the signer makes the community and becomes its first member (Admin and super admin).
+pub fn create_community(
     ctx: &Ctx,
     salt: [u8; 32],
     pukaar_key: [u8; 32],
@@ -147,11 +147,11 @@ pub fn create_site(
     keyring: Pointed,
 ) -> Tx {
     let creator = ctx.signer;
-    let site_id = seed::site_id(&creator, &salt);
-    let args = CreateSite {
+    let community_id = seed::community_id(&creator, &salt);
+    let args = CreateCommunity {
         creator,
         salt,
-        site_id,
+        community_id,
         pukaar_key,
         details_cid: details.0,
         details_sha256: details.1,
@@ -164,11 +164,11 @@ pub fn create_site(
         renew_window_ms: 0,
     };
     let pdas = vec![
-        site_pda(&ctx.program, &site_id),
-        member_pda(&ctx.program, &site_id, &creator),
+        community_pda(&ctx.program, &community_id),
+        member_pda(&ctx.program, &community_id, &creator),
     ];
     ctx.tx(
-        Instruction::CreateSite(CreateSiteIx {
+        Instruction::CreateCommunity(CreateCommunityIx {
             args,
             now_ms: ctx.now_ms,
         }),
@@ -184,7 +184,7 @@ pub fn requester(item: &ApproveItem) -> Result<AccountId, String> {
         .user_account)
 }
 
-/// `approve_batch`: `items` are (item, is_new). `roster_len` is the one read from the Site, and the
+/// `approve_batch`: `items` are (item, is_new). `roster_len` is the one read from the Community, and the
 /// keyring is the new one that holds the Seat of every approved member.
 pub fn approve_batch(
     ctx: &Ctx,
@@ -207,7 +207,10 @@ pub fn approve_batch(
         keyring_sha256: keyring.1,
         items,
     };
-    Ok(ctx.tx(Instruction::ApproveBatch(ix), ctx.site_accounts(&targets)))
+    Ok(ctx.tx(
+        Instruction::ApproveBatch(ix),
+        ctx.community_accounts(&targets),
+    ))
 }
 
 pub fn set_role_batch(ctx: &Ctx, items: Vec<(AccountId, Role)>) -> Tx {
@@ -221,7 +224,7 @@ pub fn set_role_batch(ctx: &Ctx, items: Vec<(AccountId, Role)>) -> Tx {
             auth: ctx.auth(),
             items,
         }),
-        ctx.site_accounts(&targets),
+        ctx.community_accounts(&targets),
     )
 }
 
@@ -241,7 +244,10 @@ pub fn revoke_batch(ctx: &Ctx, keyring: Pointed, items: Vec<(AccountId, [u8; 32]
         keyring_sha256: keyring.1,
         items,
     };
-    ctx.tx(Instruction::RevokeBatch(ix), ctx.site_accounts(&targets))
+    ctx.tx(
+        Instruction::RevokeBatch(ix),
+        ctx.community_accounts(&targets),
+    )
 }
 
 pub fn set_profile_batch(ctx: &Ctx, items: Vec<ProfileItem>) -> Tx {
@@ -251,7 +257,7 @@ pub fn set_profile_batch(ctx: &Ctx, items: Vec<ProfileItem>) -> Tx {
             auth: ctx.auth(),
             items,
         }),
-        ctx.site_accounts(&targets),
+        ctx.community_accounts(&targets),
     )
 }
 
@@ -267,7 +273,7 @@ pub fn set_pointer(ctx: &Ctx, kind: Pointer, to: Pointed) -> Tx {
         Pointer::Places => Instruction::SetPlaces(ix),
         Pointer::Keyring => Instruction::SetKeyring(ix),
     };
-    ctx.tx(ix, ctx.site_accounts(&[]))
+    ctx.tx(ix, ctx.community_accounts(&[]))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -293,14 +299,14 @@ pub fn super_admin(ctx: &Ctx, op: SuperOp, target: AccountId) -> Tx {
     } else {
         &[target]
     };
-    ctx.tx(ix, ctx.site_accounts(targets))
+    ctx.tx(ix, ctx.community_accounts(targets))
 }
 
 /// `anchor`: `signer_pk` is the Pukaar key of our Member. The signature fields stay zero: clients
 /// check the checkpoint off-chain (as the runner does). Used by 2.5 with the anchor rule of O10.
 pub fn anchor(ctx: &Ctx, heads_root: [u8; 32], n_events: u64, signer_pk: [u8; 32]) -> Tx {
     let record = CheckpointRecord {
-        site_id: ctx.site_id,
+        community_id: ctx.community_id,
         heads_root,
         n_events,
         signer_pk,
@@ -308,8 +314,8 @@ pub fn anchor(ctx: &Ctx, heads_root: [u8; 32], n_events: u64, signer_pk: [u8; 32
         sig_s: [0; 32],
     };
     let pdas = vec![
-        member_pda(&ctx.program, &ctx.site_id, &ctx.signer),
-        checkpoint_pda(&ctx.program, &ctx.site_id, &heads_root),
+        member_pda(&ctx.program, &ctx.community_id, &ctx.signer),
+        checkpoint_pda(&ctx.program, &ctx.community_id, &heads_root),
     ];
     ctx.tx(
         Instruction::Anchor(AnchorIx {
@@ -323,14 +329,14 @@ pub fn anchor(ctx: &Ctx, heads_root: [u8; 32], n_events: u64, signer_pk: [u8; 32
 /// `set_backup`: our own backup pointer, made by the first backup and overwritten by the next. Any active member may.
 pub fn set_backup(ctx: &Ctx, cid: &str, sha256: [u8; 32]) -> Tx {
     let ix = SetBackupIx {
-        site_id: ctx.site_id,
+        community_id: ctx.community_id,
         now_ms: ctx.now_ms,
         cid: cid.into(),
         sha256,
     };
     let pdas = vec![
-        member_pda(&ctx.program, &ctx.site_id, &ctx.signer),
-        backup_pda(&ctx.program, &ctx.site_id, &ctx.signer),
+        member_pda(&ctx.program, &ctx.community_id, &ctx.signer),
+        backup_pda(&ctx.program, &ctx.community_id, &ctx.signer),
     ];
     ctx.tx(Instruction::SetBackup(ix), pdas)
 }
@@ -367,18 +373,18 @@ pub fn parse_role(s: &str) -> Result<Role, String> {
     }
 }
 
-// ---- the first files of a site ----
+// ---- the first files of a community ----
 
 /// What the Create form sends: `{"Genesis": {...}}`. It becomes `details.json` and `places.json`.
 #[derive(Debug)]
 pub struct Genesis {
     pub details: Details,
     pub places: Places,
-    /// The name of the admin who creates the site: the first profile.
+    /// The name of the admin who creates the community: the first profile.
     pub admin_name: String,
 }
 
-/// Parse and check the genesis of a new site. The checks are the ones that the old genesis event had.
+/// Parse and check the genesis of a new community. The checks are the ones that the old genesis event had.
 pub fn genesis(json: &str) -> Result<Genesis, String> {
     let v: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
     let g = v.get("Genesis").ok_or("not a genesis body")?;
@@ -399,7 +405,7 @@ pub fn genesis(json: &str) -> Result<Genesis, String> {
         return Err("the admin must be named".into());
     }
     if name.is_empty() {
-        return Err("the site needs a name".into());
+        return Err("the community needs a name".into());
     }
     let categories: Vec<String> =
         serde_json::from_value(g.get("categories").cloned().unwrap_or_default())
@@ -525,16 +531,16 @@ pub fn apply_place_op(p: &mut Places, op: &PlaceOp) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::chain::b58;
-    use pukaar_sites_rules::{ApproveItem, JOIN_REQ_LEN};
+    use pukaar_communities_rules::{ApproveItem, JOIN_REQ_LEN};
 
     const PROGRAM: AccountId = [7; 32];
     const SIGNER: AccountId = [1; 32];
-    const SITE: [u8; 32] = [9; 32];
+    const COMMUNITY: [u8; 32] = [9; 32];
 
     fn ctx() -> Ctx {
         Ctx {
             program: PROGRAM,
-            site_id: SITE,
+            community_id: COMMUNITY,
             signer: SIGNER,
             claimed: Rank::SuperAdmin,
             now_ms: 1_700_000_000_000,
@@ -555,7 +561,7 @@ mod tests {
 
     fn auth() -> Auth {
         Auth {
-            site_id: SITE,
+            community_id: COMMUNITY,
             now_ms: 1_700_000_000_000,
             claimed: Rank::SuperAdmin,
         }
@@ -565,11 +571,11 @@ mod tests {
     fn instruction_bytes_equal_the_runner_construction() {
         let c = ctx();
         let salt = [5; 32];
-        let t = create_site(&c, salt, [0xAA; 32], ptr(1), ptr(2), ptr(3));
-        let args = CreateSite {
+        let t = create_community(&c, salt, [0xAA; 32], ptr(1), ptr(2), ptr(3));
+        let args = CreateCommunity {
             creator: SIGNER,
             salt,
-            site_id: seed::site_id(&SIGNER, &salt),
+            community_id: seed::community_id(&SIGNER, &salt),
             pukaar_key: [0xAA; 32],
             details_cid: "cid1".into(),
             details_sha256: [1; 32],
@@ -583,12 +589,12 @@ mod tests {
         };
         assert_eq!(
             t.ix,
-            by_hand(Instruction::CreateSite(CreateSiteIx {
+            by_hand(Instruction::CreateCommunity(CreateCommunityIx {
                 args,
                 now_ms: c.now_ms
             }))
         );
-        // variant index 2 (Anchor 0, Reserved 1, CreateSite 2), then the creator
+        // variant index 2 (Anchor 0, Reserved 1, CreateCommunity 2), then the creator
         assert_eq!(&t.ix[..5], &[2, 1, 1, 1, 1]);
 
         let item = RoleItem {
@@ -677,7 +683,7 @@ mod tests {
 
         let t = anchor(&c, [3; 32], 12, [0xCC; 32]);
         let record = CheckpointRecord {
-            site_id: SITE,
+            community_id: COMMUNITY,
             heads_root: [3; 32],
             n_events: 12,
             signer_pk: [0xCC; 32],
@@ -701,7 +707,7 @@ mod tests {
             ed25519_dalek::SigningKey::from_bytes(&[3; 32]),
             crate::lezkey::derive_lez_secret(&[3; 32]),
         );
-        let request = crate::joinreq::build(&ed, &lez, SITE, 1, 2).to_vec();
+        let request = crate::joinreq::build(&ed, &lez, COMMUNITY, 1, 2).to_vec();
         let item = ApproveItem {
             request: request.clone().try_into().unwrap(),
             role: Role::Resident,
@@ -725,7 +731,7 @@ mod tests {
         assert!(t
             .accounts
             .iter()
-            .any(|m| m.id == member_pda(&PROGRAM, &SITE, &user)));
+            .any(|m| m.id == member_pda(&PROGRAM, &COMMUNITY, &user)));
     }
 
     #[test]
@@ -743,9 +749,9 @@ mod tests {
         assert_eq!(t.root, 0);
         assert_eq!(ids[0], SIGNER, "the root actor is the signer's");
         assert_eq!(ids[1], CLOCK_ACCOUNT);
-        assert_eq!(ids[2], site_pda(&PROGRAM, &SITE));
-        assert_eq!(ids[3], member_pda(&PROGRAM, &SITE, &SIGNER));
-        assert_eq!(ids[4], member_pda(&PROGRAM, &SITE, &[4; 32]));
+        assert_eq!(ids[2], community_pda(&PROGRAM, &COMMUNITY));
+        assert_eq!(ids[3], member_pda(&PROGRAM, &COMMUNITY, &SIGNER));
+        assert_eq!(ids[4], member_pda(&PROGRAM, &COMMUNITY, &[4; 32]));
         assert_eq!(ids.len(), 5, "doubles are removed");
         // Only the root signs. Every actor is declared with the program whose state it runs.
         assert_eq!((t.accounts[0].sign, t.accounts[0].program), (true, PROGRAM));
@@ -762,8 +768,11 @@ mod tests {
         assert_eq!(super_admin(&c, SuperOp::Add, [4; 32]).accounts.len(), 5);
         // anchor: our Member, then the checkpoint
         let a = anchor(&c, [3; 32], 1, [0; 32]);
-        assert_eq!(a.accounts[2].id, member_pda(&PROGRAM, &SITE, &SIGNER));
-        assert_eq!(a.accounts[3].id, checkpoint_pda(&PROGRAM, &SITE, &[3; 32]));
+        assert_eq!(a.accounts[2].id, member_pda(&PROGRAM, &COMMUNITY, &SIGNER));
+        assert_eq!(
+            a.accounts[3].id,
+            checkpoint_pda(&PROGRAM, &COMMUNITY, &[3; 32])
+        );
     }
 
     #[test]
@@ -854,7 +863,7 @@ mod tests {
     fn set_backup_is_the_runner_instruction_on_our_member_and_our_pointer() {
         let t = set_backup(&ctx(), "cidone", [3; 32]);
         let ix = SetBackupIx {
-            site_id: SITE,
+            community_id: COMMUNITY,
             now_ms: 1_700_000_000_000,
             cid: "cidone".into(),
             sha256: [3; 32],
@@ -865,8 +874,8 @@ mod tests {
         assert_eq!(
             (t.accounts[2].id, t.accounts[3].id),
             (
-                member_pda(&PROGRAM, &SITE, &SIGNER),
-                backup_pda(&PROGRAM, &SITE, &SIGNER)
+                member_pda(&PROGRAM, &COMMUNITY, &SIGNER),
+                backup_pda(&PROGRAM, &COMMUNITY, &SIGNER)
             )
         );
         assert_eq!(t.accounts.len(), 4);

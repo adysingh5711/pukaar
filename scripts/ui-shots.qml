@@ -1,7 +1,7 @@
 // Offscreen screenshot driver for modules/pukaar_ui/Main.qml (run by ui-shots.sh).
 // `logos` below stands in for the host bridge: Main.qml's unqualified `logos` resolves to it
 // through the Loader's context, and it answers with fixture JSON shaped like pukaar_core's
-// (logic/src/node.rs identity_json, site_info_json, issues_json, timeline_json, checkpoint_json).
+// (logic/src/node.rs identity_json, community_info_json, issues_json, timeline_json, checkpoint_json).
 // Args after "--": <Main.qml> <out dir> [scale: the PNGs are scale x the window size, re-rendered, default 1].
 import QtQuick
 
@@ -35,12 +35,12 @@ Window {
     QtObject {
         id: logos
         property string state: "none"
-        property string anchor: "recent"     // site_info last_anchor: recent, never, stale or mismatch
+        property string anchor: "recent"     // community_info last_anchor: recent, never, stale or mismatch
         property bool former: false          // r2 was removed: their reports and timeline entries say so
         property int count: 0                // showcase_list gives this many projects (the fixture's, repeated); 0 = as they are
         // Fixed within each half hour, so two runs in the same half hour give the same pixels.
         readonly property int now: Math.floor(Date.now() / 1800000) * 1800
-        readonly property string site: "5173".repeat(16)
+        readonly property string community: "5173".repeat(16)
         readonly property var keys: ({ admin: "a1".repeat(32), admin2: "ad".repeat(32), steward: "5e".repeat(32), resident: "7e".repeat(32), r2: "72".repeat(32), pending: "9e".repeat(32), gone: "6a".repeat(32) })
         readonly property var names: ({ admin: "Asha Verma", admin2: "Daniel Okafor", steward: "Carlos Mendes", resident: "Meera Iyer", r2: null, pending: null, gone: "Yuki Tanaka" })
         readonly property var roles: ({ admin: "Admin", admin2: state === "demoted" ? "Steward" : "Admin", steward: "Steward", resident: "Resident", r2: "Resident" })
@@ -60,7 +60,7 @@ Window {
                      demotions: state === "demoted" && who === "admin2" ? [notice(true)] : [] }
         }
         function revocation(age, reason) { return { by: keys.admin, by_name: names.admin, ts: h(age), reason: reason } }
-        readonly property var revocations: ({ gone: revocation(30, "Left the camp."), r2: revocation(5, "Shared the site id outside the camp.") })
+        readonly property var revocations: ({ gone: revocation(30, "Left the camp."), r2: revocation(5, "Shared the community id outside the camp.") })
         function revoked() {
             return (former ? ["r2", "gone"] : ["gone"]).map(function (w) { return Object.assign(member(w), revocations[w]) })
         }
@@ -77,7 +77,7 @@ Window {
             loc("P2", "Path behind the clinic", "Paths", { state: "retired", retired: true, retired_reason: "Path closed for construction" }),
             loc("L1", "Streetlight pole 17", "Paths", { ever_used: false })
         ]
-        // site_info place_log: every kind, newest first, one over the 20 shown before "+N older".
+        // community_info place_log: every kind, newest first, one over the 20 shown before "+N older".
         function pc(kind, code, age, reason, extra) {
             var l = locations.filter(function (x) { return x.code === code })[0]
             return Object.assign({ ts: h(age), by: keys.admin, by_name: names.admin, code: code,
@@ -148,9 +148,9 @@ Window {
             return { issue: marked(i), events: events }
         }
         function me() {
-            if (state === "none") return { site: null, delivery: "Open" }
+            if (state === "none") return { community: null, delivery: "Open" }
             var who = viewer
-            return { key: keys[who], fingerprint: keys[who].substr(0, 6), role: roles[who] || null, name: names[who], site: site,
+            return { key: keys[who], fingerprint: keys[who].substr(0, 6), role: roles[who] || null, name: names[who], community: community,
                      super_admin: supers.indexOf(who) >= 0, notice: state === "noticed" ? notice(false) : null,
                      revoked: revocations[who] || null, syncing_own_history: false, delivery: "Open",
                      bio: who === "admin" ? bio : "", experience: who === "admin" ? experience : "",
@@ -172,8 +172,8 @@ Window {
                      bio: full ? bio : "", experience: full ? experience : "",
                      socials: full && who === "admin" ? links : [] }
         }
-        function siteInfo() {
-            return { site: site, name: "Riverside Camp", categories: ["Water", "Garbage", "Drainage", "Streetlight"],
+        function communityInfo() {
+            return { community: community, name: "Riverside Camp", categories: ["Water", "Garbage", "Drainage", "Streetlight"],
                 locations: locations,
                 removed_locations: [{ code: "T9", label: "Old toilet block", group: "Rooms", by: keys.admin, by_name: names.admin,
                                       reason: "Demolished", since: h(1000), removed_at: h(280) }],
@@ -240,7 +240,7 @@ Window {
                     account: "acct", own: who === viewer }, extra || {})
             }
             var gh = function (r) { return ["code", "https://github.com/" + r] }
-            return { site: "Riverside Camp", mine: 2, max: 6, can_add: state !== "pending", saving: false, error: null,
+            return { community: "Riverside Camp", mine: 2, max: 6, can_add: state !== "pending", saving: false, error: null,
                      why: state === "pending" ? "Only approved members can add projects. An admin has not approved you yet." : null,
                      projects: state === "pending" ? [] : [
                 p("a", "Pukaar", "A community accountability fixer where residents confirm the fix.", "admin", [["live", "https://pukaar.app"], gh("adysingh5711/pukaar")],
@@ -273,12 +273,12 @@ Window {
             case "meet_slots": return { shared: true, slots: [], theirs: a[0] === keys.steward ? [{ start_ms: h(3) * 1000, end_ms: h(2) * 1000 }] : [] }   // Carlos: busy earlier today
             case "meet_check": return { mine: [], theirs: [] }
             case "my_identity": return me()
-            case "site_info": return siteInfo()
+            case "community_info": return communityInfo()
             case "list_issues": return issues.map(marked)
             case "issue_timeline": return timeline(a[0])
             case "member_profile": return memberPage(Object.keys(keys).filter(function (w) { return keys[w] === a[0] })[0])
             case "checkpoint_now": return { heads: [[keys.admin, 12]], heads_root: "c0ffee".repeat(10) + "abcd", n_events: 42, signer: keys.admin,
-                sig: "5a".repeat(64), spel: "spel anchor --site-id " + site + " --heads-root … --payer <YOUR_PUBLIC_ACCOUNT>" }
+                sig: "5a".repeat(64), spel: "spel anchor --site-id " + community + " --heads-root … --payer <YOUR_PUBLIC_ACCOUNT>" }
             }
             return "error: the screenshot stub does not do " + method
         }

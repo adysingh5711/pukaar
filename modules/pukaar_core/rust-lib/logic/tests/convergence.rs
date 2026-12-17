@@ -81,7 +81,7 @@ fn random_action(r: &mut Rng, issues: &[Id]) -> Body {
 fn any_delivery_order_gives_the_same_state() {
     for seed in 1..=60u64 {
         let mut r = Rng(seed);
-        let mut s = Site::new();
+        let mut s = Community::new();
         // concurrent bursts: each author acts on its own view, then everyone syncs
         for _round in 0..6 {
             for _ in 0..4 {
@@ -140,7 +140,7 @@ fn replay(r: &mut Rng, roles: &BTreeMap<pukaar_logic::event::Key, Rank>, all: &[
 fn a_forked_author_converges_to_one_branch_in_any_delivery_order() {
     for seed in 1..=30u64 {
         let mut r = Rng(seed);
-        let mut s = Site::new();
+        let mut s = Community::new();
         let mut laptop = second_device(&s.asha, &s.roles);
         for round in 0..4u64 {
             let mut nodes = with(&mut s, &mut laptop);
@@ -179,7 +179,7 @@ fn a_forked_author_converges_to_one_branch_in_any_delivery_order() {
 
 #[test]
 fn after_losing_a_fork_our_next_event_builds_on_the_winner() {
-    let mut s = Site::new();
+    let mut s = Community::new();
     let mut laptop = second_device(&s.asha, &s.roles);
     // both devices sign two events offline: seq n and n+1 on each, conflicting
     let phone: Vec<_> = (0..2)

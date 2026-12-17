@@ -17,8 +17,8 @@
 //! - A failed send, a rejection or a timeout is never retried by the queue. The user acts again.
 
 use crate::chain::{
-    backup_pda, checkpoint_pda, decode_backup, decode_checkpoint, decode_member, decode_site,
-    member_pda, site_pda, AccountId,
+    backup_pda, checkpoint_pda, community_pda, decode_backup, decode_checkpoint, decode_community,
+    decode_member, member_pda, AccountId,
 };
 use crate::event::{sha256, Key};
 use crate::fetch::{Details, Places, SharedFetched, Store};
@@ -32,9 +32,9 @@ use crate::showcase::{self, Project};
 use crate::sync::{Wire, WriteKind};
 use crate::writes::{self, Ctx, PlaceOp, Pointed, SuperOp, Tx};
 use ed25519_dalek::SigningKey;
-use pukaar_sites_rules::{
-    request_id, ApproveItem, BackupPointer, CheckpointRecord, JoinBody, Member, MemberStatus,
-    Pointer, ProfileItem, Rank, Role, Site, JOIN_BODY_LEN, JOIN_REQ_LEN,
+use pukaar_communities_rules::{
+    request_id, ApproveItem, BackupPointer, CheckpointRecord, Community, JoinBody, Member,
+    MemberStatus, Pointer, ProfileItem, Rank, Role, JOIN_BODY_LEN, JOIN_REQ_LEN,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -118,7 +118,7 @@ pub struct ApproveReq {
     pub role: u8,
     /// The name an admin gives to staff (O5). Not signed into a profile yet: 2.3c.
     pub name: String,
-    /// The profile file with the site wrap, set in `Preparing`.
+    /// The profile file with the community wrap, set in `Preparing`.
     pub profile: Option<Prof>,
 }
 
@@ -140,7 +140,7 @@ pub struct ProfReq {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Intent {
     /// Blobs: details.json, places.json, keyring.json.
-    CreateSite {
+    CreateCommunity {
         salt: Key,
         pukaar_key: Key,
     },
@@ -170,7 +170,7 @@ pub enum Intent {
     SuperAdd(AccountId),
     SuperRemove(AccountId),
     SuperTransfer(AccountId),
-    /// `anchor`: the Merkle root over everyone's heads, written once for each (site, root). No file. `signer` is
+    /// `anchor`: the Merkle root over everyone's heads, written once for each (community, root). No file. `signer` is
     /// our Pukaar key (the member record must hold it). It costs a fee of its own (about 523,304 lepta).
     Anchor {
         heads_root: Key,
@@ -219,12 +219,12 @@ impl Intent {
     pub fn kind(&self) -> Option<WriteKind> {
         use Intent::*;
         Some(match self {
-            CreateSite { .. } => WriteKind::CreateSite,
+            CreateCommunity { .. } => WriteKind::CreateCommunity,
             Approve { .. } => WriteKind::Approve,
             SetRole { .. } => WriteKind::SetRole,
             Revoke { .. } => WriteKind::Revoke,
             SetProfile { .. } | StaffName { .. } => WriteKind::SetProfile,
-            Details { .. } | Places { .. } => WriteKind::SetSite,
+            Details { .. } | Places { .. } => WriteKind::SetCommunity,
             SuperAdd(_) | SuperRemove(_) | SuperTransfer(_) => WriteKind::SuperAdmin,
             Anchor { .. } => WriteKind::Anchor,
             Backup { .. } | Publish { .. } | PublishShowcase { .. } => return None,
@@ -234,7 +234,7 @@ impl Intent {
     pub fn name(&self) -> &'static str {
         use Intent::*;
         match self {
-            CreateSite { .. } => "create_site",
+            CreateCommunity { .. } => "create_community",
             Approve { .. } => "approve",
             SetRole { .. } => "set_role",
             Revoke { .. } => "revoke",
@@ -292,7 +292,7 @@ impl Intent {
                     (
                         crate::chain::b58(&i.user),
                         if i.reason.is_empty() {
-                            "Removed from the site".into()
+                            "Removed from the community".into()
                         } else {
                             format!("Removed: {}", i.reason)
                         },
@@ -328,10 +328,10 @@ impl Intent {
     fn settle(&mut self, r: &Reads, me: &AccountId, blob_cid: Option<&str>) -> bool {
         use Intent::*;
         let m = |u: &AccountId| r.members.get(u);
-        let site = r.site.as_ref();
+        let community = r.community.as_ref();
         let active = |x: &Member| x.status == MemberStatus::Active && x.revoked.is_none();
         match self {
-            CreateSite { .. } => site.is_some(),
+            CreateCommunity { .. } => community.is_some(),
             Approve { items, .. } => {
                 items.retain(|i| {
                     let req: Option<[u8; JOIN_REQ_LEN]> = i.request.clone().try_into().ok();
@@ -359,11 +359,15 @@ impl Intent {
             StaffName { user, version, .. } => {
                 m(user).is_some_and(|x| x.profile_version >= *version)
             }
-            Details { .. } => site.zip(blob_cid).is_some_and(|(s, c)| s.details_cid == c),
-            Places { .. } => site.zip(blob_cid).is_some_and(|(s, c)| s.places_cid == c),
-            SuperAdd(t) => site.is_some_and(|s| s.is_super(t)),
-            SuperRemove(t) => site.is_some_and(|s| !s.is_super(t)),
-            SuperTransfer(t) => site.is_some_and(|s| s.is_super(t) && !s.is_super(me)),
+            Details { .. } => community
+                .zip(blob_cid)
+                .is_some_and(|(s, c)| s.details_cid == c),
+            Places { .. } => community
+                .zip(blob_cid)
+                .is_some_and(|(s, c)| s.places_cid == c),
+            SuperAdd(t) => community.is_some_and(|s| s.is_super(t)),
+            SuperRemove(t) => community.is_some_and(|s| !s.is_super(t)),
+            SuperTransfer(t) => community.is_some_and(|s| s.is_super(t) && !s.is_super(me)),
             // The record of this root is on the chain (ours, or one of another member or device).
             Anchor { .. } => r.anchored.is_some(),
             // Our pointer already holds this CID (a repeat of the send after a restart).
@@ -412,7 +416,7 @@ pub enum St {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub id: u64,
-    pub site: Key,
+    pub community: Key,
     pub intent: Intent,
     pub state: St,
     pub blobs: Vec<Blob>,
@@ -467,7 +471,7 @@ impl Entry {
 /// and no time, so these are the block and the chain time of the read that first showed it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AnchorNote {
-    pub site: Key,
+    pub community: Key,
     pub heads_root: Key,
     pub n_events: u64,
     /// 0 when the block could not be read.
@@ -548,7 +552,7 @@ impl Queue {
 
     pub fn push(
         &mut self,
-        site: Key,
+        community: Key,
         intent: Intent,
         state: St,
         blobs: Vec<Blob>,
@@ -558,7 +562,7 @@ impl Queue {
         let id = self.next_id;
         self.entries.push(Entry {
             id,
-            site,
+            community,
             intent,
             state,
             blobs,
@@ -585,14 +589,18 @@ impl Queue {
         true
     }
 
-    /// Forget one site (the user left it): its entries, its requests and our own request.
-    pub fn drop_site(&mut self, site: &Key) {
-        self.entries.retain(|e| e.site != *site);
+    /// Forget one community (the user left it): its entries, its requests and our own request.
+    pub fn drop_community(&mut self, community: &Key) {
+        self.entries.retain(|e| e.community != *community);
         self.requests.clear();
         self.mine = None;
         self.rejected.clear();
         self.declined = false;
-        if self.last_anchor.as_ref().is_some_and(|a| a.site == *site) {
+        if self
+            .last_anchor
+            .as_ref()
+            .is_some_and(|a| a.community == *community)
+        {
             self.last_anchor = None;
         }
     }
@@ -602,37 +610,40 @@ impl Queue {
         self.busy = false;
     }
 
-    /// The newest backup pointer write of `site`, for the Meetings page.
-    pub fn backup_write(&self, site: &Key) -> Option<&Entry> {
+    /// The newest backup pointer write of `community`, for the Meetings page.
+    pub fn backup_write(&self, community: &Key) -> Option<&Entry> {
         self.entries
             .iter()
             .rev()
-            .find(|e| e.site == *site && matches!(e.intent, Intent::Backup { .. }))
+            .find(|e| e.community == *community && matches!(e.intent, Intent::Backup { .. }))
     }
 
     /// The writes that wait for `send_batch`.
-    pub fn held(&self, site: &Key) -> impl Iterator<Item = &Entry> {
-        let site = *site;
+    pub fn held(&self, community: &Key) -> impl Iterator<Item = &Entry> {
+        let community = *community;
         self.entries
             .iter()
-            .filter(move |e| e.site == site && e.state == St::Held)
+            .filter(move |e| e.community == community && e.state == St::Held)
     }
 
     /// Entries that are not finished (held ones too), for the checks of the module methods.
-    pub fn open(&self, site: &Key) -> impl Iterator<Item = &Entry> {
-        let site = *site;
+    pub fn open(&self, community: &Key) -> impl Iterator<Item = &Entry> {
+        let community = *community;
         self.entries
             .iter()
-            .filter(move |e| e.site == site && !e.terminal())
+            .filter(move |e| e.community == community && !e.terminal())
     }
 
-    /// Keep a join request from Delivery. It must be for this site, signed twice and not expired. A
+    /// Keep a join request from Delivery. It must be for this community, signed twice and not expired. A
     /// newer request of the same Pukaar key replaces the older. True when it was kept.
-    pub fn keep_request(&mut self, site: &Key, req: &[u8], now_ms: u64) -> bool {
+    pub fn keep_request(&mut self, community: &Key, req: &[u8], now_ms: u64) -> bool {
         let Ok((body, id)) = joinreq::parse(req) else {
             return false;
         };
-        if body.site_id != *site || body.valid_until_ms <= now_ms || self.rejected.contains(&id) {
+        if body.community_id != *community
+            || body.valid_until_ms <= now_ms
+            || self.rejected.contains(&id)
+        {
             return false;
         }
         let same = |r: &Vec<u8>| body_of(r).is_some_and(|b| b.pukaar_ed_pk == body.pukaar_ed_pk);
@@ -665,17 +676,17 @@ impl Queue {
 
     /// The accounts that this node wrote about (any entry) or got a join request from. After a restart
     /// they bring back a member that no keyring lists any more, for example a removed one.
-    pub fn accounts(&self, site: &Key) -> Vec<AccountId> {
+    pub fn accounts(&self, community: &Key) -> Vec<AccountId> {
         let written = self
             .entries
             .iter()
-            .filter(|e| e.site == *site)
+            .filter(|e| e.community == *community)
             .flat_map(|e| e.intent.users());
         let asked = self
             .requests
             .iter()
             .filter_map(|r| body_of(r))
-            .filter(|b| b.site_id == *site)
+            .filter(|b| b.community_id == *community)
             .map(|b| b.user_account);
         written.chain(asked).collect()
     }
@@ -715,8 +726,8 @@ impl Queue {
     }
 
     /// Does an approval of this Pukaar key wait or run?
-    pub fn is_queued_approval(&self, site: &Key, key: &Key) -> bool {
-        self.open(site).any(|e| matches!(&e.intent, Intent::Approve { items, .. } if items.iter().any(|i| body_of(&i.request).is_some_and(|b| b.pukaar_ed_pk == *key))))
+    pub fn is_queued_approval(&self, community: &Key, key: &Key) -> bool {
+        self.open(community).any(|e| matches!(&e.intent, Intent::Approve { items, .. } if items.iter().any(|i| body_of(&i.request).is_some_and(|b| b.pukaar_ed_pk == *key))))
     }
 
     /// The requests that wait: not expired, not rejected, and not ours.
@@ -732,10 +743,15 @@ impl Queue {
 
     /// Turn the held writes and the refreshes into batches of `BATCH` (5). Returns the new ids. An approval
     /// and a role change are `Queued` or `Preparing`; a revoke first sends the reason texts (`Details`).
-    pub fn make_batches(&mut self, site: &Key, refreshes: Vec<ProfReq>, now_ms: u64) -> Vec<u64> {
+    pub fn make_batches(
+        &mut self,
+        community: &Key,
+        refreshes: Vec<ProfReq>,
+        now_ms: u64,
+    ) -> Vec<u64> {
         let (mine, rest): (Vec<Entry>, Vec<Entry>) = std::mem::take(&mut self.entries)
             .into_iter()
-            .partition(|e| e.site == *site && e.state == St::Held);
+            .partition(|e| e.community == *community && e.state == St::Held);
         self.entries = rest;
         let (mut approve, mut roles, mut revokes) = (vec![], vec![], vec![]);
         for e in mine {
@@ -750,7 +766,7 @@ impl Queue {
         let n = writes::BATCH;
         for c in approve.chunks(n) {
             ids.push(self.push(
-                *site,
+                *community,
                 Intent::Approve {
                     roster_len: 0,
                     items: c.to_vec(),
@@ -762,7 +778,7 @@ impl Queue {
         }
         for c in roles.chunks(n) {
             ids.push(self.push(
-                *site,
+                *community,
                 Intent::SetRole { items: c.to_vec() },
                 St::Queued,
                 vec![],
@@ -772,14 +788,14 @@ impl Queue {
         for c in revokes.chunks(n) {
             let reasons = c.iter().map(|r| r.reason.clone()).collect();
             ids.push(self.push(
-                *site,
+                *community,
                 Intent::Details { reasons },
                 St::Preparing,
                 vec![],
                 now_ms,
             ));
             ids.push(self.push(
-                *site,
+                *community,
                 Intent::Revoke { items: c.to_vec() },
                 St::Preparing,
                 vec![],
@@ -788,7 +804,7 @@ impl Queue {
         }
         for c in refreshes.chunks(n) {
             ids.push(self.push(
-                *site,
+                *community,
                 Intent::SetProfile { items: c.to_vec() },
                 St::Queued,
                 vec![],
@@ -798,8 +814,8 @@ impl Queue {
         ids
     }
 
-    /// `chain_status`: the state of each write of this site, and of the key import.
-    pub fn status_json(&self, site: &Key, now_ms: u64) -> serde_json::Value {
+    /// `chain_status`: the state of each write of this community, and of the key import.
+    pub fn status_json(&self, community: &Key, now_ms: u64) -> serde_json::Value {
         let key = match &self.key {
             KeyState::Unknown => "not imported yet".to_string(),
             KeyState::Ready => "ok".to_string(),
@@ -808,7 +824,7 @@ impl Queue {
         let writes: Vec<_> = self
             .entries
             .iter()
-            .filter(|e| e.site == *site)
+            .filter(|e| e.community == *community)
             .map(|e| {
                 serde_json::json!({
                     "id": e.id, "kind": e.intent.name(), "state": e.state_name(), "items": e.intent.len(),
@@ -826,7 +842,7 @@ impl Queue {
                 })
             })
             .collect();
-        serde_json::json!({ "key": key, "writes": writes, "waiting": self.held(site).count() })
+        serde_json::json!({ "key": key, "writes": writes, "waiting": self.held(community).count() })
     }
 
     fn next_live(&self) -> Option<&Entry> {
@@ -885,7 +901,7 @@ impl Env<'_> {
 
 /// What the chain holds about one entry now.
 struct Reads {
-    site: Option<Site>,
+    community: Option<Community>,
     members: HashMap<AccountId, Member>,
     /// The checkpoint record of an `Anchor` entry, when the chain holds one. Read for that kind only.
     anchored: Option<CheckpointRecord>,
@@ -893,16 +909,20 @@ struct Reads {
     backup: Option<BackupPointer>,
 }
 
-fn read_site(env: &Env, site: &Key) -> Result<Option<Site>, String> {
-    let d = get_account(env.rpc, &env.program, &site_pda(&env.program, site))?;
+fn read_community(env: &Env, community: &Key) -> Result<Option<Community>, String> {
+    let d = get_account(
+        env.rpc,
+        &env.program,
+        &community_pda(&env.program, community),
+    )?;
     if d.is_empty() {
         return Ok(None);
     }
-    decode_site(&d).map(Some)
+    decode_community(&d).map(Some)
 }
 
 fn reads(env: &Env, e: &Entry) -> Result<Reads, String> {
-    let site = read_site(env, &e.site)?;
+    let community = read_community(env, &e.community)?;
     let mut members = HashMap::new();
     for u in e.intent.users().into_iter().chain([env.me()]) {
         if members.contains_key(&u) {
@@ -911,7 +931,7 @@ fn reads(env: &Env, e: &Entry) -> Result<Reads, String> {
         let d = get_account(
             env.rpc,
             &env.program,
-            &member_pda(&env.program, &e.site, &u),
+            &member_pda(&env.program, &e.community, &u),
         )?;
         if !d.is_empty() {
             members.insert(u, decode_member(&d)?);
@@ -922,7 +942,7 @@ fn reads(env: &Env, e: &Entry) -> Result<Reads, String> {
         let d = get_account(
             env.rpc,
             &env.program,
-            &checkpoint_pda(&env.program, &e.site, heads_root),
+            &checkpoint_pda(&env.program, &e.community, heads_root),
         )?;
         if !d.is_empty() {
             anchored = Some(decode_checkpoint(&d)?);
@@ -933,14 +953,14 @@ fn reads(env: &Env, e: &Entry) -> Result<Reads, String> {
         let d = get_account(
             env.rpc,
             &env.program,
-            &backup_pda(&env.program, &e.site, &env.me()),
+            &backup_pda(&env.program, &e.community, &env.me()),
         )?;
         if !d.is_empty() {
             backup = Some(decode_backup(&d)?);
         }
     }
     Ok(Reads {
-        site,
+        community,
         members,
         anchored,
         backup,
@@ -948,7 +968,7 @@ fn reads(env: &Env, e: &Entry) -> Result<Reads, String> {
 }
 
 fn claimed(r: &Reads, me: &AccountId) -> Rank {
-    if r.site.as_ref().is_some_and(|s| s.is_super(me)) {
+    if r.community.as_ref().is_some_and(|s| s.is_super(me)) {
         Rank::SuperAdmin
     } else {
         r.members.get(me).map_or(Rank::Resident, |m| m.role.into())
@@ -991,7 +1011,7 @@ pub fn tick(q: &Mutex<Queue>, env: &Env) {
             {
                 let at_ms = clock_ms(env.rpc).unwrap_or(env.now_ms);
                 note = Some(AnchorNote {
-                    site: e.site,
+                    community: e.community,
                     heads_root: *heads_root,
                     n_events: *n_events,
                     block: last_block(env.rpc).unwrap_or(0),
@@ -1058,19 +1078,23 @@ fn fetch_blob(env: &Env, cid: &str, sha: &[u8; 32]) -> Result<Vec<u8>, String> {
     Ok(b)
 }
 
-/// The site, or a soft problem while the chain does not show it yet.
-fn need_site(env: &Env, e: &Entry) -> Result<Site, String> {
-    read_site(env, &e.site)?.ok_or_else(|| "the site is not on the chain yet".to_string())
+/// The community, or a soft problem while the chain does not show it yet.
+fn need_community(env: &Env, e: &Entry) -> Result<Community, String> {
+    read_community(env, &e.community)?
+        .ok_or_else(|| "the community is not on the chain yet".to_string())
 }
 
-/// The keyring of the site and our site keys.
+/// The keyring of the community and our community keys.
 fn open_ring(
     env: &Env,
-    site: &Site,
+    community: &Community,
 ) -> Result<(profile::Keyring, std::collections::BTreeMap<u64, Key>), String> {
-    let ring =
-        profile::keyring_from_bytes(&fetch_blob(env, &site.keyring_cid, &site.keyring_sha256)?)?;
-    if ring.epoch != site.key_epoch {
+    let ring = profile::keyring_from_bytes(&fetch_blob(
+        env,
+        &community.keyring_cid,
+        &community.keyring_sha256,
+    )?)?;
+    if ring.epoch != community.key_epoch {
         return Err("the keyring is not the one of the current epoch".into());
     }
     let keys = profile::open_keyring(&ring, env.key)?;
@@ -1111,11 +1135,11 @@ fn prepare(env: &Env, e: &mut Entry) -> Result<(), String> {
     if e.blobs.is_empty() {
         match e.intent.clone() {
             Intent::Details { reasons } => {
-                let site = need_site(env, e)?;
+                let community = need_community(env, e)?;
                 let mut d = Details::from_bytes(&fetch_blob(
                     env,
-                    &site.details_cid,
-                    &site.details_sha256,
+                    &community.details_cid,
+                    &community.details_sha256,
                 )?)?;
                 for r in reasons {
                     d.revoke_reasons
@@ -1124,9 +1148,12 @@ fn prepare(env: &Env, e: &mut Entry) -> Result<(), String> {
                 e.blobs = vec![Blob::new(d.to_bytes())];
             }
             Intent::Places { ops } => {
-                let site = need_site(env, e)?;
-                let mut p =
-                    Places::from_bytes(&fetch_blob(env, &site.places_cid, &site.places_sha256)?)?;
+                let community = need_community(env, e)?;
+                let mut p = Places::from_bytes(&fetch_blob(
+                    env,
+                    &community.places_cid,
+                    &community.places_sha256,
+                )?)?;
                 for op in &ops {
                     if let Err(why) = writes::apply_place_op(&mut p, op) {
                         e.reject(why, env.now_ms);
@@ -1143,14 +1170,14 @@ fn prepare(env: &Env, e: &mut Entry) -> Result<(), String> {
                 key,
             } => return prepare_staff_name(env, e, user, key, name, version),
             Intent::Revoke { items } => {
-                let site = need_site(env, e)?;
-                let (ring, mut keys) = open_ring(env, &site)?;
+                let community = need_community(env, e)?;
+                let (ring, mut keys) = open_ring(env, &community)?;
                 let gone: Vec<AccountId> = items.iter().map(|i| i.user).collect();
                 let staying: Vec<(Key, Key)> = profile::entries(&ring)?
                     .into_iter()
                     .filter(|(a, _)| !gone.contains(a))
                     .collect();
-                let next = profile::rotate(&e.site, &mut keys, &staying)?;
+                let next = profile::rotate(&e.community, &mut keys, &staying)?;
                 e.blobs = vec![Blob::new(profile::keyring_to_bytes(&next))];
             }
             Intent::Publish {
@@ -1174,7 +1201,7 @@ fn prepare(env: &Env, e: &mut Entry) -> Result<(), String> {
                     version,
                 )
             }
-            // The other writes carry no file, or their files were made with the entry (create_site).
+            // The other writes carry no file, or their files were made with the entry (create_community).
             _ => {}
         }
     }
@@ -1185,11 +1212,11 @@ fn prepare(env: &Env, e: &mut Entry) -> Result<(), String> {
 }
 
 fn prepare_approve(env: &Env, e: &mut Entry, mut items: Vec<ApproveReq>) -> Result<(), String> {
-    let site = need_site(env, e)?;
-    let (mut ring, keys) = open_ring(env, &site)?;
+    let community = need_community(env, e)?;
+    let (mut ring, keys) = open_ring(env, &community)?;
     let newest = *keys
-        .get(&site.key_epoch)
-        .ok_or("we hold no site key of the current epoch")?;
+        .get(&community.key_epoch)
+        .ok_or("we hold no community key of the current epoch")?;
     let mut seats = vec![];
     for it in &mut items {
         let body = body_of(&it.request).ok_or("bad join request")?;
@@ -1206,7 +1233,7 @@ fn prepare_approve(env: &Env, e: &mut Entry, mut items: Vec<ApproveReq>) -> Resu
             })?;
         let mut file = profile::from_bytes(&fetch_blob(env, &a.cid, &a.sha256)?)?;
         if writes::role_from_code(it.role) == Role::Resident {
-            profile::add_site_wrap(&mut file, env.key, &keys)?;
+            profile::add_community_wrap(&mut file, env.key, &keys)?;
         } else {
             // O5: staff get a name that an admin signs. The joiner's own file only gives the bio and experience.
             let mut text = profile::open(&file, env.key, &keys)?;
@@ -1215,10 +1242,10 @@ fn prepare_approve(env: &Env, e: &mut Entry, mut items: Vec<ApproveReq>) -> Resu
             }
             file = profile::build(
                 env.key,
-                &e.site,
+                &e.community,
                 &body.user_account,
                 a.version,
-                site.key_epoch,
+                community.key_epoch,
                 &text,
                 Some(&newest),
                 &[],
@@ -1240,7 +1267,7 @@ fn prepare_approve(env: &Env, e: &mut Entry, mut items: Vec<ApproveReq>) -> Resu
     profile::add_seats(&mut ring, &newest, &seats)?;
     e.blobs = vec![Blob::new(profile::keyring_to_bytes(&ring))];
     e.intent = Intent::Approve {
-        roster_len: site.roster_len,
+        roster_len: community.roster_len,
         items,
     };
     if upload_all(env, e)? {
@@ -1249,7 +1276,7 @@ fn prepare_approve(env: &Env, e: &mut Entry, mut items: Vec<ApproveReq>) -> Resu
     Ok(())
 }
 
-/// O5: build the profile of a staff member with our signature (the site key is the reader). The bio and the
+/// O5: build the profile of a staff member with our signature (the community key is the reader). The bio and the
 /// experience stay as they are. `prepare` uploads the file and the entry goes on as `set_profile_batch`.
 fn prepare_staff_name(
     env: &Env,
@@ -1259,11 +1286,11 @@ fn prepare_staff_name(
     name: String,
     version: u64,
 ) -> Result<(), String> {
-    let site = need_site(env, e)?;
-    let (_, keys) = open_ring(env, &site)?;
+    let community = need_community(env, e)?;
+    let (_, keys) = open_ring(env, &community)?;
     let newest = *keys
-        .get(&site.key_epoch)
-        .ok_or("we hold no site key of the current epoch")?;
+        .get(&community.key_epoch)
+        .ok_or("we hold no community key of the current epoch")?;
     let about = env
         .fetched
         .lock()
@@ -1281,10 +1308,10 @@ fn prepare_staff_name(
     };
     let file = profile::build(
         env.key,
-        &e.site,
+        &e.community,
         &user,
         version,
-        site.key_epoch,
+        community.key_epoch,
         &body,
         Some(&newest),
         &[],
@@ -1296,8 +1323,8 @@ fn prepare_staff_name(
     Ok(())
 }
 
-/// Seal our profile (the site key when we are in the keyring, else the admins) and upload it. Then the
-/// announce goes to the site and the entry is done. The chain pointer follows in the next admin batch.
+/// Seal our profile (the community key when we are in the keyring, else the admins) and upload it. Then the
+/// announce goes to the community and the entry is done. The chain pointer follows in the next admin batch.
 fn prepare_publish(
     env: &Env,
     e: &mut Entry,
@@ -1305,8 +1332,8 @@ fn prepare_publish(
     version: u64,
 ) -> Result<(), String> {
     if e.blobs.is_empty() {
-        let (site, _) = env.chain.lock().unwrap().snapshot();
-        let site = site.ok_or("waiting for the chain")?;
+        let (community, _) = env.chain.lock().unwrap().snapshot();
+        let community = community.ok_or("waiting for the chain")?;
         let (member, admins) = {
             let c = env.chain.lock().unwrap();
             (
@@ -1314,29 +1341,33 @@ fn prepare_publish(
                 c.admin_keys(),
             )
         };
-        let site_key = env
+        let community_key = env
             .fetched
             .lock()
             .unwrap()
-            .site_keys()
-            .get(&site.key_epoch)
+            .community_keys()
+            .get(&community.key_epoch)
             .copied();
-        if member && site_key.is_none() && env.now_ms.saturating_sub(e.since_ms) < 60_000 {
-            return Err("waiting for the site key".into());
+        if member && community_key.is_none() && env.now_ms.saturating_sub(e.since_ms) < 60_000 {
+            return Err("waiting for the community key".into());
         }
-        let readers = if site_key.is_some() { vec![] } else { admins };
+        let readers = if community_key.is_some() {
+            vec![]
+        } else {
+            admins
+        };
         let body = profile::Body {
             display_name: body.display_name.trim().into(),
             ..body
         };
         let file = profile::build(
             env.key,
-            &e.site,
+            &e.community,
             &env.me(),
             version,
-            site.key_epoch,
+            community.key_epoch,
             &body,
-            site_key.as_ref(),
+            community_key.as_ref(),
             &readers,
         )?;
         e.blobs = vec![Blob::new(profile::to_bytes(&file))];
@@ -1345,7 +1376,7 @@ fn prepare_publish(
         let b = &e.blobs[0];
         let a = Announce::sign(
             env.key,
-            e.site,
+            e.community,
             version,
             b.cid.as_deref().unwrap_or(""),
             sha256(&b.bytes),
@@ -1368,7 +1399,7 @@ fn prepare_publish(
 /// The showcase in three steps, each kept in the entry so that a retry does not repeat it: fetch GitHub for the
 /// projects in `fetch` (once, a failure is noted in the project and the job goes on), upload the covers (a picked
 /// cover comes in `e.blobs` from `ops::showcase_save`), then seal
-/// the list under the site key, upload it and announce it.
+/// the list under the community key, upload it and announce it.
 fn prepare_showcase(
     env: &Env,
     e: &mut Entry,
@@ -1376,30 +1407,30 @@ fn prepare_showcase(
     version: u64,
     fetch: Vec<String>,
 ) -> Result<(), String> {
-    let site = env
+    let community = env
         .chain
         .lock()
         .unwrap()
         .snapshot()
         .0
         .ok_or("waiting for the chain")?;
-    let Some(site_key) = env
+    let Some(community_key) = env
         .fetched
         .lock()
         .unwrap()
-        .site_keys()
-        .get(&site.key_epoch)
+        .community_keys()
+        .get(&community.key_epoch)
         .copied()
     else {
         // The queue moves one entry at a time: do not hold the chain writes behind us for long.
         if env.now_ms.saturating_sub(e.since_ms) > 60_000 {
             e.reject(
-                "the site key has not arrived yet: try again in a minute",
+                "the community key has not arrived yet: try again in a minute",
                 env.now_ms,
             );
             return Ok(());
         }
-        return Err("waiting for the site key".into());
+        return Err("waiting for the community key".into());
     };
     if !fetch.is_empty() {
         for p in projects
@@ -1454,12 +1485,12 @@ fn prepare_showcase(
     if e.blobs.is_empty() {
         let file = showcase::build(
             env.key,
-            &e.site,
+            &e.community,
             &env.me(),
             version,
-            site.key_epoch,
+            community.key_epoch,
             &showcase::Body { projects },
-            &site_key,
+            &community_key,
         )?;
         e.blobs = vec![Blob::new(showcase::to_bytes(&file))];
     }
@@ -1468,7 +1499,7 @@ fn prepare_showcase(
         let a = Announce::sign_in(
             showcase::ANNOUNCE_DOMAIN,
             env.key,
-            e.site,
+            e.community,
             version,
             b.cid.as_deref().unwrap_or(""),
             sha256(&b.bytes),
@@ -1490,8 +1521,8 @@ fn build(ctx: &Ctx, e: &Entry, r: &Reads) -> Result<Tx, String> {
             .pointed()
     };
     Ok(match &e.intent {
-        Intent::CreateSite { salt, pukaar_key } => {
-            writes::create_site(ctx, *salt, *pukaar_key, blob(0)?, blob(1)?, blob(2)?)
+        Intent::CreateCommunity { salt, pukaar_key } => {
+            writes::create_community(ctx, *salt, *pukaar_key, blob(0)?, blob(1)?, blob(2)?)
         }
         Intent::Approve { roster_len, items } => {
             let mut v = vec![];
@@ -1594,11 +1625,11 @@ fn send(
         return Ok(());
     }
     e.intent = left;
-    if !matches!(e.intent, Intent::CreateSite { .. }) && r.site.is_none() {
-        return Err("the site is not on the chain yet".into());
+    if !matches!(e.intent, Intent::CreateCommunity { .. }) && r.community.is_none() {
+        return Err("the community is not on the chain yet".into());
     }
     // Another admin approved meanwhile: the keyring that we made is stale. Make it again.
-    if let (Intent::Approve { roster_len, .. }, Some(s)) = (&e.intent, &r.site) {
+    if let (Intent::Approve { roster_len, .. }, Some(s)) = (&e.intent, &r.community) {
         if *roster_len != s.roster_len {
             e.blobs.clear();
             e.to(St::Preparing, now);
@@ -1607,7 +1638,7 @@ fn send(
     }
     let ctx = Ctx {
         program: env.program,
-        site_id: e.site,
+        community_id: e.community,
         signer: me,
         claimed: claimed(&r, &me),
         now_ms: claim_ms(env.rpc)?,

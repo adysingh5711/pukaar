@@ -2,7 +2,7 @@
 //! reducer, anti-entropy and checkpoints. The Logos module in ../rust-lib wraps `Node`.
 
 /// The rules crate, shared with the program: the module uses its types through this name.
-pub use pukaar_sites_rules as rules;
+pub use pukaar_communities_rules as rules;
 
 pub mod chain;
 pub mod chatbook;

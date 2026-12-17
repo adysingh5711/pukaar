@@ -1,4 +1,4 @@
-//! The `Site` and `Member` records, the PDA seeds and the join request body.
+//! The `Community` and `Member` records, the PDA seeds and the join request body.
 //!
 //! Layouts are Borsh, as `CheckpointRecord`. Enums are append-only: a new variant goes at the end,
 //! so the bytes of every record written before stay valid. P3 and P4 fill fields that P1 leaves
@@ -97,9 +97,9 @@ pub struct GateConfig {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
-pub struct Site {
+pub struct Community {
     pub version: u8,
-    pub site_id: [u8; 32],
+    pub community_id: [u8; 32],
     pub creator: AccountId,
     pub salt: [u8; 32],
     pub super_admins: [Option<AccountId>; 2],
@@ -122,12 +122,12 @@ pub struct Site {
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub struct Member {
     pub version: u8,
-    pub site_id: [u8; 32],
-    /// The LEZ account of the user (one per user, all sites).
+    pub community_id: [u8; 32],
+    /// The LEZ account of the user (one per user, all communities).
     pub user: AccountId,
     /// The ed25519 Pukaar key, from the join request.
     pub pukaar_key: [u8; 32],
-    /// A super admin holds `Admin` here; the super admin slots are in `Site`.
+    /// A super admin holds `Admin` here; the super admin slots are in `Community`.
     pub role: Role,
     pub status: MemberStatus,
     pub granted_by: AccountId,
@@ -148,11 +148,11 @@ pub struct Member {
 }
 
 /// The backup pointer of one member: where the encrypted meetings backup is in Storage. One record per
-/// (site, user), at a fixed address. Each backup overwrites it. It names no meeting.
+/// (community, user), at a fixed address. Each backup overwrites it. It names no meeting.
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub struct BackupPointer {
     pub version: u8,
-    pub site_id: [u8; 32],
+    pub community_id: [u8; 32],
     pub user: AccountId,
     pub cid: String,
     pub sha256: [u8; 32],
@@ -161,7 +161,7 @@ pub struct BackupPointer {
     pub updated_at_ms: u64,
 }
 
-impl Site {
+impl Community {
     pub fn encode(&self) -> Vec<u8> {
         borsh::to_vec(self).expect("borsh serialization is infallible")
     }
@@ -211,8 +211,8 @@ pub mod seed {
     use super::AccountId;
     use crate::sha;
 
-    pub const SITE_ID: &[u8] = b"pukaar/site-id/v1";
-    pub const SITE: &[u8] = b"pukaar/site/v1";
+    pub const COMMUNITY_ID: &[u8] = b"pukaar/site-id/v1";
+    pub const COMMUNITY: &[u8] = b"pukaar/site/v1";
     pub const MEMBER: &[u8] = b"pukaar/member/v1";
     pub const ROSTER: &[u8] = b"pukaar/roster/v1";
     pub const BACKUP: &[u8] = b"pukaar/backup/v1";
@@ -222,43 +222,43 @@ pub mod seed {
     pub const PLACE_REMOVAL: &[u8] = b"pukaar/place-rm/v1";
 
     /// sha256("pukaar/site-id/v1" ‖ creator ‖ salt). Not a seed: the id that the other seeds take.
-    pub fn site_id(creator: &AccountId, salt: &[u8; 32]) -> [u8; 32] {
-        sha(&[SITE_ID, creator, salt])
+    pub fn community_id(creator: &AccountId, salt: &[u8; 32]) -> [u8; 32] {
+        sha(&[COMMUNITY_ID, creator, salt])
     }
 
-    pub fn site(site_id: &[u8; 32]) -> [u8; 32] {
-        sha(&[SITE, site_id])
+    pub fn community(community_id: &[u8; 32]) -> [u8; 32] {
+        sha(&[COMMUNITY, community_id])
     }
 
-    pub fn member(site_id: &[u8; 32], user: &AccountId) -> [u8; 32] {
-        sha(&[MEMBER, site_id, user])
+    pub fn member(community_id: &[u8; 32], user: &AccountId) -> [u8; 32] {
+        sha(&[MEMBER, community_id, user])
     }
 
-    pub fn backup(site_id: &[u8; 32], user: &AccountId) -> [u8; 32] {
-        sha(&[BACKUP, site_id, user])
+    pub fn backup(community_id: &[u8; 32], user: &AccountId) -> [u8; 32] {
+        sha(&[BACKUP, community_id, user])
     }
 
-    pub fn roster(site_id: &[u8; 32], page: u32) -> [u8; 32] {
-        sha(&[ROSTER, site_id, &page.to_le_bytes()])
+    pub fn roster(community_id: &[u8; 32], page: u32) -> [u8; 32] {
+        sha(&[ROSTER, community_id, &page.to_le_bytes()])
     }
 
-    pub fn checkpoint(site_id: &[u8; 32], heads_root: &[u8; 32]) -> [u8; 32] {
-        crate::checkpoint_seed(site_id, heads_root)
+    pub fn checkpoint(community_id: &[u8; 32], heads_root: &[u8; 32]) -> [u8; 32] {
+        crate::checkpoint_seed(community_id, heads_root)
     }
 
-    pub fn join_batch(site_id: &[u8; 32], root: &[u8; 32]) -> [u8; 32] {
-        sha(&[JOIN_BATCH, site_id, root])
+    pub fn join_batch(community_id: &[u8; 32], root: &[u8; 32]) -> [u8; 32] {
+        sha(&[JOIN_BATCH, community_id, root])
     }
 
-    pub fn place_removal(site_id: &[u8; 32], code: &str) -> [u8; 32] {
-        sha(&[PLACE_REMOVAL, site_id, &sha(&[code.as_bytes()])])
+    pub fn place_removal(community_id: &[u8; 32], code: &str) -> [u8; 32] {
+        sha(&[PLACE_REMOVAL, community_id, &sha(&[code.as_bytes()])])
     }
 }
 
 // ---- The join request. Fixed layout, big-endian integers. ----
 
 pub const JOIN_DOMAIN: &[u8; 18] = b"pukaar/joinreq/v1\0";
-/// 18 domain + 4 * 32 (site_id, user_account, user_schnorr_pk, pukaar_ed_pk) + 8 nonce + 8 valid_until_ms.
+/// 18 domain + 4 * 32 (community_id, user_account, user_schnorr_pk, pukaar_ed_pk) + 8 nonce + 8 valid_until_ms.
 pub const JOIN_BODY_LEN: usize = 162;
 /// Body + sig_ed (64, ed25519 over the body) + sig_schnorr (64, BIP340 over sha256(body)).
 pub const JOIN_REQ_LEN: usize = 290;
@@ -276,7 +276,7 @@ const KEY_TYPE_SCHNORR: u8 = 0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JoinBody {
-    pub site_id: [u8; 32],
+    pub community_id: [u8; 32],
     pub user_account: AccountId,
     /// The account's nonce-0 (initial) key, the one `lez_account_id` binds to `user_account`.
     pub user_schnorr_pk: [u8; 32],
@@ -289,7 +289,7 @@ impl JoinBody {
     pub fn encode(&self) -> [u8; JOIN_BODY_LEN] {
         let parts: [&[u8]; 7] = [
             JOIN_DOMAIN,
-            &self.site_id,
+            &self.community_id,
             &self.user_account,
             &self.user_schnorr_pk,
             &self.pukaar_ed_pk,
@@ -304,7 +304,7 @@ impl JoinBody {
         let f = |i: usize| -> [u8; 32] { b[18 + 32 * i..50 + 32 * i].try_into().expect("32 bytes") };
         let n = |i: usize| u64::from_be_bytes(b[i..i + 8].try_into().expect("8 bytes"));
         (b[..18] == JOIN_DOMAIN[..]).then(|| Self {
-            site_id: f(0),
+            community_id: f(0),
             user_account: f(1),
             user_schnorr_pk: f(2),
             pukaar_ed_pk: f(3),
@@ -348,21 +348,21 @@ pub fn request_id(req: &[u8; JOIN_REQ_LEN]) -> [u8; 32] {
 
 /// P1 checks of a join request against the target record (`None` before the first approval).
 /// It does not verify either signature (O11 is off): the admin app and the auditor do that.
-/// `site_id` is the one the program derived the `Site` and `Member` PDAs from.
+/// `community_id` is the one the program derived the `Community` and `Member` PDAs from.
 pub fn check_join_request(
     req: &[u8; JOIN_REQ_LEN],
-    site_id: &[u8; 32],
+    community_id: &[u8; 32],
     member: Option<&Member>,
     now_ms: u64,
 ) -> Result<JoinBody, RuleError> {
     let body = JoinBody::parse(req[..JOIN_BODY_LEN].try_into().expect("162 bytes")).ok_or(RuleError::BadJoinRequest)?;
-    if body.site_id != *site_id {
-        return Err(RuleError::JoinWrongSite);
+    if body.community_id != *community_id {
+        return Err(RuleError::JoinWrongCommunity);
     }
     if lez_account_id(&body.user_schnorr_pk) != body.user_account {
         return Err(RuleError::KeyBinding);
     }
-    if member.is_some_and(|m| m.user != body.user_account || m.site_id != *site_id) {
+    if member.is_some_and(|m| m.user != body.user_account || m.community_id != *community_id) {
         return Err(RuleError::WrongRecord);
     }
     if body.nonce <= member.map_or(0, |m| m.last_req_nonce) {

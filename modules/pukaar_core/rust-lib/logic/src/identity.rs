@@ -1,6 +1,6 @@
 //! Password-sealed identity backup: one copy-pasteable line,
 //! `pukaar-id-1:<hex(salt 16 ‖ nonce 24 ‖ ciphertext)>`, where the plaintext is
-//! secret key (32) ‖ site id (32). Argon2id (default params) derives the key and
+//! secret key (32) ‖ community id (32). Argon2id (default params) derives the key and
 //! XChaCha20-Poly1305 seals it, with the version prefix as associated data.
 
 use crate::event::{Id, Key};
@@ -32,7 +32,7 @@ fn random<const N: usize>() -> [u8; N] {
     b
 }
 
-pub fn export_identity(key: &SigningKey, site: &Id, password: &str) -> Result<String, String> {
+pub fn export_identity(key: &SigningKey, community: &Id, password: &str) -> Result<String, String> {
     if password.chars().count() < MIN_PASSWORD {
         return Err(format!(
             "password must be at least {MIN_PASSWORD} characters"
@@ -41,7 +41,7 @@ pub fn export_identity(key: &SigningKey, site: &Id, password: &str) -> Result<St
     let (salt, nonce) = (random::<SALT>(), random::<NONCE>());
     let mut plain = [0u8; 64];
     plain[..32].copy_from_slice(&key.to_bytes());
-    plain[32..].copy_from_slice(site);
+    plain[32..].copy_from_slice(community);
     let sealed = cipher(password, &salt)?
         .encrypt(
             XNonce::from_slice(&nonce),
@@ -82,25 +82,25 @@ pub fn import_identity(blob: &str, password: &str) -> Result<(SigningKey, Id), S
             },
         )
         .map_err(|_| "wrong password or damaged backup".to_string())?;
-    let (key, site): (Key, Id) = match (plain.get(..32), plain.get(32..)) {
+    let (key, community): (Key, Id) = match (plain.get(..32), plain.get(32..)) {
         (Some(k), Some(s)) => (
             k.try_into().map_err(|_| "damaged backup")?,
             s.try_into().map_err(|_| "damaged backup")?,
         ),
         _ => return Err("damaged backup".into()),
     };
-    Ok((SigningKey::from_bytes(&key), site))
+    Ok((SigningKey::from_bytes(&key), community))
 }
 
-/// Restore on a fresh device: refuses if `dir` already holds a site, otherwise writes the key
-/// and site and returns an empty node that catches up through anti-entropy, and refuses to
+/// Restore on a fresh device: refuses if `dir` already holds a community, otherwise writes the key
+/// and community and returns an empty node that catches up through anti-entropy, and refuses to
 /// publish until our own history is back (see `node::Restore`).
 pub fn import_into(dir: &Path, blob: &str, password: &str, now: u64) -> Result<Node, String> {
-    if dir.join("site").exists() {
+    if dir.join("community").exists() {
         return Err("this device already has an identity".into());
     }
-    let (key, site) = import_identity(blob, password)?;
-    let node = Node::join_restored(key, site, now);
+    let (key, community) = import_identity(blob, password)?;
+    let node = Node::join_restored(key, community, now);
     persist::save(&node, dir).map_err(|e| e.to_string())?;
     Ok(node)
 }

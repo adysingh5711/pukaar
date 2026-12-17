@@ -3,7 +3,7 @@ use pukaar_logic::event::*;
 fn report(key: &SigningKey, text: &str) -> Unsigned {
     Unsigned {
         v: VERSION,
-        site: [7; 32],
+        community: [7; 32],
         author: key.verifying_key().to_bytes(),
         seq: 0,
         prev: ZERO,

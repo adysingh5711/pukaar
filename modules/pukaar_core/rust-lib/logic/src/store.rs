@@ -1,7 +1,7 @@
 //! Per-author hash chains (the AccountLog prefix rule applied to events), with forks resolved
 //! the same way on every replica.
 //!
-//! Every validly signed event for this site is *held*. Per author, the **canonical chain** is
+//! Every validly signed event for this community is *held*. Per author, the **canonical chain** is
 //! picked by a fixed rule that ignores arrival order: walk seq 0, 1, 2, …; at each seq take, among
 //! the held candidates whose `prev` is the canonical event one seq lower (seq 0: any, `prev` is
 //! ZERO by construction) and whose lamport is higher than it, the one with the **lowest id**. The chain ends at the first seq with no such
@@ -29,15 +29,15 @@ pub enum Accept {
     Pending,
     /// Held as fork evidence, not applied.
     Fork,
-    /// Not held (wrong site, bad seq 0), or, for "lamport must increase", held as
+    /// Not held (wrong community, bad seq 0), or, for "lamport must increase", held as
     /// evidence but never canonical: an honest client never signs it.
     Rejected(&'static str),
 }
 
 pub struct Store {
-    /// The site id from the chain (`Site.site_id`). A format 2 log has no genesis event: the
-    /// caller names the site.
-    pub site: Id,
+    /// The community id from the chain (`Community.community_id`). A format 2 log has no genesis event: the
+    /// caller names the community.
+    pub community: Id,
     /// The canonical chains: what the reducer applies, heads name and checkpoints cover.
     pub events: BTreeMap<(Key, u64), Event>,
     /// Held candidates that aren't canonical: fork evidence, sorted by `rank`.
@@ -63,9 +63,9 @@ fn has_id(v: Option<&Vec<Event>>, id: &Id) -> bool {
 }
 
 impl Store {
-    pub fn new(site: Id) -> Self {
+    pub fn new(community: Id) -> Self {
         Store {
-            site,
+            community,
             events: BTreeMap::new(),
             alts: BTreeMap::new(),
             pending: BTreeMap::new(),
@@ -74,8 +74,8 @@ impl Store {
 
     /// Checks that need nothing but the event itself.
     fn check(&self, e: &Event) -> Result<(), &'static str> {
-        if e.u.site != self.site {
-            return Err("wrong site");
+        if e.u.community != self.community {
+            return Err("wrong community");
         }
         if e.u.seq == 0 && e.u.prev != ZERO {
             return Err("seq 0 must have zero prev");

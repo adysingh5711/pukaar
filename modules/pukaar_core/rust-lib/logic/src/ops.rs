@@ -21,12 +21,14 @@ use crate::showcase::{self, Project, MAX_PROJECTS};
 use crate::sync::Wire;
 use crate::writes::{self, Genesis, PlaceOp};
 use ed25519_dalek::SigningKey;
-use pukaar_sites_rules::{can, request_id, seed, Action, Member, MemberStatus, Rank, Role, Site};
+use pukaar_communities_rules::{
+    can, request_id, seed, Action, Community, Member, MemberStatus, Rank, Role,
+};
 use serde_json::{json, Value};
 
 /// The cached chain state that a method checks before it queues a write.
 pub struct View {
-    pub site: Site,
+    pub community: Community,
     pub members: Vec<Member>,
     /// Our rank on the chain.
     pub mine: Option<Rank>,
@@ -34,9 +36,9 @@ pub struct View {
 
 pub fn view(node: &Node) -> Result<View, String> {
     let c = node.chain.as_ref().ok_or("the chain is not connected")?;
-    let (site, members) = c.lock().unwrap().snapshot();
+    let (community, members) = c.lock().unwrap().snapshot();
     Ok(View {
-        site: site.ok_or("the chain has not shown this site yet")?,
+        community: community.ok_or("the chain has not shown this community yet")?,
         members,
         mine: node.role_now(&node.me()),
     })
@@ -44,7 +46,7 @@ pub fn view(node: &Node) -> Result<View, String> {
 
 impl View {
     pub fn rank_of(&self, m: &Member) -> Rank {
-        if self.site.is_super(&m.user) {
+        if self.community.is_super(&m.user) {
             Rank::SuperAdmin
         } else {
             m.role.into()
@@ -59,14 +61,14 @@ impl View {
         self.members
             .iter()
             .find(on)
-            .ok_or_else(|| "not an active member of this site".to_string())
+            .ok_or_else(|| "not an active member of this community".to_string())
     }
 
     /// Our rank, if the rules let it do `action` on a subject of rank `target`.
     pub fn need(&self, action: Action, target: Option<Rank>) -> Result<Rank, String> {
         let me = self
             .mine
-            .ok_or("you are not an approved member of this site")?;
+            .ok_or("you are not an approved member of this community")?;
         if can(me, action, target) {
             Ok(me)
         } else {
@@ -105,27 +107,27 @@ fn next_version(node: &Node, q: &mut Queue) -> u64 {
 }
 
 /// Held writes of the same kind and subject are replaced by the newer one.
-fn drop_held(q: &mut Queue, site: &Key, same: impl Fn(&Intent) -> bool) {
+fn drop_held(q: &mut Queue, community: &Key, same: impl Fn(&Intent) -> bool) {
     q.entries
-        .retain(|e| !(e.site == *site && e.state == St::Held && same(&e.intent)));
+        .retain(|e| !(e.community == *community && e.state == St::Held && same(&e.intent)));
 }
 
-// ---- site_create, site_join, set_profile ----
+// ---- community_create, community_join, set_profile ----
 
-/// The new files of a site that `site_create` uploads, and the ids that come with them.
-pub struct NewSite {
+/// The new files of a community that `community_create` uploads, and the ids that come with them.
+pub struct NewCommunity {
     pub salt: Key,
-    pub site_id: Key,
-    /// details.json, places.json and the first keyring (the site key sealed to the creator).
+    pub community_id: Key,
+    /// details.json, places.json and the first keyring (the community key sealed to the creator).
     pub blobs: Vec<Blob>,
 }
 
-pub fn new_site(key: &SigningKey, g: &Genesis) -> Result<NewSite, String> {
+pub fn new_community(key: &SigningKey, g: &Genesis) -> Result<NewCommunity, String> {
     let me = lez_account_id(&derive_lez_secret(&key.to_bytes()));
     let salt = crate::event::new_key().to_bytes();
-    let site_id = seed::site_id(&me, &salt);
+    let community_id = seed::community_id(&me, &salt);
     let ring = profile::rotate(
-        &site_id,
+        &community_id,
         &mut Default::default(),
         &[(me, key.verifying_key().to_bytes())],
     )?;
@@ -134,18 +136,24 @@ pub fn new_site(key: &SigningKey, g: &Genesis) -> Result<NewSite, String> {
         Blob::new(g.places.to_bytes()),
         Blob::new(profile::keyring_to_bytes(&ring)),
     ];
-    Ok(NewSite {
+    Ok(NewCommunity {
         salt,
-        site_id,
+        community_id,
         blobs,
     })
 }
 
-/// Queue `create_site`, then the first profile of the admin. Both run on the worker, in this order.
-pub fn create_site(node: &Node, q: &mut Queue, ns: NewSite, admin_name: &str, now: u64) -> u64 {
+/// Queue `create_community`, then the first profile of the admin. Both run on the worker, in this order.
+pub fn create_community(
+    node: &Node,
+    q: &mut Queue,
+    ns: NewCommunity,
+    admin_name: &str,
+    now: u64,
+) -> u64 {
     let id = q.push(
-        ns.site_id,
-        Intent::CreateSite {
+        ns.community_id,
+        Intent::CreateCommunity {
             salt: ns.salt,
             pukaar_key: node.me(),
         },
@@ -155,7 +163,7 @@ pub fn create_site(node: &Node, q: &mut Queue, ns: NewSite, admin_name: &str, no
     );
     let version = next_version(node, q);
     q.push(
-        ns.site_id,
+        ns.community_id,
         Intent::Publish {
             name: admin_name.into(),
             version,
@@ -177,7 +185,7 @@ pub fn join(node: &Node, q: &mut Queue, now: u64) -> (Vec<u8>, u64) {
     let req = joinreq::build(
         &node.key,
         &derive_lez_secret(&node.key.to_bytes()),
-        node.store.site,
+        node.store.community,
         now,
         now + REQUEST_VALID_MS,
     )
@@ -194,7 +202,7 @@ pub fn join(node: &Node, q: &mut Queue, now: u64) -> (Vec<u8>, u64) {
     } = node.about.get(&me).cloned().unwrap_or_default();
     let name = node.names.get(&me).cloned().unwrap_or_default();
     let id = q.push(
-        node.store.site,
+        node.store.community,
         Intent::Publish {
             name,
             version,
@@ -215,14 +223,14 @@ pub fn join(node: &Node, q: &mut Queue, now: u64) -> (Vec<u8>, u64) {
 /// request of the same key with a higher nonce replaces it there.
 pub fn join_again(node: &Node, q: &mut Queue, now: u64) -> Result<(Vec<u8>, u64), String> {
     if node.role_now(&node.me()).is_some() {
-        return Err("you have a role in this site already".into());
+        return Err("you have a role in this community already".into());
     }
     Ok(join(node, q, now))
 }
 
 /// A join request that the chain used already: its nonce is at or below `last_req_nonce` of the member.
 /// The chain refuses it a second time, so it must not show as waiting or be approved.
-fn spent(members: &[Member], b: &pukaar_sites_rules::JoinBody) -> bool {
+fn spent(members: &[Member], b: &pukaar_communities_rules::JoinBody) -> bool {
     members
         .iter()
         .any(|m| m.user == b.user_account && m.last_req_nonce >= b.nonce)
@@ -271,7 +279,7 @@ pub fn set_profile(
     }
     let version = next_version(node, q);
     Ok(q.push(
-        node.store.site,
+        node.store.community,
         Intent::Publish {
             name,
             version,
@@ -311,9 +319,9 @@ pub fn set_staff_name(
     if name.chars().count() > 64 {
         return Err("too long: keep the name under 64 characters".into());
     }
-    let (v, site) = (view(node)?, node.store.site);
+    let (v, community) = (view(node)?, node.store.community);
     let m = v.active(&subject)?;
-    if !is_staff(&v.site, m) {
+    if !is_staff(&v.community, m) {
         return Err("a resident sets their own name".into());
     }
     let rank = v.rank_of(m);
@@ -321,21 +329,21 @@ pub fn set_staff_name(
     if rank >= Rank::Admin && m.user != node.account && v.mine != Some(Rank::SuperAdmin) {
         return Err("only a super admin sets the name of another admin".into());
     }
-    Ok(push_staff_name(q, site, m, name, now))
+    Ok(push_staff_name(q, community, m, name, now))
 }
 
 /// Queue the signed name. A name that did not start yet is replaced. The version is above the chain pointer
 /// and above every pointer that waits.
-fn push_staff_name(q: &mut Queue, site: Key, m: &Member, name: String, now: u64) -> u64 {
+fn push_staff_name(q: &mut Queue, community: Key, m: &Member, name: String, now: u64) -> u64 {
     q.entries.retain(|e| {
-        !(e.site == site
+        !(e.community == community
             && e.state == St::Preparing
             && matches!(&e.intent, Intent::StaffName { user, .. } if *user == m.user))
     });
     let queued = q
         .entries
         .iter()
-        .filter(|e| e.site == site)
+        .filter(|e| e.community == community)
         .filter_map(|e| match &e.intent {
             Intent::StaffName { user, version, .. } if *user == m.user => Some(*version),
             Intent::SetProfile { items } => items
@@ -347,7 +355,7 @@ fn push_staff_name(q: &mut Queue, site: Key, m: &Member, name: String, now: u64)
         });
     let version = queued.max().unwrap_or(0).max(m.profile_version) + 1;
     q.push(
-        site,
+        community,
         Intent::StaffName {
             user: m.user,
             key: m.pukaar_key,
@@ -377,7 +385,7 @@ pub fn grant(
     if role != Role::Resident && name.is_empty() {
         return Err("a steward or admin needs a name".into());
     }
-    let (v, site) = (view(node)?, node.store.site);
+    let (v, community) = (view(node)?, node.store.community);
     if let Ok(m) = v.active(&subject) {
         v.need(Action::SetRole(role), Some(v.rank_of(m)))?;
         if m.role == role {
@@ -386,11 +394,11 @@ pub fn grant(
         let user = m.user;
         drop_held(
             q,
-            &site,
+            &community,
             |i| matches!(i, Intent::SetRole { items } if items[0].0 == user),
         );
         let id = q.push(
-            site,
+            community,
             Intent::SetRole {
                 items: vec![(user, writes::role_code(role))],
             },
@@ -401,7 +409,7 @@ pub fn grant(
         // O5: a member who becomes staff needs a name that an admin signs (a demotion to resident keeps the old one).
         if role != Role::Resident {
             // The reader accepts an admin-signed name for any rank, so it can land before the role change.
-            push_staff_name(q, site, m, name, now);
+            push_staff_name(q, community, m, name, now);
         }
         return Ok(id);
     }
@@ -424,7 +432,7 @@ pub fn grant(
     }
     drop_held(
         q,
-        &site,
+        &community,
         |i| matches!(i, Intent::Approve { items, .. } if items[0].request == request),
     );
     // O5: for a steward or an admin, `prepare_approve` signs this name into the profile file.
@@ -435,7 +443,7 @@ pub fn grant(
         profile: None,
     };
     Ok(q.push(
-        site,
+        community,
         Intent::Approve {
             roster_len: 0,
             items: vec![item],
@@ -456,13 +464,13 @@ pub fn revoke(
 ) -> Result<u64, String> {
     let subject = parse_id(subject_hex.trim()).ok_or("bad member key")?;
     let reason = reason_text(reason)?;
-    let (v, site) = (view(node)?, node.store.site);
+    let (v, community) = (view(node)?, node.store.community);
     let m = v.active(&subject)?;
     v.need(Action::Revoke, Some(v.rank_of(m)))?;
     let user = m.user;
     drop_held(
         q,
-        &site,
+        &community,
         |i| matches!(i, Intent::Revoke { items } if items[0].user == user),
     );
     let item = RevokeReq {
@@ -471,7 +479,7 @@ pub fn revoke(
         reason,
     };
     Ok(q.push(
-        site,
+        community,
         Intent::Revoke { items: vec![item] },
         St::Held,
         vec![],
@@ -503,7 +511,7 @@ pub fn super_admin(
     };
     v.need(action, Some(v.rank_of(m)))?;
     let intent = match kind {
-        SuperKind::Add if v.site.super_admins.iter().all(Option::is_some) => {
+        SuperKind::Add if v.community.super_admins.iter().all(Option::is_some) => {
             return Err("two super admins already, the most allowed".into())
         }
         SuperKind::Add => Intent::SuperAdd(m.user),
@@ -513,14 +521,14 @@ pub fn super_admin(
         SuperKind::Remove => Intent::SuperRemove(m.user),
         SuperKind::Transfer => Intent::SuperTransfer(m.user),
     };
-    Ok(q.push(node.store.site, intent, St::Queued, vec![], now))
+    Ok(q.push(node.store.community, intent, St::Queued, vec![], now))
 }
 
 // ---- anchor ----
 
 /// What `anchor` found out before it asks the chain: the record state that it would write.
 pub struct AnchorPlan {
-    pub site: Key,
+    pub community: Key,
     pub heads_root: Key,
     pub n_events: u64,
     /// Our Pukaar key: the member record must hold it.
@@ -536,12 +544,12 @@ pub fn anchor_plan(node: &Node, q: &Queue) -> Result<AnchorPlan, String> {
         return Err("There is nothing to anchor yet: the record has no events.".into());
     }
     let plan = AnchorPlan {
-        site: node.store.site,
+        community: node.store.community,
         heads_root: cp.heads_root,
         n_events: cp.n_events,
         signer: node.me(),
     };
-    if q.open(&plan.site).any(|e| matches!(&e.intent, Intent::Anchor { heads_root, .. } if *heads_root == plan.heads_root)) {
+    if q.open(&plan.community).any(|e| matches!(&e.intent, Intent::Anchor { heads_root, .. } if *heads_root == plan.heads_root)) {
         return Err("This record is being anchored already. Wait for it to land.".into());
     }
     Ok(plan)
@@ -550,7 +558,7 @@ pub fn anchor_plan(node: &Node, q: &Queue) -> Result<AnchorPlan, String> {
 /// Step 2: read the record of this root. It is write-once, and a failed call costs about 4 M lepta, so a root
 /// that is on the chain already is refused here, before anything is paid. A failed read refuses too.
 pub fn anchor_read(rpc: &dyn Rpc, program: &AccountId, plan: &AnchorPlan) -> Result<(), String> {
-    let at = checkpoint_pda(program, &plan.site, &plan.heads_root);
+    let at = checkpoint_pda(program, &plan.community, &plan.heads_root);
     let held = get_account(rpc, program, &at)
         .map_err(|e| format!("Could not read the chain, so nothing was sent: {e}"))?;
     if held.is_empty() {
@@ -561,11 +569,11 @@ pub fn anchor_read(rpc: &dyn Rpc, program: &AccountId, plan: &AnchorPlan) -> Res
 
 /// Step 3: queue the write. The worker reads the record once more and checks the balance before it signs.
 pub fn anchor_push(q: &mut Queue, plan: AnchorPlan, now: u64) -> Result<u64, String> {
-    if q.open(&plan.site).any(|e| matches!(&e.intent, Intent::Anchor { heads_root, .. } if *heads_root == plan.heads_root)) {
+    if q.open(&plan.community).any(|e| matches!(&e.intent, Intent::Anchor { heads_root, .. } if *heads_root == plan.heads_root)) {
         return Err("This record is being anchored already. Wait for it to land.".into());
     }
     Ok(q.push(
-        plan.site,
+        plan.community,
         Intent::Anchor {
             heads_root: plan.heads_root,
             n_events: plan.n_events,
@@ -590,14 +598,14 @@ pub fn anchor(
     anchor_push(q, plan, now)
 }
 
-/// `site_info.last_anchor`: the anchor that this device saw land, when it is newer than the one in the record
+/// `community_info.last_anchor`: the anchor that this device saw land, when it is newer than the one in the record
 /// (`older_ts`, unix seconds). The record of the chain has no block and no time: `block` and `ts` are those of
 /// the read that first showed it.
 pub fn last_anchor(node: &Node, q: &Queue, older_ts: u64) -> Option<Value> {
     let a = q
         .last_anchor
         .as_ref()
-        .filter(|a| a.site == node.store.site && a.at_ms / 1000 > older_ts)?;
+        .filter(|a| a.community == node.store.community && a.at_ms / 1000 > older_ts)?;
     Some(json!({
         "ts": a.at_ms / 1000, "block": a.block, "tx": a.tx, "by": hex::encode(node.me()), "by_name": node.names.get(&node.me()),
         "events_covered": a.n_events, "reproducible": true, "root": hex::encode(a.heads_root),
@@ -617,7 +625,7 @@ pub fn backup_push(
 ) -> Result<u64, String> {
     view(node)?.need(Action::Anchor, None)?; // the rule of `set_backup` is the one of `anchor`: any active member
     Ok(q.push(
-        node.store.site,
+        node.store.community,
         Intent::Backup {
             cid: cid.into(),
             sha,
@@ -652,7 +660,7 @@ impl BackupSource {
 pub fn restore_source(
     rpc: &dyn Rpc,
     program: &AccountId,
-    site: &Key,
+    community: &Key,
     me: &AccountId,
     typed: &str,
 ) -> Result<BackupSource, String> {
@@ -667,7 +675,7 @@ pub fn restore_source(
             })
         }
     };
-    match get_account(rpc, program, &backup_pda(program, site, me)).and_then(|d| if d.is_empty() { Ok(None) } else { decode_backup(&d).map(Some) }) {
+    match get_account(rpc, program, &backup_pda(program, community, me)).and_then(|d| if d.is_empty() { Ok(None) } else { decode_backup(&d).map(Some) }) {
         Ok(Some(p)) => Ok(BackupSource { cid: p.cid, sha: Some(p.sha256) }),
         Ok(None) => fallback("The chain holds no backup of yours yet, so there is no backup to restore. If you have a CID, type it.".into()),
         Err(e) => fallback(format!("Could not read the chain to find your backup: {e}. If you have a CID, type it.")),
@@ -714,7 +722,7 @@ fn known_place(node: &Node, code: &str) -> Result<(), String> {
 /// An admin changes `places.json`. The worker applies the edit to the newest file in Storage and
 /// queues `set_places`, so two quick edits both survive.
 pub fn place_edit(node: &Node, q: &mut Queue, req: Place, now: u64) -> Result<u64, String> {
-    view(node)?.need(Action::SetSite, None)?;
+    view(node)?.need(Action::SetCommunity, None)?;
     let loc = |code: &str, label: &str, group: &str| Location {
         code: code.trim().into(),
         label: label.trim().into(),
@@ -761,7 +769,7 @@ pub fn place_edit(node: &Node, q: &mut Queue, req: Place, now: u64) -> Result<u6
         }
     };
     Ok(q.push(
-        node.store.site,
+        node.store.community,
         Intent::Places { ops: vec![op] },
         St::Preparing,
         vec![],
@@ -787,7 +795,7 @@ pub fn own_showcase(node: &Node, q: &Queue) -> (u64, Vec<Project>) {
     let jobs = q
         .entries
         .iter()
-        .filter(|e| e.site == node.store.site && e.state != St::Rejected)
+        .filter(|e| e.community == node.store.community && e.state != St::Rejected)
         .filter_map(|e| match &e.intent {
             Intent::PublishShowcase {
                 version, projects, ..
@@ -814,7 +822,7 @@ fn push_showcase(
         .active(&node.me())
         .map_err(|_| SHOWCASE_MEMBERS_ONLY.to_string())?;
     let projects = showcase::check(&showcase::Body { projects })?.projects;
-    let site = node.store.site;
+    let community = node.store.community;
     let sha = |b: &Blob| hex::encode(crate::event::sha256(&b.bytes));
     let pending: Vec<&str> = projects
         .iter()
@@ -825,7 +833,7 @@ fn push_showcase(
     let held = q
         .entries
         .iter()
-        .filter(|e| e.site == site && matches!(e.intent, Intent::PublishShowcase { .. }))
+        .filter(|e| e.community == community && matches!(e.intent, Intent::PublishShowcase { .. }))
         .flat_map(|e| &e.blobs);
     let carry: Vec<Blob> = held
         .filter(|b| pending.contains(&sha(b).as_str()) && !blobs.iter().any(|x| x.bytes == b.bytes))
@@ -835,7 +843,7 @@ fn push_showcase(
     q.entries.retain(|e| match &e.intent {
         // `fetch` is emptied once GitHub was asked: a job with a picked cover in `blobs` is replaced too.
         Intent::PublishShowcase { fetch: f, .. }
-            if e.site == site && e.state == St::Preparing && !f.is_empty() =>
+            if e.community == community && e.state == St::Preparing && !f.is_empty() =>
         {
             fetch.extend(
                 f.iter()
@@ -858,7 +866,7 @@ fn push_showcase(
         + 1;
     fetch.dedup();
     Ok(q.push(
-        site,
+        community,
         Intent::PublishShowcase {
             version: q.showcase_version,
             projects,
@@ -1050,12 +1058,12 @@ pub fn showcase_json(node: &Node, q: &Queue) -> Value {
         .chain(others().map(|(p, a, u)| row(p, &a, &u)))
         .collect();
     let open = |e: &&crate::queue::Entry| {
-        e.site == node.store.site && matches!(e.intent, Intent::PublishShowcase { .. })
+        e.community == node.store.community && matches!(e.intent, Intent::PublishShowcase { .. })
     };
     let last = q.entries.iter().rfind(open);
     let member = view(node).is_ok_and(|v| v.active(&me).is_ok());
     json!({
-        "site": node.config.name, "projects": projects, "mine": mine.len(), "max": MAX_PROJECTS,
+        "community": node.config.name, "projects": projects, "mine": mine.len(), "max": MAX_PROJECTS,
         "can_add": member && mine.len() < MAX_PROJECTS, "why": if member { Value::Null } else { SHOWCASE_MEMBERS_ONLY.into() },
         "saving": last.is_some_and(|e| !matches!(e.state, St::Done | St::Rejected)),
         "error": last.filter(|e| e.state == St::Rejected).and_then(|e| e.reason.clone()),
@@ -1083,12 +1091,12 @@ pub fn refresh_items(node: &Node, q: &Queue) -> Vec<ProfReq> {
     let (Some(c), Some(f)) = (&node.chain, &node.fetched) else {
         return vec![];
     };
-    let (Some(v_site), members) = c.lock().unwrap().snapshot() else {
+    let (Some(v_community), members) = c.lock().unwrap().snapshot() else {
         return vec![];
     };
     let announces = f.lock().unwrap().announces();
     let open: Vec<([u8; 32], u64)> = q
-        .open(&node.store.site)
+        .open(&node.store.community)
         .filter_map(|e| match &e.intent {
             Intent::SetProfile { items } => Some(
                 items
@@ -1103,7 +1111,7 @@ pub fn refresh_items(node: &Node, q: &Queue) -> Vec<ProfReq> {
     members
         .iter()
         .filter(|m| m.status == MemberStatus::Active && m.revoked.is_none())
-        .filter(|m| takes_announce(&v_site, m)) // O5: a steward's name comes from an admin, not from an announce
+        .filter(|m| takes_announce(&v_community, m)) // O5: a steward's name comes from an admin, not from an announce
         .filter_map(|m| {
             let a = announces
                 .iter()
@@ -1125,7 +1133,7 @@ pub fn refresh_items(node: &Node, q: &Queue) -> Vec<ProfReq> {
 pub fn send_batch(node: &Node, q: &mut Queue, now: u64) -> Result<Vec<u64>, String> {
     view(node)?.need(Action::SetProfile, None)?;
     let refreshes = refresh_items(node, q);
-    let ids = q.make_batches(&node.store.site, refreshes, now);
+    let ids = q.make_batches(&node.store.community, refreshes, now);
     if ids.is_empty() {
         return Err("nothing waits for a batch".into());
     }
@@ -1133,14 +1141,14 @@ pub fn send_batch(node: &Node, q: &mut Queue, now: u64) -> Result<Vec<u64>, Stri
 }
 
 /// `reject_join`: hide the join request of a person and tell them. It writes nothing to the chain and
-/// costs no fee. Returns the `Wire::JoinDecline` bytes for the site channel.
+/// costs no fee. Returns the `Wire::JoinDecline` bytes for the community channel.
 pub fn reject(node: &Node, q: &mut Queue, subject_hex: &str, now: u64) -> Result<Vec<u8>, String> {
     let subject = parse_id(subject_hex.trim()).ok_or("bad member key")?;
     view(node)?.need(Action::Approve(Role::Resident), None)?;
     let (_, request) = q
         .request_for(&subject, now)
         .ok_or("no join request from this person, or it expired")?;
-    if q.is_queued_approval(&node.store.site, &subject) {
+    if q.is_queued_approval(&node.store.community, &subject) {
         return Err(
             "an approval for this person waits to be sent: it cannot be rejected now".into(),
         );
@@ -1152,9 +1160,9 @@ pub fn reject(node: &Node, q: &mut Queue, subject_hex: &str, now: u64) -> Result
             .map_err(|_| "bad join request")?,
     );
     q.reject(id);
-    let sig = joinreq::sign_decline(&node.key, &node.store.site, &id);
+    let sig = joinreq::sign_decline(&node.key, &node.store.community, &id);
     Ok(Wire::JoinDecline {
-        site: node.store.site,
+        community: node.store.community,
         request_id: id,
         admin: node.me(),
         sig,
@@ -1163,19 +1171,19 @@ pub fn reject(node: &Node, q: &mut Queue, subject_hex: &str, now: u64) -> Result
 }
 
 /// A `Wire::JoinDecline` from Delivery. It counts only for the request that we sent, from an active admin
-/// of this site, with a good signature. Anything else is ignored, so a stranger or a replay changes
+/// of this community, with a good signature. Anything else is ignored, so a stranger or a replay changes
 /// nothing, and the check costs one signature at most. True when we accepted it.
 pub fn on_decline(
     node: &Node,
     q: &mut Queue,
-    site: &Key,
+    community: &Key,
     request_id: &Key,
     admin: &Key,
     sig: &[u8],
 ) -> bool {
-    let ours = *site == node.store.site && q.mine_id() == Some(*request_id);
+    let ours = *community == node.store.community && q.mine_id() == Some(*request_id);
     let by_admin = || node.role_now(admin).is_some_and(|r| r >= Rank::Admin);
-    if !(ours && by_admin() && joinreq::check_decline(admin, site, request_id, sig)) {
+    if !(ours && by_admin() && joinreq::check_decline(admin, community, request_id, sig)) {
         return false;
     }
     (q.mine, q.declined) = (None, true);
@@ -1238,14 +1246,14 @@ pub fn my_pending(node: &Node, q: &Queue, now_ms: u64) -> Option<(&'static str, 
 pub fn remember_known(node: &Node, q: &Queue) {
     let Some(c) = &node.chain else { return };
     let mut c = c.lock().unwrap();
-    for a in q.accounts(&node.store.site) {
+    for a in q.accounts(&node.store.community) {
         c.hint(a, None);
     }
 }
 
-/// `chain_status`. `reason` is plain text, not an error: why we hold no site key, or null.
+/// `chain_status`. `reason` is plain text, not an error: why we hold no community key, or null.
 pub fn status(node: &Node, q: &Queue, now_ms: u64) -> Value {
-    let mut v = q.status_json(&node.store.site, now_ms);
+    let mut v = q.status_json(&node.store.community, now_ms);
     let refresh = refresh_items(node, q);
     v["refresh_waiting"] = refresh.len().into();
     // The profile refreshes that wait: they are no queue entries yet, so they are listed here.
@@ -1277,7 +1285,7 @@ pub fn status(node: &Node, q: &Queue, now_ms: u64) -> Value {
     v
 }
 
-/// `site_info.pending`: the join requests that wait for an admin.
+/// `community_info.pending`: the join requests that wait for an admin.
 pub fn pending_rows(node: &Node, q: &Queue, now: u64) -> Vec<Value> {
     let members = node
         .chain
@@ -1290,7 +1298,7 @@ pub fn pending_rows(node: &Node, q: &Queue, now: u64) -> Vec<Value> {
             json!({
                 "key": hex::encode(b.pukaar_ed_pk), "fingerprint": fingerprint(&b.pukaar_ed_pk),
                 "name": node.names.get(&b.pukaar_ed_pk), "account": b58(&b.user_account),
-                "queued": q.is_queued_approval(&node.store.site, &b.pukaar_ed_pk),
+                "queued": q.is_queued_approval(&node.store.community, &b.pukaar_ed_pk),
                 // When the request stops being valid (unix seconds) and the time left in words.
                 "valid_until": b.valid_until_ms / 1000, "left": left_text(b.valid_until_ms, now),
             })

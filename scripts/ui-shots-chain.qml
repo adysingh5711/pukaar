@@ -1,7 +1,7 @@
 // Offscreen screenshots of the connection status UI (sidebar dots, Profile "Connection status" card,
 // the rejected-write banner) in the states that matter. Run by ui-shots-chain.sh.
 // `logos` stands in for the host bridge and answers with small fixtures shaped like pukaar_core's
-// my_identity, site_info (chain, storage), chain_status and list_issues. Args after "--": <Main.qml> <out dir>.
+// my_identity, community_info (chain, storage), chain_status and list_issues. Args after "--": <Main.qml> <out dir>.
 import QtQuick
 
 Window {
@@ -13,15 +13,15 @@ Window {
         id: logos
         property string sc: "refused"
         readonly property int now: Math.floor(Date.now() / 1800000) * 1800
-        readonly property string site: "5173".repeat(16)
+        readonly property string community: "5173".repeat(16)
         readonly property string key: "a1".repeat(32)
         readonly property string badStorage: "storage start was refused: init was refused (see the storage_module log; data dir /m/spike-a/storage) (next try in 20 s)"
-        // One state per scenario: the delivery word, the site name, site_info.chain and .storage, chain_status.writes.
+        // One state per scenario: the delivery word, the community name, community_info.chain and .storage, chain_status.writes.
         readonly property var scenarios: ({
             refused: { delivery: "Open", name: "",
-                chain: { block: 0, ok: false, error: "the site is not on the chain", missing: true, read_ms: 0 },
+                chain: { block: 0, ok: false, error: "the community is not on the chain", missing: true, read_ms: 0 },
                 storage: { pending: 0, error: badStorage, ready: false },
-                writes: [{ id: 1, kind: "create_site", state: "rejected", reason: "storage: storage start was refused", accounts: [] }] },
+                writes: [{ id: 1, kind: "create_community", state: "rejected", reason: "storage: storage start was refused", accounts: [] }] },
             healthy: { delivery: "Open", name: "Dhun Camp",
                 chain: { block: 48213, ok: true, error: null, missing: false, read_ms: (now - 90) * 1000 },
                 storage: { pending: 0, error: null, ready: true },
@@ -33,7 +33,7 @@ Window {
             funds: { delivery: "Open", name: "Dhun Camp",
                 chain: { block: 48213, ok: true, error: null, missing: false, read_ms: (now - 20) * 1000 },
                 storage: { pending: 0, error: null, ready: true },
-                writes: [{ id: 9, kind: "create_site", state: "rejected", reason: "insufficient balance: the account cannot pay the fee", accounts: [] },
+                writes: [{ id: 9, kind: "create_community", state: "rejected", reason: "insufficient balance: the account cannot pay the fee", accounts: [] },
                          { id: 10, kind: "set_places", state: "rejected", reason: "insufficient funds for the fee", accounts: [] }] },
             starting: { delivery: "Starting", name: "Dhun Camp",
                 chain: { block: 48213, ok: true, error: null, missing: false, read_ms: (now - 20) * 1000 },
@@ -43,8 +43,8 @@ Window {
         readonly property var s: scenarios[sc]
         function reply(method) {
             switch (method) {
-            case "my_identity": return { key: key, fingerprint: "a1a1a1", role: "Admin", name: "Asha Verma", site: site, super_admin: false, delivery: s.delivery }
-            case "site_info": return { site: site, name: s.name, categories: ["Water"], locations: [], retired_locations: [], members: [], pending: [],
+            case "my_identity": return { key: key, fingerprint: "a1a1a1", role: "Admin", name: "Asha Verma", community: community, super_admin: false, delivery: s.delivery }
+            case "community_info": return { community: community, name: s.name, categories: ["Water"], locations: [], retired_locations: [], members: [], pending: [],
                                        revoked: [], super_admins: [], chain: s.chain, storage: s.storage, events: 0, forks: 0, sla_ack_h: 24, sla_fix_h: 72 }
             case "chain_status": return { key: "ok", writes: s.writes, waiting: 0, refresh_waiting: 0 }
             case "list_issues": return []

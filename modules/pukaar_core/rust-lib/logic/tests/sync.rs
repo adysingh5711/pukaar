@@ -1,5 +1,6 @@
 mod common;
 mod util;
+use pukaar_communities_rules::JOIN_REQ_LEN;
 use pukaar_logic::event::new_key;
 use pukaar_logic::event::sha256;
 use pukaar_logic::fetch::Fetched;
@@ -9,13 +10,12 @@ use pukaar_logic::sync::{
     heads_msg, lost_node, send_queue, should_answer, to_resend, to_resend_own, SendError, Wire,
     WriteKind, ANSWERERS, BLOB_CHUNK, DELIVERY_CFG, MAX_CHUNKS, MAX_RESEND, MAX_WIRE_BYTES,
 };
-use pukaar_sites_rules::JOIN_REQ_LEN;
 use util::*;
 
 #[test]
 fn a_behind_store_catches_up_from_heads() {
-    let (mut ahead, mut behind) = (Store::new(SITE), Store::new(SITE));
-    for e in chain(&new_key(), SITE, 5) {
+    let (mut ahead, mut behind) = (Store::new(COMMUNITY), Store::new(COMMUNITY));
+    for e in chain(&new_key(), COMMUNITY, 5) {
         ahead.insert(e);
     }
     // behind broadcasts heads; ahead answers with what's missing, all over the wire format
@@ -41,8 +41,8 @@ fn a_behind_store_catches_up_from_heads() {
 
 #[test]
 fn resend_is_capped() {
-    let mut ahead = Store::new(SITE);
-    for e in chain(&new_key(), ahead.site, MAX_RESEND as u64 + 30) {
+    let mut ahead = Store::new(COMMUNITY);
+    for e in chain(&new_key(), ahead.community, MAX_RESEND as u64 + 30) {
         ahead.insert(e);
     }
     assert_eq!(to_resend(&ahead, &[]).len(), MAX_RESEND);
@@ -74,7 +74,7 @@ fn only_a_few_peers_answer_each_heads_message() {
             .collect::<Vec<_>>()
     };
     assert!((1..10).any(|m| pick(m) != pick(0)));
-    // small sites: everyone answers
+    // small communities: everyone answers
     assert!(members[..2]
         .iter()
         .all(|m| should_answer(m, &members[..2], b"h", 0)));
@@ -82,17 +82,17 @@ fn only_a_few_peers_answer_each_heads_message() {
 
 #[test]
 fn an_author_always_resends_their_own_events() {
-    let mut mine = Store::new(SITE);
+    let mut mine = Store::new(COMMUNITY);
     let me = new_key();
     let other = new_key();
-    for e in chain(&me, SITE, 2)
+    for e in chain(&me, COMMUNITY, 2)
         .into_iter()
-        .chain(chain(&other, SITE, 2))
+        .chain(chain(&other, COMMUNITY, 2))
     {
         mine.insert(e);
     }
     // a peer that holds nothing: we send just our own two events, not the other author's
-    let Wire::Heads(theirs) = heads_msg(&Store::new(SITE)) else {
+    let Wire::Heads(theirs) = heads_msg(&Store::new(COMMUNITY)) else {
         unreachable!()
     };
     let own = to_resend_own(&mine, &theirs, &me.verifying_key().to_bytes());
@@ -160,9 +160,9 @@ fn delivery_never_holds_a_message_back_for_causal_order() {
 #[test]
 fn a_join_published_while_delivery_was_down_still_reaches_the_admin() {
     use pukaar_logic::node::Node;
-    let mut admin = Store::new(SITE);
+    let mut admin = Store::new(COMMUNITY);
     // the joiner signed an event, but the send failed and the message was lost for good
-    let mut joiner = Node::join(new_key(), SITE);
+    let mut joiner = Node::join(new_key(), COMMUNITY);
     joiner.publish(common::comment("hello"), 1).unwrap();
     // the admin's next Heads (once a minute) makes the joiner re-send its own event
     let Wire::Heads(theirs) = heads_msg(&admin) else {
@@ -186,11 +186,11 @@ fn a_join_published_while_delivery_was_down_still_reaches_the_admin() {
 #[test]
 fn a_peer_on_the_losing_branch_gets_the_winner_even_when_ahead() {
     let k = new_key();
-    let a = branch(&k, SITE, None, 1, "a").remove(0);
-    let b = branch(&k, SITE, None, 1, "b").remove(0);
+    let a = branch(&k, COMMUNITY, None, 1, "a").remove(0);
+    let b = branch(&k, COMMUNITY, None, 1, "b").remove(0);
     let (low, high) = if a.id < b.id { (a, b) } else { (b, a) };
-    let high_kids = branch(&k, SITE, Some(&high), 2, "h");
-    let (mut knows_fork, mut on_loser) = (Store::new(SITE), Store::new(SITE));
+    let high_kids = branch(&k, COMMUNITY, Some(&high), 2, "h");
+    let (mut knows_fork, mut on_loser) = (Store::new(COMMUNITY), Store::new(COMMUNITY));
     for e in [&low, &high] {
         knows_fork.insert(e.clone());
     }
@@ -213,7 +213,7 @@ fn a_peer_on_the_losing_branch_gets_the_winner_even_when_ahead() {
 fn announce() -> Announce {
     Announce::sign(
         &new_key(),
-        SITE,
+        COMMUNITY,
         2,
         "zDvZRwzmCaFRr2ZEHrYKsbNrmCP3V2tHPNVrKvDDDs2Kw3bnkDC",
         [5; 32],
@@ -222,7 +222,7 @@ fn announce() -> Announce {
 
 #[test]
 fn every_message_kind_round_trips() {
-    let ev = chain(&new_key(), SITE, 1).remove(0);
+    let ev = chain(&new_key(), COMMUNITY, 1).remove(0);
     let msgs = [
         Wire::Event(ev.bytes),
         Wire::Heads(vec![([1; 32], 4), ([2; 32], 0)]),
@@ -335,7 +335,7 @@ fn an_inline_profile_has_a_cap_and_a_bigger_file_is_not_a_blob() {
 
 /// An announce of `file` by a fresh author (version 1, CID "zCid").
 fn blob_of(file: &[u8]) -> Announce {
-    Announce::sign(&new_key(), SITE, 1, "zCid", sha256(file))
+    Announce::sign(&new_key(), COMMUNITY, 1, "zCid", sha256(file))
 }
 
 #[test]

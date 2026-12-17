@@ -7,7 +7,7 @@ use pukaar_logic::sync::Wire;
 fuzz_target!(|data: &[u8]| {
     let _ = Wire::decode(data);
     if let Ok(e) = decode(data) {
-        let mut s = Store::new(e.u.site);
+        let mut s = Store::new(e.u.community);
         let _ = s.insert(e);
     }
 });

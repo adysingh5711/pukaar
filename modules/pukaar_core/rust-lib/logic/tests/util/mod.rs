@@ -4,8 +4,8 @@ use ed25519_dalek::SigningKey;
 use pukaar_logic::event::{sign, Body, Event, Id, Location, Unsigned, VERSION, ZERO};
 use pukaar_logic::reducer::Config;
 
-/// The site id of every test site. In format 2 it comes from the chain, not from an event.
-pub const SITE: Id = [7; 32];
+/// The community id of every test community. In format 2 it comes from the chain, not from an event.
+pub const COMMUNITY: Id = [7; 32];
 
 pub fn config() -> Config {
     Config {
@@ -33,12 +33,19 @@ pub fn locations() -> Vec<Location> {
 }
 
 /// A comment event (a body that needs no state) with the given position in the author's chain.
-pub fn event(key: &SigningKey, site: Id, seq: u64, prev: Id, lamport: u64, tag: &str) -> Event {
+pub fn event(
+    key: &SigningKey,
+    community: Id,
+    seq: u64,
+    prev: Id,
+    lamport: u64,
+    tag: &str,
+) -> Event {
     sign(
         key,
         Unsigned {
             v: VERSION,
-            site,
+            community,
             author: key.verifying_key().to_bytes(),
             seq,
             prev,
@@ -54,26 +61,39 @@ pub fn event(key: &SigningKey, site: Id, seq: u64, prev: Id, lamport: u64, tag: 
     )
 }
 
-/// The first event of `key` on `site`.
+/// The first event of `key` on `community`.
 pub fn first_event(key: &SigningKey) -> Event {
-    event(key, SITE, 0, ZERO, 1, "first")
+    event(key, COMMUNITY, 0, ZERO, 1, "first")
 }
 
-/// `n` chained events by `key` on `site`.
-pub fn chain(key: &SigningKey, site: Id, n: u64) -> Vec<Event> {
-    branch(key, site, None, n, "v")
+/// `n` chained events by `key` on `community`.
+pub fn chain(key: &SigningKey, community: Id, n: u64) -> Vec<Event> {
+    branch(key, community, None, n, "v")
 }
 
 /// `n` events by `key` continuing `parent` (or starting at seq 0). Two branches with
 /// different `tag`s differ in bytes, so they fork wherever they share a seq.
-pub fn branch(key: &SigningKey, site: Id, parent: Option<&Event>, n: u64, tag: &str) -> Vec<Event> {
+pub fn branch(
+    key: &SigningKey,
+    community: Id,
+    parent: Option<&Event>,
+    n: u64,
+    tag: &str,
+) -> Vec<Event> {
     let mut out: Vec<Event> = Vec::with_capacity(n as usize);
     for _ in 0..n {
         let (seq, prev, lamport) = match out.last().or(parent) {
             Some(p) => (p.u.seq + 1, p.id, p.u.lamport + 1),
             None => (0, ZERO, 2),
         };
-        out.push(event(key, site, seq, prev, lamport, &format!("{tag}{seq}")));
+        out.push(event(
+            key,
+            community,
+            seq,
+            prev,
+            lamport,
+            &format!("{tag}{seq}"),
+        ));
     }
     out
 }

@@ -1,7 +1,7 @@
-//! Private 1:1 chat between members of one site (see chat-module.md). The messages themselves live in
-//! `chat_module`; this file holds what Pukaar adds around it, in `chat-<site>.json`:
+//! Private 1:1 chat between members of one community (see chat-module.md). The messages themselves live in
+//! `chat_module`; this file holds what Pukaar adds around it, in `chat-<community>.json`:
 //!
-//! - the chat address of each member. A member signs its address and announces it on the site channel
+//! - the chat address of each member. A member signs its address and announces it on the community channel
 //!   (`Wire::ChatAddr`); the receiver accepts it only from an active member. The module gives a new address
 //!   at each start, so the book keeps the newest address of a member and the older ones: an old conversation
 //!   still shows the right name, and only a conversation with the newest address can be written into.
@@ -16,7 +16,7 @@
 
 use crate::event::Key;
 use crate::meet::Signed;
-use crate::persist::SiteFile;
+use crate::persist::CommunityFile;
 use crate::sync::Wire;
 use ed25519_dalek::SigningKey;
 use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize};
@@ -143,7 +143,7 @@ pub struct ChatBook {
     /// Absent in a file from before the unread dot.
     #[serde(default)]
     read: Vec<Read<Key>>,
-    /// The groups of this site (conversation ids): made here, or joined with a member that we know. Absent in a file
+    /// The groups of this community (conversation ids): made here, or joined with a member that we know. Absent in a file
     /// from before groups.
     #[serde(default)]
     groups: Vec<String>,
@@ -173,7 +173,7 @@ pub struct ChatBook {
     #[serde(skip)]
     due: BTreeMap<String, u64>,
     #[serde(skip)]
-    pub site: Key,
+    pub community: Key,
     #[serde(skip)]
     dir: PathBuf,
     /// Our own current address and the time of its announce: set at each start of the chat module.
@@ -189,15 +189,15 @@ pub struct ChatBook {
     rosters: BTreeMap<String, (usize, usize, u64)>,
 }
 
-impl SiteFile for ChatBook {
+impl CommunityFile for ChatBook {
     const PREFIX: &'static str = "chat";
 
-    fn bind(&mut self, dir: PathBuf, site: Key) {
-        (self.dir, self.site) = (dir, site);
+    fn bind(&mut self, dir: PathBuf, community: Key) {
+        (self.dir, self.community) = (dir, community);
     }
 
-    fn site(&self) -> Key {
-        self.site
+    fn community(&self) -> Key {
+        self.community
     }
 
     fn folder(&self) -> &Path {
@@ -352,7 +352,7 @@ impl ChatBook {
     pub fn announce(
         &mut self,
         key: &SigningKey,
-        site: &Key,
+        community: &Key,
         addr: &str,
         now: u64,
     ) -> Option<Vec<u8>> {
@@ -360,29 +360,29 @@ impl ChatBook {
             return None;
         }
         self.mine = Some((now, addr.to_owned()));
-        self.resend(key, site)
+        self.resend(key, community)
     }
 
     /// Our last announce again. Delivery gives no acknowledgement and a peer may have been offline.
     #[must_use]
-    pub fn resend(&self, key: &SigningKey, site: &Key) -> Option<Vec<u8>> {
+    pub fn resend(&self, key: &SigningKey, community: &Key) -> Option<Vec<u8>> {
         let (ts, addr) = self.mine.as_ref()?;
         let body = AddrBody {
             from: key.verifying_key().to_bytes(),
             ts: *ts,
             addr: addr.clone(),
         };
-        Some(Wire::ChatAddr(Signed::new(key, ADDR_DOMAIN, site, body)).encode())
+        Some(Wire::ChatAddr(Signed::new(key, ADDR_DOMAIN, community, body)).encode())
     }
 
     /// A `Wire::ChatAddr` from Delivery. Only an active member, with a good signature, counts. Gives the
     /// member when their newest address changed (then their queue can go out).
-    pub fn on_addr(&mut self, site: &Key, m: &AddrMsg, members: &[Key]) -> Option<Key> {
+    pub fn on_addr(&mut self, community: &Key, m: &AddrMsg, members: &[Key]) -> Option<Key> {
         let AddrBody { from, ts, addr } = &m.body;
         let ok = !addr.is_empty()
             && addr.len() <= MAX_ADDR
             && members.contains(from)
-            && m.check(ADDR_DOMAIN, site, from);
+            && m.check(ADDR_DOMAIN, community, from);
         if !ok || self.addrs.iter().any(|h| h.who == *from && h.addr == *addr) {
             return None;
         }
@@ -408,7 +408,7 @@ impl ChatBook {
 
     /// A signed ask to the other members to announce their chat address again. A member that was offline missed
     /// their announces. `None` when we asked less than `ASK_EVERY_MS` ago.
-    pub fn ask(&mut self, key: &SigningKey, site: &Key, now: u64) -> Option<Vec<u8>> {
+    pub fn ask(&mut self, key: &SigningKey, community: &Key, now: u64) -> Option<Vec<u8>> {
         if self.asked > 0 && now.saturating_sub(self.asked) < ASK_EVERY_MS {
             return None;
         }
@@ -417,7 +417,7 @@ impl ChatBook {
             from: key.verifying_key().to_bytes(),
             ts: now,
         };
-        Some(Wire::ChatAsk(Signed::new(key, ASK_DOMAIN, site, body)).encode())
+        Some(Wire::ChatAsk(Signed::new(key, ASK_DOMAIN, community, body)).encode())
     }
 
     /// True for a short time after we asked: the screen says that we wait for the answers.
@@ -431,7 +431,7 @@ impl ChatBook {
     pub fn on_ask(
         &mut self,
         key: &SigningKey,
-        site: &Key,
+        community: &Key,
         m: &AskMsg,
         members: &[Key],
         now: u64,
@@ -439,11 +439,11 @@ impl ChatBook {
         let from = m.body.from;
         let ok = from != key.verifying_key().to_bytes()
             && members.contains(&from)
-            && m.check(ASK_DOMAIN, site, &from);
+            && m.check(ASK_DOMAIN, community, &from);
         if !ok || (self.answered > 0 && now.saturating_sub(self.answered) < ANSWER_EVERY_MS) {
             return None;
         }
-        let out = self.resend(key, site)?;
+        let out = self.resend(key, community)?;
         self.answered = now;
         Some(out)
     }
@@ -550,7 +550,7 @@ impl ChatBook {
     }
 
     /// The chat list, newest first: one row per active member that we have a message with, or an unsent one, and one
-    /// per group of the site (a group is listed as soon as it exists). A linked conversation without any message
+    /// per group of the community (a group is listed as soon as it exists). A linked conversation without any message
     /// (it was only opened) is not listed.
     #[must_use]
     pub fn threads_json(
@@ -674,7 +674,7 @@ impl ChatBook {
             .collect()
     }
 
-    /// We looked at the roster of `convo`. A group that we did not know is ours when a member of the site that we
+    /// We looked at the roster of `convo`. A group that we did not know is ours when a member of the community that we
     /// have an address for is in it. Gives true when a message can go in now: the roster has not changed for
     /// `SETTLE_MS` (a member that was just added needs that time to join, and a message sent before is lost to
     /// them), and somebody else is in the group or nobody is being added.
@@ -740,7 +740,7 @@ impl ChatBook {
     }
 
     /// The member whose task is to add the others back: the live member of `roster` with the lowest key. Live means
-    /// committed, active in the site, and in the group with their newest address (for us: our current one).
+    /// committed, active in the community, and in the group with their newest address (for us: our current one).
     fn adder(&self, roster: &[Member], members: &[Key], me: &Key) -> Option<Key> {
         roster
             .iter()
@@ -1081,7 +1081,7 @@ mod tests {
     use super::*;
     use ed25519_dalek::SigningKey;
 
-    const SITE: Key = [7; 32];
+    const COMMUNITY: Key = [7; 32];
     const NOW: u64 = 1_000_000;
 
     fn person(seed: u8) -> (SigningKey, Key) {
@@ -1092,13 +1092,13 @@ mod tests {
 
     fn book() -> ChatBook {
         ChatBook {
-            site: SITE,
+            community: COMMUNITY,
             ..ChatBook::default()
         }
     }
 
     fn addr_msg(book: &mut ChatBook, key: &SigningKey, addr: &str, now: u64) -> Option<AddrMsg> {
-        let wire = book.announce(key, &SITE, addr, now)?;
+        let wire = book.announce(key, &COMMUNITY, addr, now)?;
         match Wire::decode(&wire) {
             Some(Wire::ChatAddr(m)) => Some(m),
             other => panic!("unexpected {other:?}"),
@@ -1121,18 +1121,18 @@ mod tests {
         let members = [a, me];
         let first = addr_msg(&mut sender, &ka, "addr-1", NOW).unwrap();
         assert_eq!(
-            mine.on_addr(&SITE, &first, &members),
+            mine.on_addr(&COMMUNITY, &first, &members),
             Some(a),
             "news: the newest address changed"
         );
         assert_eq!(
-            mine.on_addr(&SITE, &first, &members),
+            mine.on_addr(&COMMUNITY, &first, &members),
             None,
             "a repeat is not news"
         );
         assert_eq!(mine.latest(&a), Some("addr-1"));
         let second = addr_msg(&mut sender, &ka, "addr-2", NOW + 10).unwrap();
-        assert_eq!(mine.on_addr(&SITE, &second, &members), Some(a));
+        assert_eq!(mine.on_addr(&COMMUNITY, &second, &members), Some(a));
         assert_eq!(mine.latest(&a), Some("addr-2"));
         assert_eq!(
             mine.who_of("addr-1"),
@@ -1140,7 +1140,7 @@ mod tests {
             "an old chat still shows the right name"
         );
         assert_eq!(
-            mine.on_addr(&SITE, &first, &members),
+            mine.on_addr(&COMMUNITY, &first, &members),
             None,
             "an old announce that arrives late is held but not news"
         );
@@ -1153,21 +1153,21 @@ mod tests {
         let (mut sender, mut mine) = (book(), book());
         let m = addr_msg(&mut sender, &ka, "addr-1", NOW).unwrap();
         assert_eq!(
-            mine.on_addr(&SITE, &m, &[me]),
+            mine.on_addr(&COMMUNITY, &m, &[me]),
             None,
-            "not a member of the site"
+            "not a member of the community"
         );
         let mut forged = m.clone();
         forged.body.addr = "evil".into();
         assert_eq!(
-            mine.on_addr(&SITE, &forged, &[a, me]),
+            mine.on_addr(&COMMUNITY, &forged, &[a, me]),
             None,
             "the signature covers the address"
         );
         assert_eq!(
             mine.on_addr(&[8; 32], &m, &[a, me]),
             None,
-            "the signature covers the site"
+            "the signature covers the community"
         );
         assert_eq!(mine.latest(&a), None);
     }
@@ -1176,15 +1176,15 @@ mod tests {
     fn we_announce_again_only_when_the_address_changed_and_repeat_the_same_message() {
         let (k, _) = person(1);
         let mut b = book();
-        let first = b.announce(&k, &SITE, "addr-1", NOW).unwrap();
-        assert_eq!(b.announce(&k, &SITE, "addr-1", NOW + 5), None);
+        let first = b.announce(&k, &COMMUNITY, "addr-1", NOW).unwrap();
+        assert_eq!(b.announce(&k, &COMMUNITY, "addr-1", NOW + 5), None);
         assert_eq!(
-            b.resend(&k, &SITE),
+            b.resend(&k, &COMMUNITY),
             Some(first),
             "the repeat is the same signed message"
         );
         assert!(
-            b.announce(&k, &SITE, "addr-2", NOW + 9).is_some(),
+            b.announce(&k, &COMMUNITY, "addr-2", NOW + 9).is_some(),
             "a new start gives a new address"
         );
     }
@@ -1229,16 +1229,16 @@ mod tests {
         let ((ka, a), (_, me)) = (person(1), person(2));
         let mut sender = book();
         let m = addr_msg(&mut sender, &ka, "addr-1", NOW).unwrap();
-        let mut mine = ChatBook::load(&dir, SITE);
+        let mut mine = ChatBook::load(&dir, COMMUNITY);
         assert!(
             !mine.link_sender("c1", "addr-1"),
             "an unknown sender is not linked"
         );
-        mine.on_addr(&SITE, &m, &[a, me]);
+        mine.on_addr(&COMMUNITY, &m, &[a, me]);
         assert!(mine.link_sender("c1", "addr-1"));
         mine.link("c2", a, "addr-0");
         mine.enqueue(a, "later", NOW).unwrap();
-        let again = ChatBook::load(&dir, SITE);
+        let again = ChatBook::load(&dir, COMMUNITY);
         assert_eq!(again.who_of_convo("c1"), Some(a));
         assert_eq!(
             again.convos_for(&a, "addr-1").collect::<Vec<_>>(),
@@ -1384,7 +1384,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pukaar-chat-read-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let ((_, a), (_, me)) = (person(1), person(2));
-        let mut mine = ChatBook::load(&dir, SITE);
+        let mut mine = ChatBook::load(&dir, COMMUNITY);
         mine.link("c1", a, "addr-a");
         mine.link("old", a, "addr-0");
         let convo = |id: &str, last_ms, history_only| Convo {
@@ -1410,7 +1410,7 @@ mod tests {
             "a newer message"
         );
         assert_eq!(
-            unread(&ChatBook::load(&dir, SITE), &live),
+            unread(&ChatBook::load(&dir, COMMUNITY), &live),
             json!(false),
             "the mark is kept in the file"
         );
@@ -1452,11 +1452,11 @@ mod tests {
             .collect()
     }
 
-    /// A book that knows the chat address of `who` (as announced on the site channel).
+    /// A book that knows the chat address of `who` (as announced on the community channel).
     fn knows(b: &mut ChatBook, seed: u8, addr: &str, members: &[Key]) -> Key {
         let (k, who) = person(seed);
         let m = addr_msg(&mut book(), &k, addr, NOW).unwrap();
-        b.on_addr(&SITE, &m, members);
+        b.on_addr(&COMMUNITY, &m, members);
         who
     }
 
@@ -1502,11 +1502,11 @@ mod tests {
         knows(&mut mine, 1, "addr-a", &[a, me]);
         let with = |who: &str| roster(&[(who, false), ("me", false)]);
         assert!(!mine.group_seen("g", &with("stranger"), &[a, me], &me, NOW));
-        assert!(!mine.is_group("g"), "nobody of the site is in it");
+        assert!(!mine.is_group("g"), "nobody of the community is in it");
         mine.group_seen("g", &with("addr-a"), &[me], &me, NOW);
         assert!(
             !mine.is_group("g"),
-            "a member who left the site does not count"
+            "a member who left the community does not count"
         );
         mine.group_seen("g", &with("addr-a"), &[a, me], &me, NOW);
         assert!(mine.is_group("g"));
@@ -1533,7 +1533,7 @@ mod tests {
         assert_eq!(mine.waiting("g1").collect::<Vec<_>>(), [&c]);
         assert!(
             mine.due_invites(&[a, me], &live).is_empty(),
-            "a member who left the site is dropped"
+            "a member who left the community is dropped"
         );
         assert_eq!(mine.waiting("g1").count(), 0);
         mine.want("g1", a);
@@ -1555,7 +1555,7 @@ mod tests {
         let ((sk, me), (_, a), (_, c)) = (person(lowest), person(others[0]), person(others[1]));
         let all = [a, c, me];
         let mut mine = book();
-        mine.announce(&sk, &SITE, "me", NOW);
+        mine.announce(&sk, &COMMUNITY, "me", NOW);
         knows(&mut mine, others[0], "addr-a", &all);
         knows(&mut mine, others[1], "addr-c", &all);
         mine.start_group("g1", &[]);
@@ -1564,7 +1564,7 @@ mod tests {
         assert_eq!(mine.waiting("g1").count(), 0, "nobody restarted");
         let (kc, _) = person(others[1]);
         let m = addr_msg(&mut book(), &kc, "addr-c2", NOW + 1).unwrap();
-        mine.on_addr(&SITE, &m, &all);
+        mine.on_addr(&COMMUNITY, &m, &all);
         mine.readd("g1", &ours, &all, &me);
         assert_eq!(
             mine.waiting("g1").collect::<Vec<_>>(),
@@ -1679,9 +1679,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pukaar-chat-group-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (_, me) = person(2);
-        let mut mine = ChatBook::load(&dir, SITE);
+        let mut mine = ChatBook::load(&dir, COMMUNITY);
         let a = knows(&mut mine, 1, "addr-a", &[person(1).1, me]);
-        mine.announce(&person(2).0, &SITE, "addr-me", NOW);
+        mine.announce(&person(2).0, &COMMUNITY, "addr-me", NOW);
         let c = person(5).1;
         mine.start_group("g1", &[c]);
         let names = BTreeMap::from([(a, "Asha".to_string())]);
@@ -1730,7 +1730,7 @@ mod tests {
             "a newer message"
         );
         assert_eq!(
-            unread(&ChatBook::load(&dir, SITE), &convos(NOW, false)),
+            unread(&ChatBook::load(&dir, COMMUNITY), &convos(NOW, false)),
             json!(false),
             "the mark is kept in the file, with the group"
         );
@@ -1753,52 +1753,56 @@ mod tests {
     fn an_ask_is_answered_with_our_announce_by_members_only_and_neither_side_can_flood() {
         let ((ka, a), (kb, b), (_, x)) = (person(1), person(3), person(9));
         let (mut asker, mut other) = (book(), book());
-        let ask = asker.ask(&ka, &SITE, NOW).unwrap();
+        let ask = asker.ask(&ka, &COMMUNITY, NOW).unwrap();
         assert!(asker.asking(NOW + 1));
         assert!(!asker.asking(NOW + ASKING_MS));
-        assert_eq!(asker.ask(&ka, &SITE, NOW + 1), None, "one ask per minute");
-        assert!(asker.ask(&ka, &SITE, NOW + ASK_EVERY_MS).is_some());
+        assert_eq!(
+            asker.ask(&ka, &COMMUNITY, NOW + 1),
+            None,
+            "one ask per minute"
+        );
+        assert!(asker.ask(&ka, &COMMUNITY, NOW + ASK_EVERY_MS).is_some());
         let m = ask_msg(&ask);
         assert_eq!(
-            other.on_ask(&kb, &SITE, &m, &[a, b], NOW),
+            other.on_ask(&kb, &COMMUNITY, &m, &[a, b], NOW),
             None,
             "no address to give yet"
         );
-        let mine = other.announce(&kb, &SITE, "addr-b", NOW).unwrap();
+        let mine = other.announce(&kb, &COMMUNITY, "addr-b", NOW).unwrap();
         assert_eq!(
-            other.on_ask(&kb, &SITE, &m, &[b, x], NOW),
+            other.on_ask(&kb, &COMMUNITY, &m, &[b, x], NOW),
             None,
             "the asker is not a member"
         );
         let mut forged = m.clone();
         forged.body.ts += 1;
         assert_eq!(
-            other.on_ask(&kb, &SITE, &forged, &[a, b], NOW),
+            other.on_ask(&kb, &COMMUNITY, &forged, &[a, b], NOW),
             None,
             "the signature covers the body"
         );
         assert_eq!(
             other.on_ask(&kb, &[8; 32], &m, &[a, b], NOW),
             None,
-            "the signature covers the site"
+            "the signature covers the community"
         );
         assert_eq!(
-            other.on_ask(&ka, &SITE, &m, &[a, b], NOW),
+            other.on_ask(&ka, &COMMUNITY, &m, &[a, b], NOW),
             None,
             "our own ask is not answered"
         );
         assert_eq!(
-            other.on_ask(&kb, &SITE, &m, &[a, b], NOW),
+            other.on_ask(&kb, &COMMUNITY, &m, &[a, b], NOW),
             Some(mine.clone()),
             "the answer is our announce"
         );
         assert_eq!(
-            other.on_ask(&kb, &SITE, &m, &[a, b], NOW + 1),
+            other.on_ask(&kb, &COMMUNITY, &m, &[a, b], NOW + 1),
             None,
             "one answer per 30 seconds"
         );
         assert_eq!(
-            other.on_ask(&kb, &SITE, &m, &[a, b], NOW + ANSWER_EVERY_MS),
+            other.on_ask(&kb, &COMMUNITY, &m, &[a, b], NOW + ANSWER_EVERY_MS),
             Some(mine)
         );
     }
@@ -1812,7 +1816,7 @@ mod tests {
         let ((_, l), (km, m), (_, h)) = (person(low), person(mid), person(high));
         let all = [l, m, h];
         let mut mine = book();
-        mine.announce(&km, &SITE, "addr-m", NOW);
+        mine.announce(&km, &COMMUNITY, "addr-m", NOW);
         knows(&mut mine, low, "addr-l", &all);
         knows(&mut mine, high, "addr-h", &all);
         mine.start_group("g1", &[]);
@@ -1824,7 +1828,7 @@ mod tests {
             "l is live and has the lowest key, so l adds"
         );
         let again = addr_msg(&mut book(), &person(low).0, "addr-l2", NOW + 1).unwrap();
-        mine.on_addr(&SITE, &again, &all);
+        mine.on_addr(&COMMUNITY, &again, &all);
         mine.readd("g1", &ours, &all, &m);
         assert_eq!(
             mine.waiting("g1").collect::<Vec<_>>(),
@@ -1832,7 +1836,7 @@ mod tests {
             "l restarted, so m is the lowest live member"
         );
         let mut theirs = book();
-        theirs.announce(&person(high).0, &SITE, "addr-h", NOW);
+        theirs.announce(&person(high).0, &COMMUNITY, "addr-h", NOW);
         knows(&mut theirs, low, "addr-l2", &all);
         knows(&mut theirs, mid, "addr-m", &all);
         theirs.start_group("g1", &[]);
@@ -1845,7 +1849,7 @@ mod tests {
         let ((k, me), (ka, a)) = (person(1), person(3));
         let all = [a, me];
         let mut mine = book();
-        mine.announce(&k, &SITE, "addr-me", NOW);
+        mine.announce(&k, &COMMUNITY, "addr-me", NOW);
         knows(&mut mine, 3, "addr-a", &all);
         mine.start_group("g1", &[]);
         let pending_old = roster(&[("addr-me", false), ("addr-a", true)]);
@@ -1855,7 +1859,7 @@ mod tests {
             "nobody restarted"
         );
         let m = addr_msg(&mut book(), &ka, "addr-a2", NOW + 1).unwrap();
-        mine.on_addr(&SITE, &m, &all);
+        mine.on_addr(&COMMUNITY, &m, &all);
         mine.readd("g1", &pending_old, &all, &me);
         assert_eq!(
             mine.waiting("g1").count(),
@@ -1878,7 +1882,7 @@ mod tests {
         let addrs = ["addr-l", "addr-m", "addr-h"];
         for (i, s) in seeds.iter().enumerate() {
             if i == who {
-                b.announce(&person(*s).0, &SITE, addrs[i], NOW);
+                b.announce(&person(*s).0, &COMMUNITY, addrs[i], NOW);
             } else {
                 knows(&mut b, *s, addrs[i], &keys);
             }
@@ -1941,7 +1945,7 @@ mod tests {
         assert_eq!(
             theirs.moving("g1", &r, &[m, h], &h, NOW),
             None,
-            "a member removed from the site does not count"
+            "a member removed from the community does not count"
         );
     }
 
@@ -1951,7 +1955,7 @@ mod tests {
         let (mut mine, [l, m, h], seeds, r) = three(2);
         let all = [l, m, h];
         mine.readd("g1", &r, &all, &h); // keeps the roster
-        mine.announce(&person(seeds[2]).0, &SITE, "addr-h2", NOW + 1); // our restart: the group is read-only for us
+        mine.announce(&person(seeds[2]).0, &COMMUNITY, "addr-h2", NOW + 1); // our restart: the group is read-only for us
         let old = mine.last_roster("g1");
         assert_eq!(
             mine.moving("g1", &old, &all, &h, NOW + 2),
@@ -1973,7 +1977,7 @@ mod tests {
         assert_eq!(
             mine.moving("g1", &old, &[m, h], &h, NOW + 4).map(|w| w.0),
             Some(m),
-            "l left the site"
+            "l left the community"
         );
         assert_eq!(
             mine.moving("unknown", &[], &all, &h, NOW),
@@ -1991,7 +1995,7 @@ mod tests {
         assert_eq!(
             mine.old_members("g1", &[], &[m, h], &h),
             vec![m],
-            "a member who left the site is not put back"
+            "a member who left the community is not put back"
         );
         assert_eq!(
             mine.old_members("never-seen", &senders, &all, &h),
@@ -2039,7 +2043,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pukaar-chat-again-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let ((_, a), (_, me)) = (person(1), person(2));
-        let mut mine = ChatBook::load(&dir, SITE);
+        let mut mine = ChatBook::load(&dir, COMMUNITY);
         mine.start_group("g1", &[a]);
         mine.enqueue_group("g1", "still here?", NOW).unwrap();
         mine.succeed("g1", "g2");
@@ -2063,7 +2067,7 @@ mod tests {
         assert!(mine.before("g1").is_empty());
         assert_eq!(mine.newest_group("g1"), "g4");
         assert_eq!(mine.group_targets(), ["g4"]);
-        let again = ChatBook::load(&dir, SITE);
+        let again = ChatBook::load(&dir, COMMUNITY);
         assert_eq!(
             again.next_of("g2"),
             Some("g4"),

@@ -26,7 +26,7 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
     Sha256::digest(data).into()
 }
 
-/// A place on the site map. It lives in `places.json` on Storage, not in the log.
+/// A place on the community map. It lives in `places.json` on Storage, not in the log.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Location {
     pub code: String,
@@ -115,12 +115,12 @@ impl Body {
     }
 }
 
-/// Field order is part of the wire format: `v` then `site` then `author` puts the
+/// Field order is part of the wire format: `v` then `community` then `author` puts the
 /// author key at a fixed offset, so the signature is checked before the body is decoded.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Unsigned {
     pub v: u8,
-    pub site: Id, // the site id of the chain (`Site.site_id`)
+    pub community: Id, // the community id of the chain (`Community.community_id`)
     pub author: Key,
     pub seq: u64,
     pub prev: Id, // id of author's seq-1 event, ZERO at seq 0
@@ -177,7 +177,7 @@ pub fn decode(bytes: &[u8]) -> Result<Event, DecodeError> {
     if bytes.len() > MAX_EVENT_BYTES {
         return Err(TooLarge);
     }
-    // sig + domain + v(1) + site(32) + author(32)
+    // sig + domain + v(1) + community(32) + author(32)
     if bytes.len() < 64 + DOMAIN.len() + 65 {
         return Err(TooShort);
     }
