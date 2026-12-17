@@ -9,6 +9,8 @@
   --line: rgb(10 12 11 / 0.14);
   --signal: #b34400; /* bell orange darkened to 4.8:1 on --bg for small text */
   --bronze: #74603f;
+  /* Quiet but readable: 3:1 or better on --bg, for large decorative text. A faded --line fails contrast. */
+  --faint: color-mix(in oklab, var(--ink) 50%, var(--bg));
   --ok: #1d7a4c;
   --amber: #8a6400;
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
@@ -38,6 +40,7 @@
   --color-line: var(--line);
   --color-signal: var(--signal);
   --color-bronze: var(--bronze);
+  --color-faint: var(--faint);
   --color-ok: var(--ok);
   --color-amber: var(--amber);
   --font-serif: var(--font-instrument);

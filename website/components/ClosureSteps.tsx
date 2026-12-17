@@ -35,7 +35,7 @@ export function ClosureSteps() {
             data-step={n}
             className="border-t border-line py-12 lg:flex lg:min-h-[64vh] lg:flex-col lg:justify-center"
           >
-            <span aria-hidden className={`font-serif text-8xl leading-none text-signal transition-colors duration-500 ${n === active ? "" : "lg:text-line"}`}>
+            <span aria-hidden className={`font-serif text-8xl leading-none text-signal transition-colors duration-500 ${n === active ? "" : "lg:text-faint"}`}>
               {pad(n + 1)}
             </span>
             <h3 className="mt-4 font-serif text-4xl leading-tight">{s.title}</h3>
