@@ -3,7 +3,7 @@ import Link from "next/link";
 import { LegalPage } from "@/components/LegalPage";
 import { links, routes } from "@/lib/content";
 import { pageMeta } from "@/lib/seo";
-import { gaId } from "@/lib/site-url";
+import { googleOn } from "@/lib/site-url";
 
 export const metadata: Metadata = pageMeta({
   title: "Privacy policy",
@@ -28,13 +28,13 @@ export default function PrivacyPage() {
       <h2>This website</h2>
       <p>The website is a plain information site. It has no accounts, no forms and no comments. It collects this much and no more:</p>
       <ul>
-        {gaId ? (
+        {googleOn ? (
           <li>It sets no cookies of its own. Google Analytics is on and does set cookies. See the section on Google Analytics below.</li>
         ) : (
           <li>It sets no cookies and stores nothing in your browser.</li>
         )}
         <li>It runs no advertising. The only measuring tools are the ones named in the next sections.</li>
-        <li>It has no third-party embeds.{gaId ? " Every image comes from this site." : " Every image and script comes from this site."}</li>
+        <li>It has no third-party embeds.{googleOn ? " Every image comes from this site." : " Every image and script comes from this site."}</li>
         <li>
           Fonts come from this site as well. The build downloads them from Google Fonts once and then serves them itself. Your browser never contacts Google for them.
         </li>
@@ -52,7 +52,7 @@ export default function PrivacyPage() {
         <a href="https://vercel.com/docs/analytics/privacy-policy">Web Analytics</a> and{" "}
         <a href="https://vercel.com/docs/speed-insights/privacy-policy">Speed Insights</a>.
       </p>
-      {gaId && (
+      {googleOn && (
         <>
           <h2>Google Analytics</h2>
           <p>
