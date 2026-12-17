@@ -4836,8 +4836,8 @@ Item {
                         Label { visible: root.approved; text: "Anchor now"; font.pointSize: root.sizes.h2; font.weight: Font.DemiBold }
                         Help {
                             visible: root.approved
-                            text: "An anchor is one write to the chain. It costs about 0.0005 LEZ (523,304 lepta), and your network account pays it. "
-                                + "It can be written once for each state of the record."
+                            text: "An anchor is one write to the chain. It costs about 0.0007 LEZ, and your network account pays it. "
+                                + "A write that the chain refuses still costs up to about 0.0045 LEZ. It can be written once for each state of the record."
                         }
                         Step {
                             visible: root.approved
@@ -4856,7 +4856,7 @@ Item {
                             ConfirmButton {
                                 text: root.anchorLive ? "Anchoring…" : "Anchor now"; kind: "primary"
                                 allowed: !root.anchorLive
-                                effect: "This sends one write to the chain. It costs about 0.0005 LEZ from your network account. If this record is anchored already, nothing is sent."
+                                effect: "This sends one write to the chain. It costs about 0.0007 LEZ from your network account. If this record is anchored already, nothing is sent."
                                 confirmText: "Anchor now"
                                 onConfirmed: root.run("anchor_now", [], function () { root.checkpoint = null })
                             }
