@@ -169,7 +169,7 @@ export const roles = {
 };
 
 export const record = {
-  title: "Nothing is deleted.",
+  title: "Is anything ever deleted?",
   lede: "There is no delete event, action or button anywhere in Pukaar. An invalid event is kept, marked rejected, and shown.",
   // Illustration of signed events. Hashes are shortened examples.
   events: [
@@ -189,7 +189,7 @@ export const record = {
 };
 
 export const pilot = {
-  title: "What ran at Dhun.",
+  title: "What ran at Dhun?",
   body: [
     "The Dhun residency ran with residents only. No staff took part.",
     "The step where a steward claims a fix was not tested with real staff.",
@@ -200,7 +200,7 @@ export const pilot = {
 };
 
 export const install = {
-  title: "Get Pukaar",
+  title: "How do I get Pukaar?",
   lede: "You need Logos Basecamp 0.3.1, a Mac with Apple silicon or 64-bit Linux, and an internet link.",
   steps: [
     { title: "Add the source", body: "In Basecamp, open Package Manager and add the Pukaar source." },

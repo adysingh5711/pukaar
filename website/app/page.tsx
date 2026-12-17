@@ -29,10 +29,9 @@ export default function Home() {
       <section className="relative isolate overflow-hidden pt-32 pb-20 lg:pt-36">
         <div className="mx-auto grid w-full max-w-7xl gap-x-16 gap-y-10 px-5 sm:px-8 lg:grid-cols-12">
           <div className="lg:col-span-7">
-            <p className="load font-mono text-xs text-bronze" style={i(0)}>
-              {hero.meaning}
-            </p>
-            <h1 className="load mt-5 font-serif text-[clamp(2.9rem,5.6vw,5.4rem)] leading-[0.95] tracking-[-0.025em] text-balance" style={i(1)}>
+            {/* The brand name sits inside the H1, so the title, og:title, H1 and schema all name Pukaar. */}
+            <h1 className="load font-serif text-[clamp(2.9rem,5.6vw,5.4rem)] leading-[0.95] tracking-[-0.025em] text-balance" style={i(0)}>
+              <span className="mb-5 block font-mono text-xs font-normal tracking-normal text-bronze">{hero.meaning}</span>
               {hero.title}
             </h1>
             <p className="load mt-6 max-w-xl text-lg leading-relaxed text-dim" style={i(2)}>
