@@ -7,7 +7,7 @@ const terms: [RegExp, string][] = [
 ];
 
 export function Linked({ text }: { text: string }) {
-  let parts: React.ReactNode[] = [text];
+  let parts: (string | React.ReactElement)[] = [text];
   for (const [re, href] of terms) {
     parts = parts.flatMap((p) => {
       if (typeof p !== "string") return [p];
