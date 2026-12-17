@@ -1,12 +1,15 @@
 name: indexnow
-# Runs after Vercel finishes a Production deploy. Sends every sitemap URL to IndexNow (Bing and others).
+# Vercel does not report deployments to GitHub here, so this runs on every push to main that changes the website.
+# It waits for Vercel to deploy, then sends every sitemap URL to IndexNow (Bing and others).
 on:
-  deployment_status:
+  push:
+    branches: [main]
+    paths: ["website/**"]
   workflow_dispatch:
 jobs:
   submit:
-    if: github.event_name == 'workflow_dispatch' || (github.event.deployment_status.state == 'success' && github.event.deployment.environment == 'Production')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: sleep 120
       - run: ./scripts/indexnow.sh
