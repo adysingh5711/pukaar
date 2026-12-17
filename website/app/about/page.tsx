@@ -8,7 +8,7 @@ import { status, statusLabels } from "@/lib/status";
 
 const title = "About Pukaar";
 const description =
-  "Pukaar is a community app for a shared place. A fix counts only when the reporter, or two other residents, confirm it. Read who made it, how it is built, what ran so far and what it cannot do yet.";
+  "Pukaar is a community app and tool for any shared place. A fix counts only when the reporter, or two other residents, confirm it. Read who made it, how it is built, what ran so far and what it cannot do yet.";
 
 export const metadata: Metadata = pageMeta({ title, description, path: routes.about, ownImage: true });
 
@@ -26,7 +26,7 @@ export default function AboutPage() {
         }
       >
         <h2>What Pukaar is</h2>
-        <p>A community app for a shared place: reports, chat, meetings and a showcase of what members built.</p>
+        <p>A community app for any shared place, and a community tool for the people in it: reports, chat, meetings and a showcase of what members built. It is built on the Logos web3 stack, and it works the same for every kind of place: a pop-up city, a residency, a camp, a co-op, a building or a neighborhood.</p>
         <p>
           The place can be a camp, a building or a neighborhood. Each member&apos;s app keeps a full copy of the site&apos;s record once synced. No company server holds the only copy.
         </p>
@@ -41,7 +41,10 @@ export default function AboutPage() {
 
         <h2>Who made it and how it is built</h2>
         <p>
-          Pukaar is an independent app. It is built on <a href={links.basecamp}>Logos Basecamp</a> for the Field Station brief. {maker.name} made it and signs the releases. The name is public in the trusted-signer entry in <a href={links.signerEntry}>the package source file</a>. The GitHub user is <a href={maker.github} rel="me">{maker.handle}</a>.
+          Pukaar is an independent app. It is not affiliated with other products named Pukaar, such as Pukaar Community, Pukaar.ai or Pukaar Eco.
+        </p>
+        <p>
+          It is built on <a href={links.basecamp}>Logos Basecamp</a> for the Field Station brief. {maker.name} made it and signs the releases. The name is public in the trusted-signer entry in <a href={links.signerEntry}>the package source file</a>. The GitHub user is <a href={maker.github} rel="me">{maker.handle}</a>.
         </p>
         <ul>
           <li>

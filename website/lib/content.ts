@@ -31,10 +31,10 @@ export const routes = {
 export const site = {
   name: "Pukaar",
   version: "v0.4.2",
-  title: "Pukaar: the community app for a shared place",
+  title: "Pukaar: community app and tool for any shared place",
   liner: "Where the community speaks up and follows through.",
   description:
-    "Pukaar is the community app for a shared place. Members report faults, chat, meet and show what they built. A fix counts only when residents confirm it.",
+    "Pukaar is a community app and tool for any shared place, built on Logos Basecamp. Report faults, chat and meet. A fix counts only when residents confirm it.",
 };
 
 // Image slots with their real pixel sizes. Prompts: IMAGE-PROMPTS.md.
@@ -211,7 +211,10 @@ export const install = {
 };
 
 export const faq: { q: string; a: string }[] = [
-  { q: "What is Pukaar?", a: "Pukaar is the community app for a shared place such as a camp, a building or a neighborhood. Members report problems, chat, meet and show what they built. It is a Logos Basecamp app." },
+  { q: "What is Pukaar?", a: "Pukaar is a community app for any shared place, such as a pop-up city, a camp, a building or a neighborhood. It works as a community tool for reports, chat, meetings and a showcase of what members built. It is a Logos Basecamp app." },
+  { q: "Is Pukaar a web3 community tool?", a: "Yes. It is built on the Logos web3 stack, and it works the same for any community. Members sign their own events, every member holds a full copy of the site record, and messages travel over Logos Delivery, the Logos peer-to-peer network. You do not need a wallet or coins to use it." },
+  { q: "Can a pop-up city use Pukaar?", a: "Yes. A pop-up city, a residency, a camp, a co-op or a building uses the same app: reports, chat, meetings and a showcase for one site. Its members need Logos Basecamp on a Mac with Apple silicon or on 64-bit Linux. The Dhun residency ran Pukaar with residents only." },
+  { q: "Is Pukaar the same as Pukaar Community or Pukaar.ai?", a: "No. This Pukaar is an open-source app on Logos Basecamp. It is not affiliated with other products named Pukaar, such as Pukaar Community, Pukaar.ai or Pukaar Eco." },
   { q: "How does a fix close?", a: "A steward claims the fix, with a note. The claim counts after the reporter, or two other residents, confirm it. The person who claims the fix can never confirm it, and the reporter can always reopen it." },
   { q: "Can a steward close their own fix?", a: "No. A steward can claim a fix and must say what was done. Only the reporter, or two residents who are not the claimant, can confirm it." },
   { q: "Does it blame the committee?", a: "It records who said what, and it protects the committee. When someone says it was fixed and another says it was not, the resident who reported it decides, and the committee gets the credit." },
@@ -226,7 +229,7 @@ export const faq: { q: string; a: string }[] = [
 ];
 
 export const footer = {
-  line: "Pukaar is an independent app built on Logos Basecamp for the Field Station brief. Dual-licensed MIT or Apache-2.0.",
+  line: "Pukaar is an independent app built on Logos Basecamp. Dual-licensed MIT or Apache-2.0. Not affiliated with other products named Pukaar, such as Pukaar Community or Pukaar.ai.",
   links: [
     { href: links.repo, label: "GitHub" },
     { href: links.release, label: "Release v0.4.2" },

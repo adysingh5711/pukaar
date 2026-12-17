@@ -7,7 +7,7 @@ import { siteUrl } from "./site-url";
 
 // Bump this by hand to today's date (YYYY-MM-DD) in the same commit that changes page content people read.
 // Do not bump it for code-only changes: sitemap lastmod and dateModified stay honest that way. Used by sitemap.xml and dateModified.
-export const lastModified = "2026-12-11";
+export const lastModified = "2026-12-17";
 
 const origin = siteUrl.replace(/\/$/, "");
 // The home page is the origin itself, which is also what Next writes for its canonical.
@@ -37,7 +37,7 @@ export function pageMeta({ title, description, path, ownImage = false }: { title
 
 // Descriptor from docs/idea-docs/Pukaar-Website-Communications-Program.md.
 const descriptor =
-  "Pukaar is a community app for a shared place such as a camp, a building or a neighborhood. Members report problems, chat, meet and show what they built. The showcase is visible only to members. Each member's app keeps a full copy of the site's record once synced, and no company server holds the only copy. Pukaar shows a reported fix as done only after the reporter, or two other residents, confirm it.";
+  "Pukaar is a community app and tool for any shared place, such as a pop-up city, a camp, a building or a neighborhood. Members report problems, chat, meet and show what they built. The showcase is visible only to members. Each member's app keeps a full copy of the site's record once synced, and no company server holds the only copy. Pukaar shows a reported fix as done only after the reporter, or two other residents, confirm it.";
 
 // Site-wide entities. Rendered once in the root layout.
 export const siteGraph = {
@@ -80,6 +80,7 @@ export const siteGraph = {
       "@type": "SoftwareApplication",
       "@id": id.app,
       name: site.name,
+      alternateName: ["Pukaar Logos Basecamp app", "Pukaar community tool"],
       description: descriptor,
       url: abs("/"),
       applicationCategory: "SocialNetworkingApplication",
