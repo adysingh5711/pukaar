@@ -2684,7 +2684,7 @@ Item {
                 id: staffName
                 visible: root.isAdmin
                 name: "Name, optional for a resident"
-                placeholder: "Name, e.g. Ravi Kumar (a steward needs one)"
+                placeholder: "Name, e.g. Yuki Tanaka (a steward needs one)"
                 buttonText: "Grant steward" + grant.suffix
                 buttonEnabled: staffName.text.trim().length > 0
                 onSubmitted: root.run("grant_role", [grant.modelData.key, "steward", staffName.text])
@@ -3342,8 +3342,8 @@ Item {
             when: root.inSite && root.keyProblem !== ""; delay: 3000; log: true
             Accessible.role: Accessible.AlertMessage
             err: true
-            lead: "The wallet cannot use your key."
-            text: "Nothing is sent to the chain until this is fixed. Details: " + root.keyProblem
+            lead: "Nothing can be sent to the chain."
+            text: "This stays until the problem is fixed. Details: " + root.keyProblem
         }
         Repeater {   // the writes on their way to the chain, and the ones that the chain rejected
             model: root.writeBanners
@@ -4509,7 +4509,7 @@ Item {
                                                 id: staffNameField
                                                 Layout.fillWidth: true; maximumLength: 64
                                                 text: memberRow.modelData.name || ""; Accessible.name: "Name for " + memberRow.person
-                                                placeholderText: "e.g. Ravi Kumar"
+                                                placeholderText: "e.g. Yuki Tanaka"
                                             }
                                         }
                                     }
