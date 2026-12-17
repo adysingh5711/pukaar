@@ -2266,6 +2266,8 @@ Item {
         id: section
         property string title
         property string aside              // muted, after the title: "· 6" or "(site admin only)"
+        property string icon               // an option row (first run): the icon on an accent wash, the chevron moves to the right
+        property string sub                // a muted line under the title
         property bool open: false
         property bool inner: false         // no box of its own: a rule on top and a 44 px header
         property bool panel: false         // Harbor's .panel: a floating well, a bare 52 px header (chevron, 16 px title), no band
@@ -2287,11 +2289,12 @@ Item {
             ItemDelegate {
                 id: header
                 Layout.fillWidth: true
-                implicitHeight: section.inner ? 44 : 52
+                implicitHeight: section.inner ? 44 : section.icon !== "" ? 76 : 52
                 leftPadding: section.panel ? 20 : 16; rightPadding: leftPadding
                 text: section.title
                 Accessible.role: Accessible.Button
                 Accessible.name: section.title + (section.aside ? " " + section.aside : "") + (section.open ? ", expanded" : ", collapsed")
+                Accessible.description: section.sub
                 onClicked: { section.open = !section.open; section.toggled() }
                 Keys.onReturnPressed: clicked()
                 Keys.onEnterPressed: clicked()
@@ -2304,11 +2307,30 @@ Item {
                     Rectangle { visible: section.open && !section.inner && !section.panel; anchors.bottom: parent.bottom; width: parent.width; height: 1; color: root.t.bd }
                 }
                 contentItem: RowLayout {
-                    spacing: 10
-                    Icon { name: "chev"; size: 16; color: root.t.muted; rotation: section.open ? 90 : 0 }
-                    Label { text: header.text; elide: Text.ElideRight; font.weight: Font.DemiBold; font.pointSize: section.inner ? root.baseSize : root.sizes.h3 }
-                    Label { visible: section.aside !== ""; Layout.fillWidth: true; text: section.aside; elide: Text.ElideRight; color: root.t.muted; font.pointSize: root.smallSize }
-                    Item { visible: section.aside === ""; Layout.fillWidth: true }
+                    spacing: section.icon !== "" ? 14 : 10
+                    Icon { visible: section.icon === ""; name: "chev"; size: 16; color: root.t.muted; rotation: section.open ? 90 : 0 }
+                    Rectangle {
+                        visible: section.icon !== ""
+                        implicitWidth: 40; implicitHeight: 40; radius: root.radii.ctl; color: root.t.accentBg
+                        Icon { anchors.centerIn: parent; name: section.icon; size: 20; color: root.t.accent }
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+                            Label { text: header.text; elide: Text.ElideRight; font.weight: Font.DemiBold; font.pointSize: section.inner ? root.baseSize : root.sizes.h3 }
+                            Label { visible: section.aside !== ""; Layout.fillWidth: true; text: section.aside; elide: Text.ElideRight; color: root.t.muted; font.pointSize: root.smallSize }
+                            Item { visible: section.aside === ""; Layout.fillWidth: true }
+                        }
+                        Label { visible: section.sub !== ""; Layout.fillWidth: true; text: section.sub; elide: Text.ElideRight; color: root.t.muted; font.pointSize: root.smallSize }
+                    }
+                    Icon {
+                        visible: section.icon !== ""
+                        name: "chev"; size: 16; color: root.t.muted; rotation: section.open ? 90 : 0
+                        Behavior on rotation { Eased {} }
+                    }
                 }
             }
             ColumnLayout {
