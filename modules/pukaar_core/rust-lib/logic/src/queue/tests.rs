@@ -203,7 +203,7 @@ impl World {
         let places = Places::new(vec![crate::event::Location {
             code: "W-01".into(),
             label: "Tap".into(),
-            group: "Water".into(),
+            area: "Water".into(),
         }]);
         let salt = [5; 32];
         let community_id = pukaar_communities_rules::seed::community_id(&acct(1), &salt);
@@ -873,7 +873,7 @@ fn places_are_edited_on_the_fresh_file() {
     let l = |c: &str| crate::event::Location {
         code: c.into(),
         label: "Bin".into(),
-        group: "Bins".into(),
+        area: "Bins".into(),
     };
     let id = w.push(
         Intent::Places {
@@ -908,7 +908,7 @@ fn what_we_upload_goes_in_the_cache_so_that_we_can_answer_for_it() {
     let l = |c: &str| crate::event::Location {
         code: c.into(),
         label: "Bin".into(),
-        group: "Bins".into(),
+        area: "Bins".into(),
     };
     let id = w.push(
         Intent::Places {
@@ -1403,7 +1403,7 @@ fn claims_at(ts: u64, wall: u64) -> Vec<u64> {
     let l = crate::event::Location {
         code: "B-01".into(),
         label: "Bin".into(),
-        group: "Bins".into(),
+        area: "Bins".into(),
     };
     w.push(role_item(3, Role::Steward), St::Queued, vec![]);
     w.push(Intent::SuperAdd(acct(2)), St::Queued, vec![]);
@@ -1545,7 +1545,7 @@ fn a_balance_that_drops_after_prepare_is_caught_at_the_send() {
     let op = PlaceOp::Add(crate::event::Location {
         code: "W-02".into(),
         label: "Pump".into(),
-        group: "Water".into(),
+        area: "Water".into(),
     });
     let id = w.push(Intent::Places { ops: vec![op] }, St::Preparing, vec![]);
     w.tick(T0);

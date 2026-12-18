@@ -31,8 +31,9 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
 pub struct Location {
     pub code: String,
     pub label: String,
-    /// Picker grouping, e.g. "Water points", "Bins", "Paths", "Rooms".
-    pub group: String,
+    /// Optional: where the place is, such as a building or a row of tents ("Dining hall"). Empty when not set.
+    #[serde(default, alias = "group")]
+    pub area: String,
 }
 
 /// Format 2 log bodies: issue events and checkpoints only. Members, roles, profiles and places live

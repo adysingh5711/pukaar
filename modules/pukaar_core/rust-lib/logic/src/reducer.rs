@@ -205,7 +205,7 @@ fn apply(s: &mut State, e: &Event, role: Option<Rank>) -> Result<(), String> {
         } => {
             require(
                 s.config.categories.contains(category),
-                format!("unknown category {category}"),
+                format!("unknown type {category}"),
             )?;
             if location == OTHER_LOCATION {
                 require(
@@ -215,7 +215,7 @@ fn apply(s: &mut State, e: &Event, role: Option<Rank>) -> Result<(), String> {
             } else {
                 require(
                     s.locations.iter().any(|l| &l.code == location),
-                    format!("unknown location {location}"),
+                    format!("unknown place {location}"),
                 )?;
             }
             let open = s

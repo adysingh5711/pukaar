@@ -113,14 +113,14 @@ fn places() -> Places {
     let hidden = Location {
         code: "W-02".into(),
         label: "Old tap".into(),
-        group: "Water".into(),
+        area: "Water".into(),
     };
     Places {
         retired: vec![hidden],
         ..Places::new(vec![Location {
             code: "W-01".into(),
             label: "Tap".into(),
-            group: "Water".into(),
+            area: "Water".into(),
         }])
     }
 }

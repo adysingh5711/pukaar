@@ -32,7 +32,7 @@ fn node(w: &World, n: u8) -> Node {
     nd.locations = vec![Location {
         code: "W-01".into(),
         label: "Tap".into(),
-        group: "Water".into(),
+        area: "Water".into(),
     }];
     nd
 }
@@ -106,7 +106,7 @@ fn only_an_admin_may_grant_and_the_rules_are_checked_first() {
         Place::Add {
             code: "B-01",
             label: "Bin",
-            group: "Bins"
+            area: "Bins"
         },
         NOW
     )
@@ -464,7 +464,7 @@ fn place_edits_are_checked_on_the_places_that_we_know() {
         Place::Add {
             code: "W-01",
             label: "x",
-            group: "y"
+            area: "y"
         },
         NOW
     )
@@ -476,7 +476,7 @@ fn place_edits_are_checked_on_the_places_that_we_know() {
         Place::Add {
             code: "",
             label: "x",
-            group: "y"
+            area: "y"
         },
         NOW
     )
@@ -513,7 +513,7 @@ fn place_edits_are_checked_on_the_places_that_we_know() {
         NOW
     )
     .unwrap_err()
-    .contains("no active location"));
+    .contains("no active place"));
     assert!(place_edit(
         &n,
         &mut q,
@@ -531,7 +531,7 @@ fn place_edits_are_checked_on_the_places_that_we_know() {
         Place::Edit {
             code: "W-09",
             label: "x",
-            group: "y"
+            area: "y"
         },
         NOW
     )
@@ -543,7 +543,7 @@ fn place_edits_are_checked_on_the_places_that_we_know() {
         Place::Add {
             code: " B-01 ",
             label: "Bin",
-            group: "Bins",
+            area: "Bins",
         },
         NOW,
     )
@@ -558,7 +558,7 @@ fn place_edits_are_checked_on_the_places_that_we_know() {
         &vec![PlaceOp::Add(Location {
             code: "B-01".into(),
             label: "Bin".into(),
-            group: "Bins".into()
+            area: "Bins".into()
         })]
     );
     assert!(place_edit(
@@ -755,7 +755,7 @@ fn a_join_request_is_signed_twice_and_kept() {
 #[test]
 fn a_new_community_has_its_files_and_the_first_profile_behind_it() {
     let w = World::new();
-    let g = writes::genesis(r#"{"Genesis":{"name":"Dhun","admin_name":"Asha","categories":["water"],"locations":[{"code":"W-01","label":"Tap","group":"Water"}],"sla_ack_h":24,"sla_fix_h":72,"max_open_per_author":5}}"#).unwrap();
+    let g = writes::genesis(r#"{"Genesis":{"name":"Dhun","admin_name":"Asha","categories":["water"],"locations":[{"code":"W-01","label":"Tap","area":"Water"}],"sla_ack_h":24,"sla_fix_h":72,"max_open_per_author":5}}"#).unwrap();
     let ns = new_community(&key(1), &g).unwrap();
     assert_eq!(ns.community_id, seed::community_id(&acct(1), &ns.salt));
     assert_eq!(
@@ -2132,7 +2132,7 @@ fn a_picked_cover_goes_with_the_job_stays_on_edits_and_gives_way_to_the_github_c
 #[test]
 fn the_name_typed_at_creation_is_ours_before_the_profile_is_read_back() {
     let w = World::new();
-    let g = writes::genesis(r#"{"Genesis":{"name":"Dhun","admin_name":" Asha ","categories":["water"],"locations":[{"code":"W-01","label":"Tap","group":"Water"}],"sla_ack_h":24,"sla_fix_h":72,"max_open_per_author":5}}"#).unwrap();
+    let g = writes::genesis(r#"{"Genesis":{"name":"Dhun","admin_name":" Asha ","categories":["water"],"locations":[{"code":"W-01","label":"Tap","area":"Water"}],"sla_ack_h":24,"sla_fix_h":72,"max_open_per_author":5}}"#).unwrap();
     let ns = new_community(&key(1), &g).unwrap();
     let n = Node::join(key(1), ns.community_id);
     let id = create_community(&n, &mut locked(&w), ns, &g.admin_name, NOW);

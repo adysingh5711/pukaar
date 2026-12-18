@@ -689,12 +689,12 @@ pub enum Place<'a> {
     Add {
         code: &'a str,
         label: &'a str,
-        group: &'a str,
+        area: &'a str,
     },
     Edit {
         code: &'a str,
         label: &'a str,
-        group: &'a str,
+        area: &'a str,
     },
     Retire {
         code: &'a str,
@@ -716,30 +716,30 @@ fn known_place(node: &Node, code: &str) -> Result<(), String> {
         .iter()
         .find(|l| l.code == code)
         .map(|_| ())
-        .ok_or_else(|| format!("no active location {code}"))
+        .ok_or_else(|| format!("no active place {code}"))
 }
 
 /// An admin changes `places.json`. The worker applies the edit to the newest file in Storage and
 /// queues `set_places`, so two quick edits both survive.
 pub fn place_edit(node: &Node, q: &mut Queue, req: Place, now: u64) -> Result<u64, String> {
     view(node)?.need(Action::SetCommunity, None)?;
-    let loc = |code: &str, label: &str, group: &str| Location {
+    let loc = |code: &str, label: &str, area: &str| Location {
         code: code.trim().into(),
         label: label.trim().into(),
-        group: group.trim().into(),
+        area: area.trim().into(),
     };
     let op = match req {
-        Place::Add { code, label, group } => {
-            let l = loc(code, label, group);
+        Place::Add { code, label, area } => {
+            let l = loc(code, label, area);
             writes::check_place(&l)?;
             if node.locations.iter().any(|x| x.code == l.code) {
-                return Err(format!("location code {} is used already", l.code));
+                return Err(format!("place code {} is used already", l.code));
             }
             PlaceOp::Add(l)
         }
-        Place::Edit { code, label, group } => {
+        Place::Edit { code, label, area } => {
             known_place(node, code.trim())?;
-            PlaceOp::Edit(loc(code, label, group))
+            PlaceOp::Edit(loc(code, label, area))
         }
         Place::Retire { code, reason } => {
             let code = code.trim();

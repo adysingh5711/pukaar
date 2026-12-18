@@ -409,24 +409,24 @@ pub fn genesis(json: &str) -> Result<Genesis, String> {
     }
     let categories: Vec<String> =
         serde_json::from_value(g.get("categories").cloned().unwrap_or_default())
-            .map_err(|_| "bad categories")?;
+            .map_err(|_| "bad types")?;
     let categories: Vec<String> = categories.iter().map(|c| c.trim().to_string()).collect();
     if categories.is_empty() {
-        return Err("add at least one category".into());
+        return Err("add at least one type".into());
     }
     if categories.iter().any(|c| c.is_empty()) {
-        return Err("a category can't be empty".into());
+        return Err("a type cannot be empty".into());
     }
     if let Some(c) = categories
         .iter()
         .enumerate()
         .find(|(i, c)| categories[..*i].contains(c))
     {
-        return Err(format!("category {} is listed twice", c.1));
+        return Err(format!("type {} is listed twice", c.1));
     }
     let locations: Vec<Location> =
         serde_json::from_value(g.get("locations").cloned().unwrap_or_default())
-            .map_err(|_| "bad locations")?;
+            .map_err(|_| "bad places")?;
     let mut places = Places::new(vec![]);
     for l in &locations {
         apply_place_op(&mut places, &PlaceOp::Add(l.clone()))
@@ -466,28 +466,28 @@ fn trimmed(l: &Location) -> Location {
     Location {
         code: l.code.trim().into(),
         label: l.label.trim().into(),
-        group: l.group.trim().into(),
+        area: l.area.trim().into(),
     }
 }
 
-/// A place needs a code, a name and a group. "other" is the code of a place that is not on the list.
+/// A place needs a code and a name; the area is optional. "other" is the code of a place that is not on the list.
 pub fn check_place(l: &Location) -> Result<(), String> {
     let l = trimmed(l);
     if l.code.is_empty() {
-        return Err("every location needs a code".into());
+        return Err("every place needs a code".into());
     }
     if l.code == OTHER_LOCATION {
         return Err(format!(
             "the code {OTHER_LOCATION} is reserved for places not on the list"
         ));
     }
-    if l.label.is_empty() || l.group.is_empty() {
-        return Err(format!("location {} needs a name and a group", l.code));
+    if l.label.is_empty() {
+        return Err(format!("place {} needs a name", l.code));
     }
     Ok(())
 }
 
-/// Apply one edit. A code is an identity: an edit changes the name and the group, never the code.
+/// Apply one edit. A code is an identity: an edit changes the name and the area, never the code.
 pub fn apply_place_op(p: &mut Places, op: &PlaceOp) -> Result<(), String> {
     let find = |v: &[Location], code: &str| v.iter().position(|l| l.code == code.trim());
     match op {
@@ -498,7 +498,7 @@ pub fn apply_place_op(p: &mut Places, op: &PlaceOp) -> Result<(), String> {
                 .or_else(|| find(&p.retired, &l.code))
                 .is_some()
             {
-                return Err(format!("location code {} is used already", l.code));
+                return Err(format!("place code {} is used already", l.code));
             }
             p.places.push(l);
         }
@@ -510,11 +510,11 @@ pub fn apply_place_op(p: &mut Places, op: &PlaceOp) -> Result<(), String> {
             } else {
                 &mut p.retired
             };
-            let i = find(list, &l.code).ok_or_else(|| format!("no location {}", l.code))?;
+            let i = find(list, &l.code).ok_or_else(|| format!("no place {}", l.code))?;
             list[i] = l;
         }
         PlaceOp::Retire(code) => {
-            let i = find(&p.places, code).ok_or_else(|| format!("no active location {code}"))?;
+            let i = find(&p.places, code).ok_or_else(|| format!("no active place {code}"))?;
             let l = p.places.remove(i);
             p.retired.push(l);
         }
@@ -796,7 +796,7 @@ mod tests {
         let l = |c: &str| Location {
             code: c.into(),
             label: "Tap".into(),
-            group: "Water".into(),
+            area: "Water".into(),
         };
         let mut p = Places::new(vec![l("W-01")]);
         apply_place_op(&mut p, &PlaceOp::Add(l(" W-02 "))).unwrap();
@@ -811,7 +811,7 @@ mod tests {
             &PlaceOp::Add(Location {
                 code: "X".into(),
                 label: " ".into(),
-                group: "g".into()
+                area: "g".into()
             })
         )
         .is_err());
@@ -832,8 +832,18 @@ mod tests {
     }
 
     #[test]
+    fn area_is_optional_and_old_group_key_parses() {
+        let old: Location = serde_json::from_str(r#"{"code":"W-01","label":"Tap","group":"Water"}"#).unwrap();
+        assert_eq!(old.area, "Water");
+        assert!(serde_json::to_string(&old).unwrap().contains("\"area\":\"Water\""));
+        let bare: Location = serde_json::from_str(r#"{"code":"W-01","label":"Tap"}"#).unwrap();
+        assert_eq!(bare.area, "");
+        check_place(&bare).unwrap();
+    }
+
+    #[test]
     fn genesis_is_checked() {
-        let ok = r#"{"Genesis":{"name":" Dhun ","admin_name":"Asha","categories":["water","bins"],"locations":[{"code":"W-01","label":"Tap","group":"Water"}],"sla_ack_h":24,"sla_fix_h":72,"max_open_per_author":5}}"#;
+        let ok = r#"{"Genesis":{"name":" Dhun ","admin_name":"Asha","categories":["water","bins"],"locations":[{"code":"W-01","label":"Tap","area":"Water"}],"sla_ack_h":24,"sla_fix_h":72,"max_open_per_author":5}}"#;
         let g = genesis(ok).unwrap();
         assert_eq!(
             (
@@ -847,13 +857,13 @@ mod tests {
         let bad = |from: &str, to: &str| genesis(&ok.replace(from, to)).unwrap_err();
         assert!(bad("\"Asha\"", "\" \"").contains("named"));
         assert!(bad("\" Dhun \"", "\"\"").contains("name"));
-        assert!(bad("[\"water\",\"bins\"]", "[]").contains("category"));
+        assert!(bad("[\"water\",\"bins\"]", "[]").contains("type"));
         assert!(bad("[\"water\",\"bins\"]", "[\"water\",\"water\"]").contains("twice"));
         assert!(bad("\"W-01\"", "\"other\"").contains("reserved"));
         assert!(bad("\"sla_fix_h\":72", "\"sla_fix_h\":-1").contains("sla_fix_h"));
         let twice = ok.replace(
             "}],",
-            "},{\"code\":\"W-01\",\"label\":\"x\",\"group\":\"y\"}],",
+            "},{\"code\":\"W-01\",\"label\":\"x\",\"area\":\"y\"}],",
         );
         assert!(genesis(&twice).unwrap_err().contains("used twice"));
         assert!(genesis("{}").is_err() && genesis("nope").is_err());

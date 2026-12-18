@@ -22,12 +22,12 @@ pub fn locations() -> Vec<Location> {
         Location {
             code: "W-03".into(),
             label: "Tap by dining hall".into(),
-            group: "Water points".into(),
+            area: "Water points".into(),
         },
         Location {
             code: "B-07".into(),
             label: "Bin at path junction".into(),
-            group: "Bins".into(),
+            area: "Bins".into(),
         },
     ]
 }

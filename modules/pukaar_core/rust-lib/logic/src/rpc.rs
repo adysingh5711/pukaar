@@ -830,7 +830,7 @@ mod tests {
         n.locations = vec![crate::event::Location {
             code: "W-01".into(),
             label: "Tap".into(),
-            group: "Water".into(),
+            area: "Water".into(),
         }];
         let issue = n
             .publish(
@@ -1014,7 +1014,7 @@ mod tests {
         n.locations = vec![crate::event::Location {
             code: "W-01".into(),
             label: "Tap".into(),
-            group: "Water".into(),
+            area: "Water".into(),
         }];
         let report = Body::Report {
             category: "water".into(),

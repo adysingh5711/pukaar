@@ -499,7 +499,7 @@ fn unlisted_place_needs_a_landmark() {
     assert!(st.rejected[&bare.id].contains("landmark"));
     assert_eq!(st.issues[&ok.id].landmark, "pipe behind tent 4");
     let info: serde_json::Value = serde_json::from_str(&s.asha.community_info_json()).unwrap();
-    assert_eq!(info["locations"][0]["group"], "Water points");
+    assert_eq!(info["locations"][0]["area"], "Water points");
 }
 
 #[test]

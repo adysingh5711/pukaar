@@ -107,14 +107,14 @@ pub trait PukaarCoreModule: Send + 'static {
     fn cancel_notice(&mut self, subject_hex: String) -> String;
     /// Super admin only: the notice ends now and is sealed at once.
     fn end_notice_now(&mut self, subject_hex: String) -> String;
-    fn add_location(&mut self, code: String, label: String, group: String) -> String;
+    fn add_location(&mut self, code: String, label: String, area: String) -> String;
     /// Admin only. Never a delete: refused with `error: W-01 has 2 open issues` while any
     /// issue there is still open. Retired locations take no new reports. `reason` is required.
     fn retire_location(&mut self, code: String, reason: String) -> String;
     /// Admin only; makes a retired location reportable again. `reason` is required.
     fn restore_location(&mut self, code: String, reason: String) -> String;
-    /// Admin only. New name and group; the code never changes. Both are required.
-    fn edit_location(&mut self, code: String, label: String, group: String) -> String;
+    /// Admin only. New name and area (the area may be empty); the code never changes.
+    fn edit_location(&mut self, code: String, label: String, area: String) -> String;
     /// Admin only, and only for a location no report ever named (`error: W-01 has had reports:
     /// retire it instead`). It stays pending removal for 30 days, then is hidden for good
     /// (the signed events stay). `reason` is required.
@@ -1439,11 +1439,11 @@ impl PukaarCoreModule for Pukaar {
         later()
     }
 
-    fn add_location(&mut self, code: String, label: String, group: String) -> String {
+    fn add_location(&mut self, code: String, label: String, area: String) -> String {
         place(Place::Add {
             code: &code,
             label: &label,
-            group: &group,
+            area: &area,
         })
     }
 
@@ -1461,11 +1461,11 @@ impl PukaarCoreModule for Pukaar {
         })
     }
 
-    fn edit_location(&mut self, code: String, label: String, group: String) -> String {
+    fn edit_location(&mut self, code: String, label: String, area: String) -> String {
         place(Place::Edit {
             code: &code,
             label: &label,
-            group: &group,
+            area: &area,
         })
     }
 
