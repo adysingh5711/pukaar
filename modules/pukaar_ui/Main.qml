@@ -1082,12 +1082,16 @@ Item {
             }
         }
     }
-    // The sidebar's tooltip: right of its parent, on the sidebar's tooltip tokens.
-    component SideTip: ToolTip {
+    // Every hover text (the sidebar's, the status dots', the "i" of InfoTip): the tooltip tokens, wrapped at 300 px and kept
+    // 8 px inside the window. Right of its parent unless a use moves it with x / y.
+    component Tip: ToolTip {
         id: tip
         delay: 300
         x: parent.width + 10; y: (parent.height - height) / 2
-        contentItem: Label { text: tip.text; color: root.t.tipFg; font.pointSize: root.smallSize; font.weight: Font.Medium; wrapMode: Text.Wrap }
+        margins: 8
+        width: Math.min(implicitWidth, 300 + leftPadding + rightPadding)   // a popup sizes its label, so the cap goes here
+        font.pointSize: root.smallSize; font.weight: Font.Medium
+        contentItem: Label { text: tip.text; font: tip.font; color: root.t.tipFg; wrapMode: Text.Wrap }
         background: Rectangle { radius: root.radii.tag; color: root.t.tipBg; border.color: root.t.tipBd }
     }
     // One sidebar entry (Harbor's .nav-item): 40 px, an icon and a label; the current page's fill is the sliding highlight
@@ -1109,7 +1113,7 @@ Item {
         focusPolicy: Qt.StrongFocus
         Accessible.name: text + waiting
         HoverHandler { cursorShape: Qt.PointingHandCursor }
-        SideTip { text: nav.text + nav.waiting; visible: nav.compact && (nav.hovered || nav.visualFocus) }
+        Tip { text: nav.text + nav.waiting; visible: nav.compact && (nav.hovered || nav.visualFocus) }
         background: Rectangle {
             radius: root.radii.nav
             color: "transparent"
@@ -1450,6 +1454,7 @@ Item {
         property string what
         property string tip
         property bool pinned: false
+        objectName: "info-" + what
         implicitWidth: 22; implicitHeight: 22; padding: 0
         hoverEnabled: true
         focusPolicy: Qt.StrongFocus
@@ -1464,15 +1469,11 @@ Item {
             radius: width / 2; color: itp.hovered ? root.t.hover : "transparent"
             border.width: itp.visualFocus ? 2 : 0; border.color: root.t.focus
         }
-        ToolTip {
-            id: bubble
+        Tip {
             visible: itp.hovered || itp.visualFocus || itp.pinned
             text: itp.tip
-            x: -8; y: itp.height + 6
-            padding: 10
-            width: Math.min(implicitWidth, 300 + leftPadding + rightPadding)   // a popup sizes its label, so the cap goes here: text wraps at 300
-            contentItem: Label { text: bubble.text; color: root.t.tipFg; font.pointSize: root.smallSize; wrapMode: Text.Wrap }
-            background: Rectangle { radius: root.radii.tag; color: root.t.tipBg; border.color: root.t.tipBd }
+            delay: 0; x: -8; y: itp.height + 6
+            padding: 10; font.weight: Font.Normal
         }
     }
     // Harbor's .lane-ic: a rounded tile with an icon, tinted by `tint` (a wash over the panel colour).
@@ -3151,7 +3152,7 @@ Item {
                     // the module icon (colour bell, transparent), shipped next to Main.qml
                     Image { anchors.fill: parent; source: "src/icons/pukaar.png"; sourceSize: Qt.size(60, 60); fillMode: Image.PreserveAspectFit }
                     HoverHandler { id: brandHover }
-                    SideTip { text: sidebar.communityName; visible: !sidebar.open && brandHover.hovered }
+                    Tip { text: sidebar.communityName; visible: !sidebar.open && brandHover.hovered }
                 }
                 Label { visible: sidebar.open; text: "Pukaar"; color: root.t.fg; font.pointSize: root.sizes.brand; font.weight: Font.DemiBold }
             }
@@ -3222,10 +3223,9 @@ Item {
                             objectName: "statusDot-" + modelData.name
                             Accessible.name: modelData.name + ": " + modelData.state + ". " + modelData.detail + (root.inCommunity ? " Show in Profile" : "")
                             HoverHandler { cursorShape: Qt.PointingHandCursor }
-                            SideTip {
+                            Tip {
                                 objectName: "statusTip-" + dot.modelData.name
                                 x: (dot.width - width) / 2; y: -height - 6; margins: 4     // above the dot: a tip on the right would hide the next dot
-                                width: Math.min(implicitWidth, 260)     // long details wrap
                                 text: dot.modelData.name + ": " + dot.modelData.state + ". " + dot.modelData.detail + (root.inCommunity ? " Click to see it in Profile." : "")
                                 visible: dot.hovered || dot.visualFocus
                             }
@@ -3250,7 +3250,7 @@ Item {
                     hoverEnabled: true
                     Accessible.name: sidebar.open ? "Collapse sidebar" : "Expand sidebar"
                     onClicked: root.toggleSidebar()
-                    SideTip { text: toggle.Accessible.name; visible: toggle.hovered || toggle.visualFocus }
+                    Tip { text: toggle.Accessible.name; visible: toggle.hovered || toggle.visualFocus }
                     background: Rectangle { radius: 18; color: "transparent"; border.width: toggle.visualFocus ? 2 : 0; border.color: root.t.focus }
                     contentItem: Rectangle {
                         radius: 14; color: toggle.hovered ? root.t.hover : root.t.card; border.color: root.t.bd
@@ -3270,7 +3270,7 @@ Item {
                 focusPolicy: Qt.StrongFocus
                 Accessible.name: "You: " + (root.me.name || "pseudonym") + ", " + root.roleName + ". Open Profile"
                 HoverHandler { cursorShape: Qt.PointingHandCursor }
-                SideTip { text: "Profile"; visible: !sidebar.open && (you.hovered || you.visualFocus) }
+                Tip { text: "Profile"; visible: !sidebar.open && (you.hovered || you.visualFocus) }
                 onClicked: root.openPage("profile")
                 background: Rectangle {
                     radius: root.radii.card
@@ -6979,7 +6979,7 @@ Item {
                                 text: root.narrow ? "Back" : ""; iconName: root.narrow ? "chevl" : "x"
                                 Accessible.name: root.narrow ? "Back to " + pageName : "Close panel"
                                 onClicked: root.closeIssue()
-                                SideTip { visible: !root.narrow && (paneBack.hovered || paneBack.visualFocus); text: "Close panel"; x: parent.width - width; y: parent.height + 6 }
+                                Tip { visible: !root.narrow && (paneBack.hovered || paneBack.visualFocus); text: "Close panel"; x: parent.width - width; y: parent.height + 6 }
                             }
                         }
                         Label {

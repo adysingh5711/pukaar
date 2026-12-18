@@ -328,6 +328,8 @@ Window {
             out.push({ state: "admin", width: w, page: "meet", tag: "meetings" })
             out.push({ state: "admin", width: w, page: "meet", tag: "meetings-new", guests: ["steward", "resident"] })
         })
+        // A pinned "i": its tip wraps inside the window.
+        ;[800, 1400].forEach(function (w) { out.push({ state: "none", width: w, page: "first-run", firstRun: "create", tip: "places", tag: "create-tip" }) })
         return out
     }
     property int job: -1
@@ -369,6 +371,7 @@ Window {
         if (members) members.open = j.page === "people"   // an admin's opens collapsed: show its rows
         var backup = find(v, "meetBackup")
         if (backup) backup.open = j.tag === "meetings"   // the Storage backup, on the shot with no new meeting
+        if (j.tip) find(v, "info-" + j.tip).pinned = true
         focusSink.forceActiveFocus()
         shot.start()
     }
@@ -391,7 +394,7 @@ Window {
                 f.contentY = Math.min(to.mapToItem(f.contentItem, 0, 0).y - 16, f.contentHeight - f.height)
             }
             focusSink.forceActiveFocus()   // again: an opened panel puts the cursor in its field
-            view.grabToImage(function (r) {
+            ;(j.tip ? win.contentItem : view).grabToImage(function (r) {   // a tip is a popup, on the window's overlay
                 r.saveToFile(win.args[1] + "/" + j.state + "-" + j.page + (j.anchor ? "-anchor-" + j.anchor : "") + (j.former ? "-former" : "") + (j.rows ? "-rows" : "") + (j.tag ? "-" + j.tag : "") + "-" + j.width + ".png")
                 win.next()
             }, Qt.size(view.width * win.shotScale, view.height * win.shotScale))
