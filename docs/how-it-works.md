@@ -30,7 +30,7 @@ In plain terms: someone files a report and a steward works on it. The people who
 
 Picture a tap that drips in the shared washroom of a camp.
 
-1. A resident files a report with a category, a line of description and a place from the community's list. It lands on the Issue Tracker as open.
+1. A resident files a report with a place from the community's list, the kind of problem and a line of description. It lands on the Issue Tracker as open.
 2. A steward acknowledges it and posts an update with the next step and an ETA. A card that misses its target turns red, so a stalled report is visible to everyone.
 3. The steward replaces the washer and claims the fix. The claim must say what was done. The card moves to "Fix claimed, awaiting confirmation". A claim that nobody confirms for 48 hours is flagged for follow-up.
 4. The reporter checks the tap. If it is dry, the reporter confirms and the report is resolved. If it is still dripping, the reporter reopens it with a reason. Two other residents can also confirm. The steward who claimed the fix never can.

@@ -40,7 +40,7 @@ To start a community as the admin:
 
 1. Open Pukaar and find **Start a new community**.
 2. Type a community name and your own name.
-3. Edit the categories, or keep the ones given.
+3. Edit the types of problem, or keep the ones given.
 4. Add places with **Add a place**, or click **Start from the Dhun sample**.
 5. Click **Create community**.
    Expected: the community goes to the chain. This can take a minute or two.
@@ -84,8 +84,8 @@ Expected at the end: a step count such as "3 of 12" on each card, then you retur
 Goal: put a fault on the record as a resident. You must be approved first.
 
 1. Click **Report** in the sidebar.
-2. Pick what is wrong in the category list.
-3. Pick where it is from the grouped places list. If the place is not listed, choose "Other" and describe it.
+2. Pick where it is from the places list, sorted by area. If the place is not listed, choose "Other" and describe it.
+3. Pick what kind of problem it is.
 4. Type the problem in the box "In a line or two". The limit is 500.
 5. Click **Report**.
    Expected: the Issue Tracker opens, and your report sits in the Reported column. Use the switch for only your reports to find it.

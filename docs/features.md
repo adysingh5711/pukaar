@@ -18,7 +18,7 @@ As a resident:
 
 1. Paste the community id under **Join** and read your fingerprint aloud to the admin.
 2. Wait for the admin to approve you. Until then you cannot report, meet or message.
-3. Open **Report**, pick a category and a place, and describe the fault.
+3. Open **Report**, pick where it is and what kind of problem it is, and describe the fault.
 4. Follow your report on the Issue Tracker. When a steward claims a fix, choose **Confirm** or reopen it.
 
 As a steward:
@@ -78,12 +78,12 @@ The rest of the limits are in [What is not promised](#what-is-not-promised) and 
 
 | Area | What members get |
 |---|---|
-| Report and track | Home page, Issue Tracker, a report form with a grouped places list, the staff workflow and two-key closure |
+| Report and track | Home page, Issue Tracker with type and area filters, a report form with a searchable places list, sorted by area, the staff workflow and two-key closure |
 | People and roles | Join with the community id, fingerprint approval, named staff, super admins, profiles |
 | Talk | Private chat, one to one and in groups, with unread dots. Meetings for up to eight people with free or busy times, reminders and an encrypted backup. See [Talk it through](#talk-it-through-in-the-same-app) |
 | Showcase | Up to six projects per member, with a cover, links and the GitHub description and README. See [Showcase](#showcase-what-members-built) |
 | Notices | A notifications panel |
-| Places | A table of places with status and open issues, with search and a group filter |
+| Places | A table of places with status and open issues, with search and an area filter |
 | Safety | Identity backup, the Integrity page, nothing ever deleted |
 
 The full list is below.
@@ -92,8 +92,9 @@ The full list is below.
 <summary>All features</summary>
 
 - Home: the first page after you open a community. It greets you, shows the community name, counts open and recently fixed issues, and lists what waits for you: unread chats, meeting requests, issues past their target (staff), your open reports, and people waiting for approval (admin).
-- Issue Tracker (the page that was called Board): every open report in four columns, from reported to fixed, with a switch for only your reports.
-- Report what's wrong and where: a category, one line, and a place picked from the community's grouped, searchable location list (or "Other" with a description).
+- Issue Tracker (the page that was called Board): every open report in four columns, from reported to fixed, with a switch for only your reports. Filter by type and area.
+- History: past reports, with filters for type and area.
+- Report where and what: a place picked from the community's searchable list, sorted by area (or "Other" with a description), the kind of problem, and one line.
 - Staff workflow: acknowledge, post updates with the next step and an ETA, claim a fix (a note is required), close as won't-fix, or mark a duplicate. Overdue and waiting-for-48 h cards are highlighted. Actions that cannot be undone ask for confirmation first, and a disabled button says why it is disabled.
 - Two-key closure: only the reporter, or two residents who aren't the claimant, can confirm a fix. The reporter can always reopen.
 - People: join with the community id. The admin approves each person after hearing their fingerprint read aloud. Staff are always named by the admin. The admin may name a resident too, and residents can change that name or stay pseudonymous. Every member sees who has which role (residents and stewards read-only) and a Removed list that says who removed each person, when and why. Admins can revoke a role, with a reason everyone in the community can see asked in a confirm step, and can use **Grant resident again** or **Grant steward again**. The removed person's app says who removed them and why, and their past reports and timeline entries are marked "former member".
@@ -103,8 +104,8 @@ The full list is below.
 - Showcase: each approved member adds up to six projects: a name, a tagline, a description, a GitHub repository and links (live demo, source code, slides, paper and files, every one an https link). Pukaar reads the repository's description, README and preview card once, and again on Refresh (at most every 10 minutes). Only members of the community see the projects. See [Showcase](#showcase-what-members-built).
 - Notifications panel: app notices wait in one panel that closes when you click outside it. Info notices expire.
 - Navigation: Home, Issue Tracker, Report, History, People, Messages, Meetings, Showcase and Places for every member. The admin also sees a count of people waiting on People. A member who waits for approval cannot report, meet or message yet, and sees one banner in place of those controls.
-- Community setup: the admin creates a community from a guided form: community name, their own name, editable categories, and a places table that starts empty (or from the Dhun sample). Service rules (acknowledge and fix targets in hours, open reports per person) are plain fields with explanations.
-- Places: every member sees the places in a table with their status and open issues, with search and a group filter. Only the admin adds places and can **edit** a place's name or group (its code never changes). A place in use can be **retired** (blocked while it has open issues), and a retired place offers "Report as Other at this spot". A place nobody ever reported can be **removed**: it is hidden from every list, like a retired place. The admin can **restore** a retired or removed place. Retire, remove and restore each ask for a reason. A duplicate code is refused, and the core rejects place changes from anyone but the admin.
+- Community setup: the admin creates a community from a guided form: community name, their own name, editable types of problem, and a places table that starts empty (or from the Dhun sample). Service rules (acknowledge and fix targets in hours, open reports per person) are plain fields with explanations.
+- Places: every member sees the places in a table with their status and open issues, with search and an area filter. Each place has a code, a name and an optional area, such as Dining hall. Only the admin adds places and can **edit** a place's name or area (its code never changes). A place in use can be **retired** (blocked while it has open issues), and a retired place offers "Report as Other at this spot". A place nobody ever reported can be **removed**: it is hidden from every list, like a retired place. The admin can **restore** a retired or removed place. Retire, remove and restore each ask for a reason. A duplicate code is refused, and the core rejects place changes from anyone but the admin.
 - Profile: the "you" block in the sidebar opens a page with your name, your identity backup, the community id to invite someone, your reports and "Leave this community". Each member also has a profile with a bio, experience (up to 400 characters each) and up to seven links, each address at most 30 characters. A privacy switch hides these from other members.
 - Identity backup: on the Profile page, export a password-sealed copy of your identity (Argon2id + XChaCha20-Poly1305) and restore it on a new install. A restored identity waits for its own history before it can publish, so it can't fork its own chain.
 - Integrity (formerly Proof): click **Compute checkpoint** to build a checkpoint of everyone's history, then click **Anchor now** to write it to LEZ with the `pukaar_communities` program. Any approved member can do this. It costs about 0.0007 LEZ from the member's network account. The chain features work only after the `pukaar_communities` program is deployed on LEZ v0.4.1, which is still to do. The Integrity page shows when the last anchor was recorded and what it covers, and warns when there is none, when it is older than 24 hours, or when this device cannot rebuild its root. The page does not compare the on-chain root with this device, so it never says an anchor is verified. See [Verifying an anchor yourself](security.md#verifying-an-anchor-yourself). For how checkpoints work, see [How it works](how-it-works.md#events-order-and-sync).
