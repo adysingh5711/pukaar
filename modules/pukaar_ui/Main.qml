@@ -202,7 +202,9 @@ Item {
     // toggle ("expanded" / "collapsed", "" = never pressed) wins at every width and is remembered.
     // Below 930 px the rail never grows (four 160 px columns would not fit): Expand opens the
     // full sidebar over the board for now (overlayOpen, not remembered).
-    Settings { id: prefs; category: "pukaar"; property string sidebar: ""; property bool tourDone: false }
+    // `toursDone`: the identity + community pairs whose tour was finished or skipped, comma-separated. Not the old `tourDone`
+    // bool: it was one for the whole host, so a tour skipped once hid it from every later profile and community.
+    Settings { id: prefs; category: "pukaar"; property string sidebar: ""; property string toursDone: "" }
     readonly property bool overlay: width < 930
     property bool overlayOpen: false
     onOverlayChanged: overlayOpen = false
@@ -341,8 +343,15 @@ Item {
         info = noInfo; keep("categories", []); keep("locations", []); keep("retiredLocations", []); keep("members", []); keep("pending", []); keep("revoked", [])
         page = "home"; refresh()
     }
-    // ---- Guided tour (src/tour.js, the TourOverlay below): runs on the sample community, never on real data; started only by a click ----
+    // ---- Guided tour (src/tour.js, the TourOverlay below): runs on the sample community, never on real data. It starts by itself
+    // once per identity and community (the first launch in a community, right after creating or joining one), then only by a click.
     property bool touring: false
+    property bool autoTour: true   // ui-shots turns it off, so its shots stay on the real pages
+    readonly property string tourId: inCommunity && me.key ? me.key + me.community : ""
+    readonly property bool tourDue: tourId !== "" && prefs.toursDone.indexOf(tourId) < 0
+    function tourDone() { if (tourDue) prefs.toursDone += (prefs.toursDone ? "," : "") + tourId }
+    onTourDueChanged: if (tourDue) tourAuto.restart()
+    Timer { id: tourAuto; interval: 800; onTriggered: if (root.autoTour && root.tourDue) root.startTour() }   // past the page swap
     function startTour() {
         if (!inCommunity || touring) return
         touring = true
@@ -4059,9 +4068,9 @@ Item {
                         Layout.leftMargin: homePage.padX; Layout.rightMargin: homePage.padX; Layout.bottomMargin: 56
                         spacing: 8
 
-                        Rectangle {   // the one invitation to the guided tour; "Later" ends it for good, nothing starts the tour by itself
+                        Rectangle {   // the invitation to the guided tour, while it is due here; "Later" ends it for this community
                             objectName: "tourInvite"
-                            visible: root.inCommunity && !prefs.tourDone && !root.touring
+                            visible: root.tourDue && !root.touring
                             Layout.fillWidth: true; Layout.topMargin: 20
                             implicitHeight: inviteRow.implicitHeight + 28
                             radius: Math.min(height / 2, 32); color: "transparent"; border.color: root.t.bd
@@ -4072,7 +4081,7 @@ Item {
                                 Icon { Layout.alignment: Qt.AlignVCenter; name: "info"; size: 16; color: root.t.accent }
                                 Label { Layout.fillWidth: true; Layout.alignment: Qt.AlignVCenter; wrapMode: Text.Wrap; text: "Take a one-minute tour. It uses sample data, so nothing real is touched." }
                                 HomePill { Layout.alignment: Qt.AlignVCenter; tall: 36; text: "Take the tour"; onClicked: root.startTour() }
-                                HomePill { Layout.alignment: Qt.AlignVCenter; tall: 36; kind: "text"; text: "Later"; onClicked: prefs.tourDone = true }
+                                HomePill { Layout.alignment: Qt.AlignVCenter; tall: 36; kind: "text"; text: "Later"; onClicked: root.tourDone() }
                             }
                         }
 
@@ -7269,7 +7278,7 @@ Item {
             root.page = step.page
         }
         onFinished: function (skipped) {
-            root.touring = false; prefs.tourDone = true; root.overlayOpen = false
+            root.touring = false; root.tourDone(); root.overlayOpen = false
             root.exitDemo()      // closes the issue pane, drops the sample data and goes Home
         }
     }

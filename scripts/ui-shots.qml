@@ -328,8 +328,11 @@ Window {
             out.push({ state: "admin", width: w, page: "meet", tag: "meetings" })
             out.push({ state: "admin", width: w, page: "meet", tag: "meetings-new", guests: ["steward", "resident"] })
         })
-        // A pinned "i": its tip wraps inside the window.
-        ;[800, 1400].forEach(function (w) { out.push({ state: "none", width: w, page: "first-run", firstRun: "create", tip: "places", tag: "create-tip" }) })
+        // A pinned "i" (its tip wraps inside the window), and the first launch in a community: the tour starts by itself.
+        ;[800, 1400].forEach(function (w) {
+            out.push({ state: "none", width: w, page: "first-run", firstRun: "create", tip: "places", tag: "create-tip" })
+            out.push({ state: "resident", width: w, page: "home", tour: true, tag: "tour" })
+        })
         return out
     }
     property int job: -1
@@ -342,7 +345,7 @@ Window {
         if (++job >= jobs.length) { Qt.quit(); return }
         var j = jobs[job], v = view.item
         var anchor = j.anchor || "recent"
-        if (!v || logos.state !== j.state || logos.anchor !== anchor || logos.former !== !!j.former) {
+        if (!v || j.tour || logos.state !== j.state || logos.anchor !== anchor || logos.former !== !!j.former) {
             logos.state = j.state
             logos.anchor = anchor
             logos.former = !!j.former
@@ -350,6 +353,7 @@ Window {
             view.source = "file://" + args[0]
             v = view.item
             v.now = logos.now   // its clock too: a notice's deadline shows to the minute
+            v.autoTour = !!j.tour   // off before its 800 ms timer fires: the other shots show the real pages
         }
         width = j.width
         v.closeIssue()
@@ -379,6 +383,8 @@ Window {
         id: shot; interval: 450   // past the page swap (120 ms out, 160 ms in)
         onTriggered: {
             var j = win.jobs[win.job]
+            j.waits = (j.waits || 0) + 1
+            if (j.tour && j.waits < 4) return shot.restart()   // past the tour's 800 ms start
             if (j.panels && !j.armed) {   // the rows exist now: open their panels, then wait for the layout
                 j.armed = true
                 j.panels.forEach(function (c) { win.find(view.item, c[0]).panel = c[1] })
