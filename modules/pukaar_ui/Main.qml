@@ -3884,15 +3884,24 @@ Item {
                             id: advanced
                             inner: true
                             title: "Advanced: edit the settings as JSON"
-                            onToggled: if (open) { setup.jsonFollows = true; advancedJson.text = setup.json }
-                            Help { text: "Follows the form above until you edit it here, and replaces the form while this section is open. Close it to go back to the form." }
+                            onToggled: if (open) setup.show(setup.merged(advancedJson.text))
+                            Help { text: "The form above and this text stay in step: change either one and the other follows. Keys the form does not know are kept here. If the text is not valid JSON, the form stays as it is until you fix it." }
                             FramedTextArea {
                                 id: advancedJson; name: "Community settings, JSON"; mono: true; boxHeight: 160
-                                onEdited: if (text !== setup.json) setup.jsonFollows = false   // typed here: stop overwriting it
+                                onEdited: if (!setup.syncing) jsonTimer.restart()   // typed here (not written by the form): apply it to the form soon
                             }
-                            Connections {   // live: a form change rewrites the JSON, unless it was edited by hand
+                            Label {
+                                visible: setup.jsonError !== ""
+                                Layout.fillWidth: true; wrapMode: Text.Wrap
+                                text: "This is not valid JSON yet. " + setup.jsonError
+                                font.pointSize: root.smallSize; color: root.t.danger
+                            }
+                            Timer { id: jsonTimer; interval: 250; onTriggered: setup.applyJson(advancedJson.text) }
+                            Connections {   // form -> JSON: a form change rewrites the text, keeping its extra keys; not while the text is invalid
                                 target: setup
-                                function onJsonChanged() { if (advanced.open && setup.jsonFollows) advancedJson.text = setup.json }
+                                function onJsonChanged() {
+                                    if (advanced.open && !setup.syncing && setup.jsonError === "") setup.show(setup.merged(advancedJson.text))
+                                }
                             }
                         }
                         RowLayout {
@@ -3901,12 +3910,13 @@ Item {
                             ActionButton {
                                 text: "Create community"; kind: "primary"
                                 Layout.preferredHeight: 40
-                                allowed: advanced.open ? adminName.text.trim() !== "" : setup.problem === ""
+                                allowed: advanced.open ? adminName.text.trim() !== "" && setup.jsonError === "" : setup.problem === ""
                                 onClicked: root.run("community_create", [advanced.open ? setup.withAdmin(advancedJson.text) : setup.genesisJson()], null,
                                                     "Start with fewer places, then add the rest after creating, via Places → Add a place.")
                             }
                             Help {   // what still blocks it, or what pressing it does
-                                text: !advanced.open && setup.problem !== "" ? setup.problem
+                                text: advanced.open && setup.jsonError !== "" ? "The settings text is not valid JSON yet. Fix it, or close that section, to turn this button on."
+                                    : !advanced.open && setup.problem !== "" ? setup.problem
                                     : "Nothing is sent until you press Create community. Then the community goes to the chain, and that can take a minute or two. Places can be added later too, on the Places page."
                             }
                         }
@@ -3958,12 +3968,65 @@ Item {
                                 }
                                 return ""
                             }
-                            property bool jsonFollows: true   // the JSON box tracks the form until someone types in it
+                            property bool syncing: false      // true while one side is being written from the other: the writes do not echo back
+                            property string jsonError: ""     // "" = the JSON box parses (or is closed); else the parser's message
                             readonly property string json: edits >= 0 && places.count >= 0 ? setup.genesisJson() : ""   // re-runs on any form change
                             function genesisJson() {
                                 return JSON.stringify({ Genesis: { name: communityName.text.trim(), admin_name: adminName.text.trim(), categories: withOther(categories),
                                                                    locations: setup.draft(), sla_ack_h: parseInt(ruleAck.text, 10),
                                                                sla_fix_h: parseInt(ruleFix.text, 10), max_open_per_author: parseInt(ruleMax.text, 10) } }, null, 1)
+                            }
+                            // Form -> JSON text. The form's values go over the text's own, so keys the form does not know survive;
+                            // a text that does not parse, or is not {Genesis: {...}}, is replaced by the form's own.
+                            function merged(current) {
+                                var fresh = setup.genesisJson()
+                                try {
+                                    var g = JSON.parse(current)
+                                    if (g && typeof g.Genesis === "object" && g.Genesis !== null && !Array.isArray(g.Genesis)) {
+                                        Object.assign(g.Genesis, JSON.parse(fresh).Genesis)
+                                        return JSON.stringify(g, null, 1)
+                                    }
+                                } catch (e) { }
+                                return fresh
+                            }
+                            function show(text) {
+                                setup.jsonError = ""
+                                if (text === advancedJson.text) return
+                                setup.syncing = true
+                                advancedJson.text = text
+                                setup.syncing = false
+                            }
+                            // JSON text -> form. Text that does not parse changes nothing but jsonError; a field of the wrong type is skipped.
+                            // The text itself is never rewritten here.
+                            function applyJson(text) {
+                                var g
+                                try { g = JSON.parse(text) } catch (e) { setup.jsonError = String(e.message || e).replace(/^JSON\.parse:\s*/, ""); return }
+                                setup.jsonError = ""
+                                if (!g || typeof g.Genesis !== "object" || g.Genesis === null) return
+                                g = g.Genesis
+                                var wholeNumber = function (v) { return typeof v === "number" && Number.isInteger(v) && v >= 0 && v < 1000000 }
+                                setup.syncing = true
+                                try {
+                                    if (typeof g.name === "string" && g.name !== communityName.text.trim()) communityName.text = g.name
+                                    if (typeof g.admin_name === "string" && g.admin_name !== adminName.text.trim()) adminName.text = g.admin_name
+                                    var keys = ["sla_ack_h", "sla_fix_h", "max_open_per_author"]
+                                    for (var r = 0; r < keys.length; r++)
+                                        if (wholeNumber(g[keys[r]]) && String(g[keys[r]]) !== setup.rules[r].text) setup.rules[r].text = String(g[keys[r]])
+                                    if (Array.isArray(g.categories) && g.categories.every(function (c) { return typeof c === "string" && c.trim() !== "" })) {
+                                        var cs = []   // "other" is always added after them, so it is not kept here
+                                        g.categories.forEach(function (c) { c = c.trim(); if (c.toLowerCase() !== "other" && cs.indexOf(c) < 0) cs.push(c) })
+                                        if (JSON.stringify(cs) !== JSON.stringify(setup.categories)) setup.categories = cs
+                                    }
+                                    if (Array.isArray(g.locations) && g.locations.every(function (p) { return p && typeof p.code === "string" && typeof p.label === "string" })) {
+                                        var ps = g.locations.map(function (p) { return { code: p.code, label: p.label, area: typeof p.area === "string" ? p.area : "" } })
+                                        var trimmed = ps.map(function (p) { return { code: p.code.trim(), label: p.label.trim(), area: p.area.trim() } })
+                                        if (JSON.stringify(trimmed) !== JSON.stringify(setup.draft())) {
+                                            setup.places.clear()
+                                            ps.forEach(function (p) { setup.places.append(p) })
+                                            setup.edits++
+                                        }
+                                    }
+                                } finally { setup.syncing = false }
                             }
                             // The admin's name always comes from the field, never the JSON.
                             function withAdmin(json) {
