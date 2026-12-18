@@ -1242,6 +1242,30 @@ pub fn my_pending(node: &Node, q: &Queue, now_ms: u64) -> Option<(&'static str, 
     q.declined.then_some(("declined", None))
 }
 
+/// `my_identity.name`: what the readers hold, else the name of our newest profile write that has not failed.
+/// The typed name of a new community or a join shows before the file is out and read back, and after a restart
+/// before Storage brings it again. A steward's own name does not count (O5): only the name an admin signs.
+#[must_use]
+pub fn my_name(node: &Node, q: &Queue) -> Option<String> {
+    let me = node.me();
+    if let Some(n) = node.names.get(&me) {
+        return Some(n.clone());
+    }
+    if node.role_now(&me) == Some(Rank::Steward) {
+        return None;
+    }
+    q.entries
+        .iter()
+        .rev()
+        .filter(|e| e.community == node.store.community && e.state != St::Rejected)
+        .find_map(|e| match &e.intent {
+            Intent::Publish { name, .. } => Some(name.trim()),
+            _ => None,
+        })
+        .filter(|n| !n.is_empty())
+        .map(str::to_owned)
+}
+
 /// Tell the chain cache about the accounts that the queue knows, so it reads them again after a restart.
 pub fn remember_known(node: &Node, q: &Queue) {
     let Some(c) = &node.chain else { return };

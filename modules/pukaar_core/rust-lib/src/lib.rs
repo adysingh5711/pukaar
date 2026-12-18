@@ -1303,6 +1303,7 @@ impl PukaarCoreModule for Pukaar {
         flush();
         let mut v = read_with_queue(|n, q| {
             let mut v: serde_json::Value = serde_json::from_str(&n.identity_json()).ok()?;
+            v["name"] = ops::my_name(n, q).into();
             // A join request of ours is out ("requested", or "expired" after its day), or an admin turned it
             // down ("declined"). The user can send it again in the last two cases.
             if v["role"].is_null() {

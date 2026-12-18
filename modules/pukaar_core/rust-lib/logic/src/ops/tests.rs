@@ -2128,3 +2128,23 @@ fn a_picked_cover_goes_with_the_job_stays_on_edits_and_gives_way_to_the_github_c
     );
     std::fs::remove_file(&path).unwrap();
 }
+
+#[test]
+fn the_name_typed_at_creation_is_ours_before_the_profile_is_read_back() {
+    let w = World::new();
+    let g = writes::genesis(r#"{"Genesis":{"name":"Dhun","admin_name":" Asha ","categories":["water"],"locations":[{"code":"W-01","label":"Tap","group":"Water"}],"sla_ack_h":24,"sla_fix_h":72,"max_open_per_author":5}}"#).unwrap();
+    let ns = new_community(&key(1), &g).unwrap();
+    let n = Node::join(key(1), ns.community_id);
+    let id = create_community(&n, &mut locked(&w), ns, &g.admin_name, NOW);
+    assert_eq!(n.names.get(&pk(1)), None, "nothing read back yet");
+    assert_eq!(my_name(&n, &locked(&w)).as_deref(), Some("Asha"));
+    // A name read back wins; a profile write that failed for good gives no name.
+    let mut n = n;
+    n.names.insert(pk(1), "Asha R".into());
+    assert_eq!(my_name(&n, &locked(&w)).as_deref(), Some("Asha R"));
+    n.names.clear();
+    for e in locked(&w).entries.iter_mut().filter(|e| e.id != id) {
+        e.state = St::Rejected;
+    }
+    assert_eq!(my_name(&n, &locked(&w)), None);
+}
