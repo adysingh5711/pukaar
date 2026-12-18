@@ -26,15 +26,15 @@ function build(real) {
     function member(w) { return { key: K[w], fingerprint: K[w].substr(0, 6), name: N[w], super_admin: supers.indexOf(w) >= 0, demotions: [] } }
     function inCommunity(w) { return w !== "me" || !!real.role }
 
-    function loc(code, label, group, extra) {
-        return Object.assign({ code: code, label: label, group: group, state: "active", retired: false, retired_reason: "",
+    function loc(code, label, area, extra) {
+        return Object.assign({ code: code, label: label, area: area, state: "active", retired: false, retired_reason: "",
             removal_reason: "", removes_at: 0, renamed_from: null, ever_used: true, open_issues: 0 }, extra || {})
     }
-    var locations = [loc("W1", "Hand pump by the temple", "Water points", { open_issues: 2 }),
-        loc("W2", "Tank by the school", "Water points"),
-        loc("B1", "Bin at the market gate", "Bins", { open_issues: 1 }),
-        loc("P1", "Drain in lane 4", "Paths", { open_issues: 1 })]
-    var retiredP2 = loc("P2", "Lane behind the clinic", "Paths", { retired: true, retired_reason: "Lane closed for construction" })
+    var locations = [loc("W1", "Hand pump by the temple", "Temple square", { open_issues: 2 }),
+        loc("W2", "Tank by the school", "School lane"),
+        loc("B1", "Bin at the market gate", "Market", { open_issues: 1 }),
+        loc("P1", "Drain in lane 4", "", { open_issues: 1 })]
+    var retiredP2 = loc("P2", "Lane behind the clinic", "School lane", { retired: true, retired_reason: "Lane closed for construction" })
     function labelOf(code) { var l = locations.concat([retiredP2]).filter(function (x) { return x.code === code })[0]; return l ? l.label : null }
 
     function progress(by, ts, note, next, eta) {
@@ -86,7 +86,7 @@ function build(real) {
     function memberOut(w) { return Object.assign(member(w), { role: R[w] }) }
     var revoked = [Object.assign(member("gone"), { by: K.admin, by_name: N.admin, ts: h(30), reason: "Left the camp." })]
     var info = {
-        community: COMMUNITY, name: "Dhun Camp (sample)", categories: ["Water", "Garbage", "Drainage", "Streetlight"],
+        community: COMMUNITY, name: "Dhun Camp (sample)", categories: ["Water", "Garbage", "Drainage", "Streetlight", "other"],
         locations: locations, retired_locations: [retiredP2], removed_locations: [],
         place_log: ["W1", "W2", "B1", "P1", "P2"].map(function (c, n) {
             return { ts: h(1400 + n), by: K.admin, by_name: N.admin, code: c, label: labelOf(c), kind: "added", reason: "" }

@@ -27,13 +27,15 @@ Item {
     property var members: []
     property var pending: []
     property var revoked: []             // members whose role the admin removed (community_info revoked), newest first
-    property var groupNames: []             // place groups in first-seen order; written only when they change
+    property var areaNames: []              // place areas in first-seen order; written only when they change
     property var issues: []
     property var selected: null          // issue_timeline() result
     property var checkpoint: null        // checkpoint_now() result
     property string message: ""
     property bool onlyMine: false
     property string historyPlace: ""     // History's place filter: a place code, "" = every place
+    property string boardType: ""        // the Issue Tracker's Type filter: a type of problem, "" = every type
+    property string boardArea: ""        // the Issue Tracker's Area filter: an area, "" = every area
     property string notice: ""           // an info banner after an action: where a reopened issue went
     // ---- Notifications: every banner worth keeping lands here, newest first, until the app closes ----
     property var inbox: []               // [{ms, text, tone}], at most 50
@@ -196,7 +198,7 @@ Item {
         { label: "Meetings", icon: "bell", page: "meet", count: meetAsks, about: "Find a time to meet one member, or up to eight." },
         { label: "Showcase", icon: "showcase", page: "showcase", about: "Projects that members built, with their demo, code and slides." },
         { label: "Places", icon: "pin", page: "places",
-          about: "The " + plural(locations.length, "place") + " in this community, in " + plural(groupsOf(locations).length, "group") + "." }
+          about: "The " + plural(locations.length, "place") + " in this community" + (areasOf(locations).length > 0 ? ", in " + plural(areasOf(locations).length, "area") : "") + "." }
     ].filter(function (e) { return approved || ["report", "meet", "messages"].indexOf(e.page) < 0 })
     // The sidebar is expanded (a 220 px panel) from 1100 px of window, a 56 px icon rail below; the user's
     // toggle ("expanded" / "collapsed", "" = never pressed) wins at every width and is remembered.
@@ -319,6 +321,8 @@ Item {
     function stageStyle(status) {
         return t[stageGroup[status]] || { fg: t.danger, bg: t.dangerBg, bd: t.dangerBd, edge: t.danger }
     }
+    // A quiet tag (the type of problem on a card and in the pane): the muted text on the control fill.
+    readonly property var tagStyle: ({ fg: t.muted, bg: t.hover, bd: t.bd })
     // Statuses a steward can still act on (acknowledge / update / claim / won't-fix).
     function isActionable(status) { return ["Open", "Acknowledged", "InProgress"].indexOf(status) >= 0 }
     function isTerminal(status) { return ["ConfirmedResolved", "ClosedWontfix", "Duplicate"].indexOf(status) >= 0 }
@@ -404,12 +408,14 @@ Item {
     function keep(name, value) { if (JSON.stringify(value) !== JSON.stringify(root[name])) root[name] = value }
     function setInfo(i) {
         info = i
-        keep("categories", i.categories); keep("locations", i.locations || [])
+        // a place's area is always a string ("" = none); an older core sent it as `group`
+        function area(l) { return Object.assign({}, l, { area: l.area || l.group || "" }) }
+        keep("categories", i.categories); keep("locations", (i.locations || []).map(area))
         keep("retiredLocations", (i.retired_locations || []).map(function (l) {
-            return Object.assign({}, l, { state: "retired", open_issues: 0, ever_used: true })
+            return Object.assign(area(l), { state: "retired", open_issues: 0, ever_used: true })
         }))
         keep("members", i.members); keep("pending", i.pending); keep("revoked", i.revoked || [])
-        keep("groupNames", groupsOf(allPlaces))
+        keep("areaNames", areasOf(allPlaces))
     }
     // Opening a card moves the cursor to the note, so a steward can type straight away.
     function openIssue(id) {
@@ -491,12 +497,17 @@ Item {
     function onBoard(i) { return !isTerminal(i.status) || Date.now() / 1000 - closedAt(i) < windowDays(i.status) * 86400 }
     function newestClosedFirst(a, b) { return closedAt(b) - closedAt(a) }
     function mineOk(i) { return !onlyMine || i.reporter === me.key }
+    // The Issue Tracker's filters: mine, type and area. A report on "Other" has no area, so a chosen area hides it.
+    function boardOk(i) { return mineOk(i) && (boardType === "" || i.category === boardType) && (boardArea === "" || areaOfCode(i.location) === boardArea) }
+    readonly property bool boardFiltered: onlyMine || boardType !== "" || boardArea !== ""
+    function clearBoardFilters() { onlyMine = false; boardType = ""; boardArea = "" }
     // A column's issues: `board` true = what the window keeps, false = the older ones (History only).
     function inColumn(statuses, board) {
-        var l = issues.filter(function (i) { return statuses.indexOf(i.status) >= 0 && mineOk(i) && onBoard(i) === board })
+        var l = issues.filter(function (i) { return statuses.indexOf(i.status) >= 0 && boardOk(i) && onBoard(i) === board })
         return isTerminal(statuses[0]) ? l.sort(newestClosedFirst) : l
     }
-    readonly property int boardCount: issues.filter(mineOk).length
+    readonly property int boardCount: issues.filter(mineOk).length           // what "Only my reports" leaves: 0 = nothing reported yet
+    readonly property int boardShown: issues.filter(boardOk).length          // what every filter leaves
     // Clipboard via a hidden TextEdit (QML has no direct clipboard API); the sidebar Copy and FramedTextArea share it.
     TextEdit { id: clip; visible: false }
     function copyText(t) { clip.text = t; clip.selectAll(); clip.copy() }
@@ -627,6 +638,8 @@ Item {
         return i.landmark ? p + " (" + i.landmark + ")" : p
     }
     function placeCode(i) { return i.location === "other" ? "Other" : i.location }
+    // The area of the report's place ("" for "Other" and for a place with no area), retired places included.
+    function placeArea(i) { return i.location === "other" ? "" : areaOfCode(i.location) }
     // place() without its code, which the card sets apart; "Other" shows its landmark bare.
     function placeName(i) { return i.location === "other" ? (i.landmark || "") : place(i).substr(i.location.length + 1) }
     function plural(n, word) { return n + " " + word + (n === 1 ? "" : "s") }
@@ -806,24 +819,28 @@ Item {
             return o.id !== id && !isTerminal(o.status)
         }).map(function (o) { return { id: o.id, label: place(o) + " · " + String(o.text).substr(0, 40) } })
     }
-    function groupsOf(ls) {
+    // The areas the places sit in, in first-seen order. A place with no area adds none.
+    function areasOf(ls) {
         var g = []
-        ls.forEach(function (l) { if (g.indexOf(l.group) < 0) g.push(l.group) })
+        ls.forEach(function (l) { if (l.area && g.indexOf(l.area) < 0) g.push(l.area) })
         return g
     }
-    // THE place filter, shared by the Report picker and the Members list: keeps the places that
-    // match `query` (code, name or group), `group` ("" = any) and the retired switch, ordered so
-    // every group is one run of rows (views print one header per run).
+    // The area of a place by its code ("" for no area, for "other", and for a code we do not know).
+    function areaOfCode(code) { var l = placeByCode(code); return l && l.area ? l.area : "" }
+    // THE place filter, shared by the Report picker and the Places page: keeps the places that
+    // match `query` (code, name or area), `area` ("" = any) and the retired switch, ordered so
+    // every area is one run of rows (views print one header per run), the places with no area last.
     readonly property var allPlaces: locations.concat(retiredLocations)   // active first, then the hidden ones
     function placeByCode(code) { return allPlaces.filter(function (x) { return x.code === code })[0] }
-    function placesView(query, group, withRetired) {
+    function placesView(query, area, withRetired) {
         var q = query.trim().toLowerCase()
         var shown = (withRetired ? allPlaces : locations).filter(function (l) {
-            return (group === "" || l.group === group)
-                && (q === "" || (l.code + " " + l.label + " " + l.group).toLowerCase().indexOf(q) >= 0)
+            return (area === "" || l.area === area)
+                && (q === "" || (l.code + " " + l.label + " " + (l.area || "")).toLowerCase().indexOf(q) >= 0)
         })
         var out = []
-        groupNames.forEach(function (g) { shown.forEach(function (l) { if (l.group === g) out.push(l) }) })
+        // `areaTitle` is the header a list prints: a section needs a non-empty name
+        areaNames.concat([""]).forEach(function (g) { shown.forEach(function (l) { if ((l.area || "") === g) out.push(Object.assign({ areaTitle: g || "No area" }, l)) }) })
         return out
     }
     function placeLabel(code) {
@@ -842,6 +859,7 @@ Item {
     }
     readonly property var icons: ({
         home: "M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+        lock: "M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zM7 11V7a5 5 0 0 1 10 0v4",
         board:"M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2zM8 7v7M12 7v4M16 7v9",
         report: "M11 6a13 13 0 0 0 8.4-2.8A1 1 0 0 1 21 4v12a1 1 0 0 1-1.6.8A13 13 0 0 0 11 14H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM6 14a12 12 0 0 0 2.4 7.2 2 2 0 0 0 3.2-2.4A8 8 0 0 1 10 14M8 6v8",
         mega: "M11 6a13 13 0 0 0 8.4-2.8A1 1 0 0 1 21 4v12a1 1 0 0 1-1.6.8A13 13 0 0 0 11 14H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM6 14a12 12 0 0 0 2.4 7.2 2 2 0 0 0 3.2-2.4A8 8 0 0 1 10 14M8 6v8",
@@ -1516,11 +1534,12 @@ Item {
         Keys.onReturnPressed: clicked()
         Keys.onEnterPressed: clicked()
         background: Item {
-            Rectangle {
-                anchors.fill: parent; radius: root.radii.box; color: row.hovered ? root.t.hoverSoft : "transparent"
-                border.width: row.visualFocus ? 2 : 0; border.color: root.t.focus
-                Behavior on color { EasedColor {} }
+            Rectangle {   // the hover fill fades by opacity, never by colour: a ColorAnimation to "transparent" dips through black, a grey smear on the light page
+                anchors.fill: parent; radius: root.radii.box; color: root.t.hoverSoft
+                opacity: row.hovered ? 1 : 0
+                Behavior on opacity { Eased { duration: root.motion.fast } }
             }
+            Rectangle { anchors.fill: parent; radius: root.radii.box; color: "transparent"; border.width: row.visualFocus ? 2 : 0; border.color: root.t.focus }
             Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: 1; color: root.t.bd }
         }
         contentItem: RowLayout {
@@ -1639,7 +1658,8 @@ Item {
                     id: placeLine
                     width: parent.width; wrapMode: Text.Wrap; textFormat: Text.RichText; color: root.t.muted
                     font.pointSize: root.sizes.cap; font.weight: Font.Medium
-                    text: card.linked ? "<div style='text-indent:" + (codeLink.width + 6) + "px'>" + root.esc(root.placeName(card.issue)) + "</div>"
+                    readonly property string area: root.placeArea(card.issue) !== "" ? " \u00b7 " + root.esc(root.placeArea(card.issue)) : ""
+                    text: card.linked ? "<div style='text-indent:" + (codeLink.width + 6) + "px'>" + root.esc(root.placeName(card.issue)) + area + "</div>"
                                       : root.mono(root.placeCode(card.issue)) + " " + root.esc(root.placeName(card.issue))
                 }
                 PlaceLink {
@@ -1661,6 +1681,7 @@ Item {
                     label: "Needs your confirmation"; icon: "bell"
                     stage: ({ fg: root.t.onPrimary, bg: root.t.primary, bd: root.t.primary })
                 }
+                StatusChip { visible: !!card.issue.category; maxWidth: parent.width; label: card.issue.category || ""; stage: root.tagStyle }   // the type of problem
             }
             Label { width: parent.width; wrapMode: Text.Wrap; font.pointSize: root.sizes.cap; color: root.t.muted; text: card.hintText }
             Repeater {
@@ -1758,6 +1779,7 @@ Item {
             HistCell {
                 col: 1; ink: row.ink; format: Text.RichText
                 text: root.mono(root.placeCode(row.issue)) + " " + root.esc(root.placeName(row.issue))
+                    + (root.placeArea(row.issue) !== "" ? " <font color='" + root.t.muted + "'>\u00b7 " + root.esc(root.placeArea(row.issue)) + "</font>" : "")
             }
             HistCell {
                 col: 2; text: row.issue.text; ink: row.ink
@@ -2346,12 +2368,55 @@ Item {
         }
     }
 
+    // A "pick one or all" combo over a list of words (the Type and Area filters of the Issue Tracker and History).
+    // `value` is what the caller holds ("" = all); picking emits picked(value). A Binding, so Clear filters moves it.
+    component ChoiceFilter: FormRow {
+        id: cf
+        property string allText
+        property var values: []
+        property string value
+        property string accessibleName
+        signal picked(string value)
+        compact: true; Layout.fillWidth: false
+        FramedCombo {
+            Layout.preferredWidth: 170
+            Accessible.name: cf.accessibleName
+            model: [cf.allText].concat(cf.values)
+            Binding on currentIndex { value: cf.values.indexOf(cf.value) + 1 }
+            onActivated: cf.picked(currentIndex > 0 ? currentText : "")
+        }
+    }
     // "Only my reports": one switch shared by the Board and History. A Binding, not a plain binding:
     // a click writes `checked`, and the other page's box must still follow.
     component MineCheck: FramedCheck {
         text: "Only my reports"; visible: root.approved
         Binding on checked { value: root.onlyMine }
         onToggled: root.onlyMine = checked
+    }
+
+    // One choice of a "pick one" group, drawn as a pill (the Report page's kind of problem): `on` is the pick,
+    // the caller sets it from its own state and a click only emits clicked(). Tab reaches it, Space or Return picks.
+    component TypeChip: AbstractButton {
+        id: tc
+        property bool on: false
+        implicitWidth: tcText.implicitWidth + 28; implicitHeight: 36
+        hoverEnabled: true
+        focusPolicy: Qt.StrongFocus
+        Accessible.role: Accessible.RadioButton; Accessible.name: text; Accessible.checkable: true; Accessible.checked: on
+        Keys.onReturnPressed: clicked()
+        Keys.onEnterPressed: clicked()
+        background: Frame {
+            ring: tc.visualFocus
+            fill: tc.on ? root.t.accentBg : tc.hovered ? root.t.hover : root.t.card
+            edge: tc.on ? root.t.accent : root.t.ctlBd
+            radius: root.radii.chip
+        }
+        contentItem: Label {
+            id: tcText
+            text: tc.text; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+            font.weight: tc.on ? Font.DemiBold : Font.Medium
+            color: tc.on ? root.t.accent : root.t.fg
+        }
     }
 
     // A section title inside a page (16 px).
@@ -2966,16 +3031,19 @@ Item {
     // With an `aside` (History's counts) the title is darker and full size, the aside muted after it.
     component SectionHeader: Rectangle {
         required property string section
+        property string label: section       // what the header says
         property string aside
+        property bool off: false             // no header at all (a place list where no place has an area)
         readonly property int pad: ListView.view.pad
         width: ListView.view.width
-        height: title.implicitHeight + (aside ? 18 : 20)   // a plain group title is Harbor's .pgrp: 12 px, muted, no band
+        visible: !off
+        height: off ? 0 : title.implicitHeight + (aside ? 18 : 20)   // a plain group title is Harbor's .pgrp: 12 px, muted, no band
         color: aside ? root.t.well : "transparent"
         Label {
             id: title
             x: parent.pad; width: parent.width - 2 * parent.pad; anchors.verticalCenter: parent.verticalCenter
             wrapMode: Text.Wrap; textFormat: Text.StyledText
-            text: "<b>" + root.esc(parent.section) + "</b>" + (parent.aside ? "&nbsp;&nbsp; <font color='" + root.t.muted + "'>" + root.esc(parent.aside) + "</font>" : "")
+            text: "<b>" + root.esc(parent.label) + "</b>" + (parent.aside ? "&nbsp;&nbsp; <font color='" + root.t.muted + "'>" + root.esc(parent.aside) + "</font>" : "")
             font.pointSize: parent.aside ? root.baseSize : root.sizes.cap; color: parent.aside ? root.t.fg : root.t.muted
         }
         Rectangle { visible: parent.aside !== ""; anchors.bottom: parent.bottom; width: parent.width; height: 1; color: root.t.bd }
@@ -3019,43 +3087,47 @@ Item {
         }
     }
 
-    // Filters (search, group, retired) + a count + a framed list of the matching places, grouped
-    // under headers. The caller draws the rows (`rowDelegate`, may be given `listHeader` above them).
+    // Filters (search, area, retired) + a count + a framed list of the matching places, sorted
+    // under area headers (no area: a last "No area" header; no place has an area: no combo, no headers). The caller draws the rows (`rowDelegate`, may be given `listHeader` above them).
     // `bare` drops the frame and indents the filters: for a list that fills a box edge to edge.
     component PlaceBrowser: ColumnLayout {
         id: pb
         property int maxHeight: 260
         property bool bare: false
+        property bool retiredSwitch: true      // false: the "Show retired places" switch is hidden (the Report picker, for members)
+        readonly property bool hasAreas: root.areaNames.length > 0
         property Component rowDelegate
         property Component listHeader
         // Report picker only: the retired place the user just tried to pick (null = none). While
         // set, a notice under the list explains it and offers to report it as "Other".
         property var retiredPlace: null
         signal reportOther()
-        readonly property var places: root.placesView(search.text, groupFilter.currentIndex > 0 ? groupFilter.currentText : "", showRetired.checked)
+        readonly property var places: root.placesView(search.text, areaFilter.currentIndex > 0 && pb.hasAreas ? areaFilter.currentText : "", showRetired.checked)
         readonly property int total: root.placesView("", "", showRetired.checked).length
         readonly property int pad: bare ? 16 : 0
         Layout.fillWidth: true
         spacing: 6
-        RowLayout {
+        GridLayout {   // one row of filters in a full-width table; the search on its own row in a narrow picker
             Layout.fillWidth: true
             Layout.margins: pb.pad; Layout.topMargin: pb.bare ? 12 : 0; Layout.bottomMargin: pb.bare ? 6 : 0
-            spacing: 12
+            columns: pb.bare ? 3 : 2; columnSpacing: 12; rowSpacing: 8
             FormRow {
+                Layout.columnSpan: pb.bare ? 1 : 2
                 label: "Search"; compact: true
-                FramedField { id: search; Layout.fillWidth: true; placeholderText: "code, name or group"; Accessible.name: "Search places" }
+                FramedField { id: search; Layout.fillWidth: true; placeholderText: "code, name or area"; Accessible.name: "Search places" }
             }
             FormRow {
-                label: "Group"; compact: true
+                visible: pb.hasAreas
+                label: "Area"; compact: true
                 Layout.fillWidth: false
                 FramedCombo {
-                    id: groupFilter
+                    id: areaFilter
                     Layout.preferredWidth: 200
-                    Accessible.name: "Filter by group"
-                    model: ["All groups"].concat(root.groupNames)
+                    Accessible.name: "Filter by area"
+                    model: ["All areas"].concat(root.areaNames)
                 }
             }
-            FramedCheck { id: showRetired; objectName: "showRetired"; checked: pb.bare; text: "Show retired places"; Layout.alignment: Qt.AlignBottom }
+            FramedCheck { id: showRetired; objectName: "showRetired"; visible: pb.retiredSwitch; checked: pb.bare; text: "Show retired places"; Layout.alignment: Qt.AlignBottom }
         }
         Rectangle { visible: pb.bare; Layout.fillWidth: true; implicitHeight: 1; color: root.t.bd }
         Label {
@@ -3063,7 +3135,7 @@ Item {
             font.pointSize: root.smallSize
             color: root.t.muted
             text: pb.total === 0 ? "No places yet. They show here when the community data arrives."
-                : pb.places.length === 0 ? "No places match. Clear the search or pick another group."
+                : pb.places.length === 0 ? "No places match. Clear the search or pick another area."
                                          : pb.places.length + " of " + pb.total + " places"
         }
         Frame {
@@ -3081,8 +3153,8 @@ Item {
                 cacheBuffer: 100000      // keep every row alive: text typed into a row survives scrolling
                 model: pb.places
                 delegate: pb.rowDelegate
-                section.property: pb.bare ? "" : "group"   // a table has a Group column instead
-                section.delegate: SectionHeader {}
+                section.property: pb.bare ? "" : "areaTitle"   // a table has an Area column instead
+                section.delegate: SectionHeader { off: !pb.hasAreas }
                 header: Loader { width: list.width; sourceComponent: pb.listHeader }
                 ScrollBar.vertical: ScrollBar {}
             }
@@ -3671,8 +3743,8 @@ Item {
                             }
                         }
                         FormRow {
-                            label: "Categories"; sub: "(what people can report)"
-                            tip: "The kinds of problem people can report. For example: water, waste, power or safety."
+                            label: "Types of problem"; sub: "(what people can report)"
+                            tip: "The kinds of problem people can report. Keep them about what is wrong, not where it is: the place says where."
                             Flow {
                                 Layout.fillWidth: true
                                 spacing: 8
@@ -3691,7 +3763,7 @@ Item {
                                             Button {   // a 30 px circle, 3 px from the pill's edge on the right, top and bottom
                                                 Layout.alignment: Qt.AlignVCenter
                                                 implicitWidth: 30; implicitHeight: 30; padding: 0
-                                                Accessible.name: "Remove category " + cat.modelData
+                                                Accessible.name: "Remove type " + cat.modelData
                                                 onClicked: setup.categories = setup.categories.filter(function (c, i) { return i !== cat.index })
                                                 background: Rectangle {
                                                     radius: width / 2
@@ -3703,11 +3775,23 @@ Item {
                                         }
                                     }
                                 }
+                                Rectangle {   // the fallback type: always there, never removed
+                                    implicitWidth: otherRow.implicitWidth + 28; implicitHeight: 36
+                                    radius: height / 2; color: "transparent"; border.color: root.t.bd
+                                    Accessible.role: Accessible.StaticText; Accessible.name: "other, always there"
+                                    RowLayout {
+                                        id: otherRow
+                                        anchors.centerIn: parent; spacing: 6
+                                        Icon { name: "lock"; size: 14; color: root.t.muted }
+                                        Label { text: "other"; color: root.t.muted }
+                                    }
+                                }
                             }
+                            Help { text: "Other is always there, for problems that fit no type." }
                         }
                         LabelledField {
                             id: newCategory
-                            label: "Add a category"; compact: true
+                            label: "Add a type"; compact: true
                             placeholder: "e.g. electricity"
                             buttonText: "Add"
                             buttonEnabled: setup.canAddCategory
@@ -3715,7 +3799,7 @@ Item {
                         }
                         FormRow {
                             label: "Places (" + setup.places.count + ")"
-                            tip: "The real spots in the community where a problem can happen. Each place has a group, a short code that people can say aloud, and a name. For example: group \u201cWater points\u201d, code W-01, name \u201cTap, dining hall\u201d. A code cannot change later."
+                            tip: "The real spots in the community where a problem can happen. Each place has a short code that people can say aloud, a name, and an optional area. For example: code W-01, name \u201cTap\u201d, area \u201cDining hall\u201d. A code cannot change later."
                             Help { text: "One row for each spot. Tap the i for what each column means." }
                             Frame {   // the table: column titles, then the draft rows or an empty note
                                 Layout.fillWidth: true
@@ -3732,14 +3816,14 @@ Item {
                                         RowLayout {   // the placeholders vanish once a row is filled, so the titles stay
                                             anchors { fill: parent; leftMargin: 18; rightMargin: 8 }
                                             spacing: 6
+                                            Label { Layout.preferredWidth: 90; text: "Code"; font.pointSize: root.smallSize; font.weight: Font.DemiBold; color: root.t.muted }
+                                            Label { Layout.fillWidth: true; Layout.preferredWidth: 100; text: "Name"; font.pointSize: root.smallSize; font.weight: Font.DemiBold; color: root.t.muted }
                                             RowLayout {
-                                                Layout.preferredWidth: 170; Layout.fillWidth: false; spacing: 2
-                                                Label { text: "Group"; font.pointSize: root.smallSize; font.weight: Font.DemiBold; color: root.t.muted }
-                                                InfoTip { what: "groups"; tip: "A heading that collects related places in the list people pick from. For example: the group \u201cWater points\u201d holds W-01 and W-02." }
+                                                Layout.fillWidth: true; Layout.preferredWidth: 100; spacing: 2
+                                                Label { text: "Area (optional)"; font.pointSize: root.smallSize; font.weight: Font.DemiBold; color: root.t.muted }
+                                                InfoTip { what: "areas"; tip: "Optional. Where the place is, such as a building or a row of tents. People see places under their area. For example: the area \u201cDining hall\u201d holds W-01 and K-01." }
                                                 Item { Layout.fillWidth: true }
                                             }
-                                            Label { Layout.preferredWidth: 90; text: "Code"; font.pointSize: root.smallSize; font.weight: Font.DemiBold; color: root.t.muted }
-                                            Label { Layout.fillWidth: true; text: "Name"; font.pointSize: root.smallSize; font.weight: Font.DemiBold; color: root.t.muted }
                                             Item { implicitWidth: 36 }
                                         }
                                     }
@@ -3755,15 +3839,15 @@ Item {
                                         delegate: RowLayout {
                                             id: draftRow
                                             required property int index
-                                            required property string group
                                             required property string code
                                             required property string label
+                                            required property string area
                                             Layout.fillWidth: true; Layout.margins: 8; Layout.bottomMargin: 0
                                             spacing: 6
                                             // Writes straight into the ListModel, so other rows keep their typed text.
-                                            FramedField { Layout.preferredWidth: 170; maximumLength: 500; text: draftRow.group; placeholderText: "e.g. Water points"; Accessible.name: "Place " + (draftRow.index + 1) + " group"; onTextEdited: setup.edit(draftRow.index, "group", text) }
                                             FramedField { Layout.preferredWidth: 90; maximumLength: 500; text: draftRow.code; placeholderText: "e.g. W-01"; Accessible.name: "Place " + (draftRow.index + 1) + " code"; onTextEdited: setup.edit(draftRow.index, "code", text) }
-                                            FramedField { Layout.fillWidth: true; maximumLength: 500; text: draftRow.label; placeholderText: "e.g. Tap, dining hall"; Accessible.name: "Place " + (draftRow.index + 1) + " name"; onTextEdited: setup.edit(draftRow.index, "label", text) }
+                                            FramedField { Layout.fillWidth: true; Layout.preferredWidth: 100; maximumLength: 500; text: draftRow.label; placeholderText: "e.g. Tap"; Accessible.name: "Place " + (draftRow.index + 1) + " name"; onTextEdited: setup.edit(draftRow.index, "label", text) }
+                                            FramedField { Layout.fillWidth: true; Layout.preferredWidth: 100; maximumLength: 500; text: draftRow.area; placeholderText: "e.g. Dining hall (optional)"; Accessible.name: "Place " + (draftRow.index + 1) + " area"; onTextEdited: setup.edit(draftRow.index, "area", text) }
                                             FramedButton { iconName: "x"; Accessible.name: "Remove place " + (draftRow.index + 1); onClicked: setup.places.remove(draftRow.index) }
                                         }
                                     }
@@ -3773,7 +3857,7 @@ Item {
                             Flow {
                                 Layout.fillWidth: true
                                 spacing: 8
-                                FramedButton { iconName: "plus"; text: "Add a place"; onClicked: setup.places.append({ group: "", code: "", label: "" }) }
+                                FramedButton { iconName: "plus"; text: "Add a place"; onClicked: setup.places.append({ code: "", label: "", area: "" }) }
                                 FramedButton { text: "Start from the Dhun sample"; onClicked: setup.fillSample() }
                                 FramedButton { enabled: setup.places.count > 0; text: "Clear places"; onClicked: setup.places.clear() }
                             }
@@ -3819,25 +3903,26 @@ Item {
                         // only say what's missing before anyone presses the button.
                         QtObject {
                             id: setup
-                            property var categories: ["water", "waste", "power", "access", "rooms", "kitchen", "safety"]
+                            property var categories: ["water", "power", "waste", "damage", "cleaning", "safety", "pests"]   // "other" is always added after them (withOther)
                             property ListModel places: ListModel {}
                             readonly property var rules: [ruleAck, ruleFix, ruleMax]
                         property int edits: 0          // bumped on every change: ListModel.get() alone is not watched
                             function edit(i, role, text) { places.setProperty(i, role, text); edits++ }
-                            readonly property bool canAddCategory: newCategory.text.trim() !== "" && categories.indexOf(newCategory.text.trim()) < 0
+                            readonly property bool canAddCategory: newCategory.text.trim() !== "" && categories.indexOf(newCategory.text.trim()) < 0 && newCategory.text.trim().toLowerCase() !== "other"
+                            function withOther(cs) { return cs.some(function (c) { return String(c).toLowerCase() === "other" }) ? cs : cs.concat(["other"]) }
                             function fillSample() {
-                                var sample = [["Water points", "W-01", "Tap, dining hall"], ["Water points", "W-02", "Tap, tent row A"],
-                                              ["Bins", "B-01", "Bin, main path"], ["Paths", "P-01", "Gate to the farm path"],
-                                              ["Rooms and tents", "R-01", "Tent 1"]]
+                                var sample = [["W-01", "Tap", "Dining hall"], ["K-01", "Stove", "Dining hall"],
+                                              ["W-02", "Tap", "Tent row A"], ["R-01", "Tent 1", "Tent row A"],
+                                              ["B-01", "Bin", "Main path"], ["P-01", "Gate to the farm path", "Main path"]]
                                 places.clear()
-                                sample.forEach(function (p) { places.append({ group: p[0], code: p[1], label: p[2] }) })
+                                sample.forEach(function (p) { places.append({ code: p[0], label: p[1], area: p[2] }) })
                                 edits++
                             }
                             function draft() {
                                 var out = []
                                 for (var i = 0; i < places.count; i++) {
                                     var p = places.get(i)
-                                    out.push({ code: p.code.trim(), label: p.label.trim(), group: p.group.trim() })
+                                    out.push({ code: p.code.trim(), label: p.label.trim(), area: p.area.trim() })
                                 }
                                 return out
                             }
@@ -3845,7 +3930,7 @@ Item {
                             readonly property string problem: {
                                 if (communityName.text.trim() === "") return "Give the community a name."
                                 if (adminName.text.trim() === "") return "Give your name: staff are always named."
-                                if (categories.length === 0) return "Add at least one category."
+                                if (categories.length === 0) return "Add at least one type."
                             for (var r = 0; r < rules.length; r++)
                                 if (!/^[1-9][0-9]*$/.test(rules[r].text)) return "Service rules: " + rules[r].label.toLowerCase() + " needs a whole number, 1 or more."
                                 var seen = {}
@@ -3857,7 +3942,7 @@ Item {
                                     if (p.code === "") return n + " needs a code."
                                     if (p.code.toLowerCase() === "other") return n + ": the code \u201cother\u201d is reserved for places not on the list."
                                     if (seen[p.code]) return n + ": code " + p.code + " is already used by place " + seen[p.code] + "."
-                                    if (p.label === "" || p.group === "") return n + " (" + p.code + ") needs a group and a name."
+                                    if (p.label === "") return n + " (" + p.code + ") needs a name."
                                     seen[p.code] = i + 1
                                 }
                                 return ""
@@ -3865,13 +3950,13 @@ Item {
                             property bool jsonFollows: true   // the JSON box tracks the form until someone types in it
                             readonly property string json: edits >= 0 && places.count >= 0 ? setup.genesisJson() : ""   // re-runs on any form change
                             function genesisJson() {
-                                return JSON.stringify({ Genesis: { name: communityName.text.trim(), admin_name: adminName.text.trim(), categories: categories,
+                                return JSON.stringify({ Genesis: { name: communityName.text.trim(), admin_name: adminName.text.trim(), categories: withOther(categories),
                                                                    locations: setup.draft(), sla_ack_h: parseInt(ruleAck.text, 10),
                                                                sla_fix_h: parseInt(ruleFix.text, 10), max_open_per_author: parseInt(ruleMax.text, 10) } }, null, 1)
                             }
                             // The admin's name always comes from the field, never the JSON.
                             function withAdmin(json) {
-                                try { var g = JSON.parse(json); g.Genesis.admin_name = adminName.text.trim(); return JSON.stringify(g) }
+                                try { var g = JSON.parse(json); g.Genesis.admin_name = adminName.text.trim(); g.Genesis.categories = withOther(g.Genesis.categories || []); return JSON.stringify(g) }
                                 catch (e) { return json }      // the core reports the parse error
                             }
                         }
@@ -4217,7 +4302,7 @@ Item {
                         RowLayout {   // what is reported here on the left; the record's state in words, and the page that explains it, on the right
                             Layout.fillWidth: true; Layout.topMargin: 10
                             spacing: 24
-                            Help { visible: root.categories.length > 0; Layout.fillWidth: true; text: "Kinds of fault reported here: " + root.andList(root.categories) + "." }
+                            Help { visible: root.categories.length > 0; Layout.fillWidth: true; text: "Types of problem reported here: " + root.andList(root.categories) + "." }
                             Item { visible: root.categories.length === 0; Layout.fillWidth: true }
                             RowLayout {
                                 spacing: 8
@@ -4240,20 +4325,53 @@ Item {
                     // what the check counts: open, finished within the window, and older (History)
                     readonly property var tally: {
                         var c = [0, 0, 0]
-                        root.issues.forEach(function (i) { if (root.mineOk(i)) c[!root.isTerminal(i.status) ? 0 : root.onBoard(i) ? 1 : 2]++ })
+                        root.issues.forEach(function (i) { if (root.boardOk(i)) c[!root.isTerminal(i.status) ? 0 : root.onBoard(i) ? 1 : 2]++ })
                         return c
                     }
                     spacing: root.gaps.gutter
-                    RowLayout {   // the title with its counts, and the filter on the right
+                    GridLayout {   // the title with its counts, and the filters beside it (below it on a narrow window)
                         Layout.fillWidth: true
-                        spacing: 16
+                        columns: root.compactRows ? 1 : 2; columnSpacing: 16; rowSpacing: 8
                         PageHead {
                             Layout.bottomMargin: 0
                             title: "Issue Tracker"
                             lede: "<b><font color='" + root.t.fg + "'>" + boardPage.tally[0] + "</font></b> open · <b><font color='" + root.t.fg + "'>" + boardPage.tally[1]
                                   + "</font></b> recently done · <b><font color='" + root.t.fg + "'>" + boardPage.tally[2] + "</font></b> older"
                         }
-                        MineCheck { Layout.alignment: Qt.AlignTop }
+                        RowLayout {
+                            objectName: "boardFilters"
+                            Layout.alignment: Qt.AlignTop | (root.compactRows ? Qt.AlignLeft : Qt.AlignRight)
+                            spacing: 12
+                            ChoiceFilter {
+                                id: typeFilter
+                                objectName: "boardType"
+                                visible: root.approved
+                                label: "Type"; allText: "All types"; values: root.categories; value: root.boardType; accessibleName: "Filter by type"
+                                onPicked: function (v) { root.boardType = v }
+                            }
+                            ChoiceFilter {
+                                objectName: "boardArea"
+                                visible: root.approved && root.areaNames.length > 0
+                                label: "Area"; allText: "All areas"; values: root.areaNames; value: root.boardArea; accessibleName: "Filter by area"
+                                onPicked: function (v) { root.boardArea = v }
+                            }
+                            Item {   // level with the combos' boxes, under their labels
+                                Layout.preferredWidth: boardMine.implicitWidth; Layout.preferredHeight: typeFilter.implicitHeight; Layout.alignment: Qt.AlignTop
+                                visible: root.approved
+                                MineCheck { id: boardMine; anchors.bottom: parent.bottom }
+                            }
+                        }
+                    }
+                    RowLayout {   // what the filters do, and the way back
+                        visible: root.approved && (root.boardFiltered || root.areaNames.length > 0)
+                        Layout.fillWidth: true; Layout.topMargin: -4
+                        spacing: 12
+                        Help {
+                            visible: root.areaNames.length > 0
+                            text: "Other reports have no area, so they show under All areas only."
+                        }
+                        LinkButton { visible: root.boardFiltered; text: "Clear filters"; onClicked: root.clearBoardFilters() }
+                        Item { Layout.fillWidth: true }
                     }
                     Flash {   // the record no longer matches its anchor: every member sees it, on every Board visit
                         visible: root.anchorState === "mismatch"
@@ -4270,6 +4388,10 @@ Item {
                                             : "No reports yet. Use Report to raise the first one."
                         buttonText: root.approved ? "Report a fault" : ""
                         onActivated: root.openPage("report")
+                    }
+                    Flash {   // the filters hide every report
+                        visible: root.boardCount > 0 && root.boardShown === 0
+                        text: "No reports match these filters."
                     }
                     RowLayout {   // the four columns
                         objectName: "boardColumns"
@@ -4377,79 +4499,29 @@ Item {
                     IntegrityStrip { Layout.bottomMargin: 0 }   // Harbor's footer: the anchor at a glance, a link to Integrity
                 }
 
-                // Report: two steps, "What's wrong?" and "Where?" (one grouped, filterable place list)
+                // Report: "Where?" (one filterable place list, sorted by area) first, then "What kind of problem?" and the line
                 TabPage {
                     id: reportPage
                     enabled: !root.syncing
                     property string pick: ""          // "" = nothing yet, "other", or a place code (never a retired one)
                     property var retired: null        // the retired place last clicked: its notice shows until another pick
+                    property string kind: ""          // the type of problem picked ("" = none yet)
                     function choose(p) { pick = p; retired = null }
                     // What still blocks the Report button, in words ("" = ready).
                     readonly property string missing: reportText.text.trim() === "" ? "Describe the problem in one line."
                         : pick === "" ? "Pick where it is."
-                        : pick === "other" && landmark.text.trim() === "" ? "Describe the place." : ""
+                        : pick === "other" && landmark.text.trim() === "" ? "Describe the place."
+                        : kind === "" ? "Pick the kind of problem." : ""
                     maxWidth: 100000
                     gap: root.gaps.gutter
                     PageHead { title: "What's wrong?"; lede: "A line or two is enough. A steward will see it in the Issue Tracker." }
-                    GridLayout {   // Harbor's .rep: the form (420 px) beside the place list
+                    GridLayout {   // the place list (420 px, Harbor's .rep reversed) beside the form: where first, then what
                         Layout.fillWidth: true
                         columns: root.compactRows ? 1 : 2; columnSpacing: root.gaps.gutter; rowSpacing: root.gaps.gutter
                         Panel {
-                            pad: 22; spacing: 14
-                            Layout.alignment: Qt.AlignTop
-                            Layout.fillWidth: root.compactRows; Layout.preferredWidth: root.compactRows ? -1 : 420
-                            FormRow {
-                                label: "Category"
-                                FramedCombo { id: category; objectName: "reportCategory"; Accessible.name: "What is wrong (category)"; model: root.categories; Layout.fillWidth: true }
-                            }
-                            // maximumLength counts characters; the core's 500 limit is bytes (Hindi is 3 B/char),
-                            // so a long non-Latin line comes back as "error: too long" instead. Return sends,
-                            // Shift+Return starts a new line.
-                            FormRow {
-                                label: "In a line or two"
-                                FramedTextArea {
-                                    id: reportText
-                                    boxHeight: 96; maxLength: 500; enterAccepts: true
-                                    wrap: TextEdit.WrapAtWordBoundaryOrAnywhere
-                                    placeholder: "e.g. Tap near tent 4 gives no water"
-                                    name: "What is wrong"
-                                    onAccepted: reportBtn.submit()
-                                }
-                                Help { Layout.alignment: Qt.AlignRight; Layout.fillWidth: false; text: reportText.text.length + " / 500"; font.pointSize: root.sizes.cap }
-                            }
-                            FormRow {
-                                visible: reportPage.pick !== ""
-                                label: reportPage.pick === "other" ? "Describe the place (required)" : "Landmark"
-                                sub: reportPage.pick === "other" ? "" : "(optional)"
-                                FramedField {
-                                    id: landmark; Layout.fillWidth: true; maximumLength: 500
-                                    Accessible.name: reportPage.pick === "other" ? "Describe the place" : "Landmark"
-                                    placeholderText: reportPage.pick === "other" ? "e.g. pipe behind tent 4, by the neem tree" : "e.g. the left tap, behind the water tank"
-                                }
-                            }
-                            Rule { Layout.topMargin: 4 }
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: 14
-                                ActionButton {
-                                    id: reportBtn
-                                    text: "Report"; kind: "primary"
-                                    Layout.preferredHeight: 40
-                                    allowed: reportPage.missing === ""
-                                    onClicked: root.run("report", [category.currentText, reportPage.pick, landmark.text, reportText.text],
-                                                        function () { reportText.text = ""; landmark.text = ""; reportPage.pick = ""; root.openPage("board") })
-                                }
-                                Help { visible: reportPage.missing !== ""; text: reportPage.missing }
-                            }
-                            RowLayout {   // who the report is from; no name yet: one line to Profile
-                                spacing: 6
-                                Help { Layout.fillWidth: false; text: "Reporting as " + root.who(root.me.key, root.me.name) + (root.me.name ? "" : " ·") }
-                                LinkButton { visible: !root.me.name; text: "Set a name"; onClicked: root.openPage("profile") }
-                            }
-                        }
-                        Panel {
                             pad: 22; spacing: 12
                             Layout.alignment: Qt.AlignTop
+                            Layout.fillWidth: root.compactRows; Layout.preferredWidth: root.compactRows ? -1 : 420
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 12
@@ -4458,15 +4530,16 @@ Item {
                                 Help {
                                     Layout.fillWidth: false
                                     text: reportPage.pick === "" ? "No place picked yet."
-                                        : reportPage.pick === "other" ? "Other place: describe it on the left."
+                                        : reportPage.pick === "other" ? "Other place: describe it below."
                                         : "Picked: " + root.placeLabel(reportPage.pick)
                                 }
                             }
                             PlaceBrowser {
                                 objectName: "reportPlaces"
+                                retiredSwitch: root.isAdmin      // members cannot report on a retired place
                                 maxHeight: root.px(420)
                                 retiredPlace: reportPage.retired
-                                onReportOther: {      // keep category and description; the landmark starts as an editable "near ..."
+                                onReportOther: {      // keep the type and description; the landmark starts as an editable "near ..."
                                     landmark.text = "near " + reportPage.retired.code + " " + reportPage.retired.label
                                     reportPage.choose("other")
                                     landmark.forceActiveFocus()
@@ -4491,6 +4564,73 @@ Item {
                                         onClicked: modelData.state !== "active" ? reportPage.retired = modelData : reportPage.choose(modelData.code)
                                     }
                                 }
+                            }
+                            FormRow {
+                                visible: reportPage.pick !== ""
+                                label: reportPage.pick === "other" ? "Describe the place (required)" : "Landmark"
+                                sub: reportPage.pick === "other" ? "" : "(optional)"
+                                FramedField {
+                                    id: landmark; Layout.fillWidth: true; maximumLength: 500
+                                    Accessible.name: reportPage.pick === "other" ? "Describe the place" : "Landmark"
+                                    placeholderText: reportPage.pick === "other" ? "e.g. pipe behind tent 4, by the neem tree" : "e.g. the left tap, behind the water tank"
+                                }
+                            }
+                        }
+                        Panel {
+                            pad: 22; spacing: 14
+                            Layout.alignment: Qt.AlignTop
+                            Layout.fillWidth: true
+                            FormRow {   // one kind of problem, nothing picked until the reporter chooses (a radio group of chips)
+                                label: "What kind of problem?"
+                                Flow {
+                                    objectName: "reportTypes"
+                                    Layout.fillWidth: true; spacing: 8
+                                    Accessible.role: Accessible.Grouping
+                                    Accessible.name: "What kind of problem"
+                                    Repeater {
+                                        model: root.categories
+                                        TypeChip {
+                                            required property string modelData
+                                            text: modelData
+                                            on: reportPage.kind === modelData
+                                            onClicked: reportPage.kind = modelData
+                                        }
+                                    }
+                                }
+                            }
+                            // maximumLength counts characters; the core's 500 limit is bytes (Hindi is 3 B/char),
+                            // so a long non-Latin line comes back as "error: too long" instead. Return sends,
+                            // Shift+Return starts a new line.
+                            FormRow {
+                                label: "In a line or two"
+                                FramedTextArea {
+                                    id: reportText
+                                    boxHeight: 96; maxLength: 500; enterAccepts: true
+                                    wrap: TextEdit.WrapAtWordBoundaryOrAnywhere
+                                    placeholder: "e.g. Tap near tent 4 gives no water"
+                                    name: "What is wrong"
+                                    onAccepted: reportBtn.submit()
+                                }
+                                Help { Layout.alignment: Qt.AlignRight; Layout.fillWidth: false; text: reportText.text.length + " / 500"; font.pointSize: root.sizes.cap }
+                            }
+                            Rule { Layout.topMargin: 4 }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 14
+                                ActionButton {
+                                    id: reportBtn
+                                    text: "Report"; kind: "primary"
+                                    Layout.preferredHeight: 40
+                                    allowed: reportPage.missing === ""
+                                    onClicked: root.run("report", [reportPage.kind, reportPage.pick, landmark.text, reportText.text],
+                                                        function () { reportText.text = ""; landmark.text = ""; reportPage.pick = ""; reportPage.kind = ""; root.openPage("board") })
+                                }
+                                Help { visible: reportPage.missing !== ""; text: reportPage.missing }
+                            }
+                            RowLayout {   // who the report is from; no name yet: one line to Profile
+                                spacing: 6
+                                Help { Layout.fillWidth: false; text: "Reporting as " + root.who(root.me.key, root.me.name) + (root.me.name ? "" : " ·") }
+                                LinkButton { visible: !root.me.name; text: "Set a name"; onClicked: root.openPage("profile") }
                             }
                         }
                     }
@@ -4844,7 +4984,7 @@ Item {
                                 text: root.isAdmin
                                     ? "Nothing is deleted. A retired place takes no new reports, and one with open issues can't be retired. "
                                       + "A place that nobody ever reported can also be removed. Retire and remove both hide the place from the lists. "
-                                      + "Restore brings a hidden place back. Edit changes a place's name and group. Its code never changes. "
+                                      + "Restore brings a hidden place back. Edit changes a place's name and area. Its code never changes. "
                                       + "Each change goes to the chain first, so it shows in the list after a minute or two."
                                     : "Nothing is deleted. A retired place takes no new reports. A code opens that place in History."
                             }
@@ -4864,20 +5004,20 @@ Item {
                                 Layout.fillWidth: true
                                 spacing: 16
                                 FormRow {
-                                    label: "Group"
+                                    label: "Area"
                                     Layout.fillWidth: false
                                     FramedCombo {
-                                        id: locGroup
+                                        id: locArea
                                         Layout.preferredWidth: 240
-                                        Accessible.name: "Group for the new location"
-                                        model: root.groupNames.concat(["New group…"])
-                                        onActivated: locNewGroup.text = ""     // each "New group…" starts blank
+                                        Accessible.name: "Area for the new place"
+                                        model: ["No area"].concat(root.areaNames, ["New area…"])
+                                        onActivated: locNewArea.text = ""     // each "New area…" starts blank
                                     }
                                 }
                                 FormRow {
-                                    visible: locGroup.currentIndex === root.groupNames.length
-                                    label: "New group name"
-                                    FramedField { id: locNewGroup; Layout.fillWidth: true; maximumLength: 500; Accessible.name: "New group name"; placeholderText: "e.g. Kitchens" }
+                                    visible: locArea.currentIndex === root.areaNames.length + 1
+                                    label: "New area name"
+                                    FramedField { id: locNewArea; Layout.fillWidth: true; maximumLength: 500; Accessible.name: "New area name"; placeholderText: "e.g. Kitchen block" }
                                 }
                             }
                             RowLayout {
@@ -4898,11 +5038,12 @@ Item {
                                 ActionButton {
                                     id: addLoc
                                     text: "Add place"; kind: "primary"
-                                    readonly property string group: locGroup.currentIndex === root.groupNames.length ? locNewGroup.text.trim() : locGroup.currentText
-                                    readonly property string missing: group === "" ? "Name the new group." : locCode.text.trim() === "" ? "Type a code." : locLabel.text.trim() === "" ? "Type a name." : ""
+                                    readonly property bool newArea: locArea.currentIndex === root.areaNames.length + 1
+                                    readonly property string area: newArea ? locNewArea.text.trim() : locArea.currentIndex === 0 ? "" : locArea.currentText   // "No area" sends nothing
+                                    readonly property string missing: newArea && area === "" ? "Name the new area." : locCode.text.trim() === "" ? "Type a code." : locLabel.text.trim() === "" ? "Type a name." : ""
                                     allowed: missing === ""
-                                    onClicked: root.run("add_location", [locCode.text, locLabel.text, group],
-                                                        function () { locCode.text = ""; locLabel.text = ""; locNewGroup.text = "" })
+                                    onClicked: root.run("add_location", [locCode.text, locLabel.text, area],
+                                                        function () { locCode.text = ""; locLabel.text = ""; locNewArea.text = "" })
                                 }
                                 Help { visible: addLoc.missing !== ""; text: addLoc.missing }
                             }
@@ -4914,7 +5055,7 @@ Item {
                                 TableHead {
                                     PlaceCell { col: 0; muted: true; bold: true; text: "Code" }
                                     PlaceCell { col: 1; muted: true; bold: true; text: "Name" }
-                                    PlaceCell { col: 2; muted: true; bold: true; text: "Group" }
+                                    PlaceCell { col: 2; muted: true; bold: true; text: "Area" }
                                     PlaceCell { col: 3; muted: true; bold: true; text: "Status" }
                                     PlaceCell { col: 4; muted: true; bold: true; align: Text.AlignRight; text: "Open issues" }
                                     PlaceCell { col: 5; visible: root.isAdmin; muted: true; bold: true; text: "Actions" }
@@ -4951,7 +5092,7 @@ Item {
                                             PlaceCell {
                                                 col: 1; text: locRow.modelData.label; ink: locRow.st === "active" ? root.t.fg : root.t.muted
                                             }
-                                            PlaceCell { col: 2; muted: true; text: locRow.modelData.group }
+                                            PlaceCell { col: 2; muted: true; text: locRow.modelData.area || "No area"; ink: locRow.modelData.area && locRow.st === "active" ? root.t.fg : root.t.muted }
                                             PlaceCell {
                                                 col: 3
                                                 StatusChip {
@@ -5013,7 +5154,7 @@ Item {
                                             onConfirmed: root.run(locRow.panel, [locRow.modelData.code, reason], function () { locRow.panel = "" })
                                             onCancelled: locRow.panel = ""
                                         }
-                                        RowLayout {   // the code is the place's identity: only name and group change
+                                        RowLayout {   // the code is the place's identity: only name and area change
                                             visible: locRow.panel === "edit" && root.isAdmin
                                             Layout.fillWidth: true
                                             Layout.leftMargin: 16; Layout.rightMargin: 16; Layout.bottomMargin: 12
@@ -5023,16 +5164,16 @@ Item {
                                                 FramedField { id: editLabel; Layout.fillWidth: true; maximumLength: 500; text: locRow.modelData.label; Accessible.name: "New name for " + locRow.modelData.code; onAccepted: save.submit() }
                                             }
                                             FormRow {
-                                                label: "Group"
+                                                label: "Area"
                                                 Layout.fillWidth: false
-                                                FramedField { id: editGroup; Layout.preferredWidth: 200; maximumLength: 500; text: locRow.modelData.group; Accessible.name: "New group for " + locRow.modelData.code; onAccepted: save.submit() }
+                                                FramedField { id: editArea; Layout.preferredWidth: 200; maximumLength: 500; text: locRow.modelData.area; placeholderText: "No area"; Accessible.name: "New area for " + locRow.modelData.code; onAccepted: save.submit() }
                                             }
                                             ActionButton {
                                                 id: save
                                                 Layout.alignment: Qt.AlignBottom
                                                 text: "Save"; kind: "primary"
-                                                allowed: editLabel.text.trim() !== "" && editGroup.text.trim() !== ""
-                                                onClicked: root.run("edit_location", [locRow.modelData.code, editLabel.text, editGroup.text],
+                                                allowed: editLabel.text.trim() !== ""
+                                                onClicked: root.run("edit_location", [locRow.modelData.code, editLabel.text, editArea.text],
                                                                     function () { locRow.panel = "" })
                                             }
                                         }
@@ -5402,6 +5543,8 @@ Item {
                     property int status: 0        // All, Resolved, Closed without fix, Reopened ≥1×
                     property int since: 3         // 7 days, 30 days, 3 months, All
                     property bool oldestFirst: false   // the Closed header's sort
+                    property string kind: ""      // the Type filter ("" = every type)
+                    property string area: ""      // the Area filter ("" = every area)
                     readonly property string place: root.historyPlace
                     readonly property var all: root.issues.filter(function (i) { return root.isTerminal(i.status) }).sort(function (a, b) { return (oldestFirst ? -1 : 1) * root.newestClosedFirst(a, b) })
                     readonly property var atPlace: place === "" ? all : all.filter(function (i) { return i.location === place })
@@ -5409,17 +5552,18 @@ Item {
                         var q = search.text.trim().toLowerCase(), days = [7, 30, 91, 0][since], now = Date.now() / 1000
                         return atPlace.filter(function (i) {
                             return root.mineOk(i)
+                                && (kind === "" || i.category === kind) && (area === "" || place !== "" || root.placeArea(i) === area)
                                 && (status === 0 || (status === 1 ? i.status === "ConfirmedResolved" : status === 2 ? i.status !== "ConfirmedResolved" : i.reopen_count > 0))
                                 && (days === 0 || now - root.closedAt(i) < days * 86400)
-                                && (q === "" || [i.text, i.location, i.location_label, i.landmark, i.category].join(" ").toLowerCase().indexOf(q) >= 0)
+                                && (q === "" || [i.text, i.location, i.location_label, i.landmark, i.category, root.placeArea(i)].join(" ").toLowerCase().indexOf(q) >= 0)
                         })
                     }
                     // the page's rows, each with its month for the section headers
                     readonly property var rows: shown.slice(0, limit).map(function (i) { return Object.assign({ month: root.when(root.closedAt(i), "MMMM yyyy") }, i) })
-                    readonly property string filters: [search.text, place, status, since, root.onlyMine, oldestFirst].join("|")
+                    readonly property string filters: [search.text, place, kind, area, status, since, root.onlyMine, oldestFirst].join("|")
                     onFiltersChanged: limit = pageSize
                     function count(l, f) { return l.filter(f).length }
-                    function clear() { search.text = ""; status = 0; since = 3; root.onlyMine = false; root.historyPlace = "" }
+                    function clear() { search.text = ""; kind = ""; area = ""; status = 0; since = 3; root.onlyMine = false; root.historyPlace = "" }
                     // "6 issues · fixed within target: 6 of 6" (the target counts fixes the core saw claimed)
                     function monthAside(month) {
                         var m = shown.filter(function (i) { return root.when(root.closedAt(i), "MMMM yyyy") === month })
@@ -5463,7 +5607,23 @@ Item {
                             spacing: 12
                             FormRow {
                                 label: "Search"; compact: true
-                                FramedField { id: search; Layout.fillWidth: true; placeholderText: "e.g. tap, drain, or a place code"; Accessible.name: "Search History" }
+                                FramedField { id: search; Layout.fillWidth: true; placeholderText: "e.g. tap, drain, a place code or a type"; Accessible.name: "Search History" }
+                            }
+                        }
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: 12
+                            ChoiceFilter {
+                                label: "Type"; allText: "All types"; values: root.categories; value: hist.kind; accessibleName: "Filter by type"
+                                onPicked: function (v) { hist.kind = v }
+                            }
+                            ChoiceFilter {
+                                visible: root.areaNames.length > 0
+                                label: "Area"; allText: "All areas"; values: root.areaNames; value: hist.area; accessibleName: "Filter by area"
+                                onPicked: function (v) {   // a place outside the area cannot stay picked
+                                    hist.area = v
+                                    if (v !== "" && hist.place !== "" && root.areaOfCode(hist.place) !== v) root.historyPlace = ""
+                                }
                             }
                             FormRow {
                                 label: "Place"; compact: true
@@ -5472,13 +5632,18 @@ Item {
                                     Layout.preferredWidth: 200
                                     Accessible.name: "Filter by place"
                                     textRole: "label"; valueRole: "code"
+                                    // the places of the chosen area (all places when none), area by area; "Other" has no area
                                     model: [{ code: "", label: "All places" }]
-                                        .concat(root.allPlaces.map(function (l) { return { code: l.code, label: l.code + " " + l.label } }))
-                                        .concat([{ code: "other", label: "Other (not on the list)" }])
+                                        .concat(root.placesView("", hist.area, true).map(function (l) { return { code: l.code, label: l.code + " " + l.label + (hist.area === "" && l.area ? " \u00b7 " + l.area : "") } }))
+                                        .concat(hist.area === "" ? [{ code: "other", label: "Other (not on the list)" }] : [])
                                     displayText: hist.place === "" ? "All places" : hist.place === "other" ? "Other" : root.placeLabel(hist.place)
                                     onActivated: function (index) { root.historyPlace = valueAt(index) }
                                 }
                             }
+                        }
+                        Help {
+                            visible: root.areaNames.length > 0
+                            text: "Other reports have no area, so they show under All areas only."
                         }
                         Flow {
                             Layout.fillWidth: true; Layout.bottomMargin: 4
@@ -5579,7 +5744,7 @@ Item {
                                 HistCell { col: 1; muted: true; bold: true; text: "Place" }
                                 HistCell { col: 2; muted: true; bold: true; text: "Issue" }
                                 HistCell { col: 3; muted: true; bold: true; text: "Status" }
-                                HistCell { col: 4; muted: true; bold: true; text: "Category" }
+                                HistCell { col: 4; muted: true; bold: true; text: "Type" }
                                 HistCell { col: 5; muted: true; bold: true; text: "Closing note" }
                                 HistCell { col: 6; muted: true; bold: true; text: "Reported by" }
                                 HistCell { col: 7; muted: true; bold: true; align: Text.AlignRight; text: "Took" }
@@ -6262,7 +6427,7 @@ Item {
                                             onClicked: root.openChat(modelData.key)
                                             background: Rectangle {
                                                 radius: root.radii.card
-                                                color: chatRow.highlighted ? root.t.hover : chatRow.hovered ? root.t.hoverSoft : "transparent"
+                                                color: chatRow.highlighted ? root.t.hover : chatRow.hovered ? root.t.hoverSoft : root.fade(root.t.hoverSoft, 0)   // same colour at alpha 0: "transparent" would dip through black
                                                 Behavior on color { EasedColor {} }
                                             }
                                             contentItem: RowLayout {
@@ -6960,7 +7125,7 @@ Item {
                             Layout.fillWidth: true
                             layoutDirection: root.narrow ? Qt.RightToLeft : Qt.LeftToRight
                             spacing: root.gaps.row
-                            Flow {   // code, stage, reopens, the reporter's call to action, category
+                            Flow {   // code, stage, reopens, the reporter's call to action, type
                                 Layout.fillWidth: true; Layout.alignment: Qt.AlignTop
                                 spacing: 6
                                 Item {   // the code: a link to that place's History ("Other" has no page of its own)
@@ -6979,7 +7144,7 @@ Item {
                                     label: "Needs your confirmation"; icon: "bell"
                                     stage: ({ fg: root.t.onPrimary, bg: root.t.primary, bd: root.t.primary })
                                 }
-                                Label { height: 24; verticalAlignment: Text.AlignVCenter; text: "· " + (detail.issue.category || ""); font.pointSize: root.sizes.cap; color: root.t.muted }
+                                StatusChip { visible: !!detail.issue.category; maxWidth: parent.width; label: "Type: " + (detail.issue.category || ""); stage: root.tagStyle }
                             }
                             FramedButton {
                                 id: paneBack
@@ -6993,7 +7158,9 @@ Item {
                         }
                         Label {
                             Layout.fillWidth: true; wrapMode: Text.Wrap
-                            text: !detail.issue.location ? "" : root.placeName(detail.issue) || root.placeCode(detail.issue)
+                            textFormat: Text.RichText
+                            text: !detail.issue.location ? "" : root.esc(root.placeName(detail.issue) || root.placeCode(detail.issue))
+                                  + (root.placeArea(detail.issue) !== "" ? " <span style='font-weight:400;color:" + root.t.muted + "'>\u00b7 " + root.esc(root.placeArea(detail.issue)) + "</span>" : "")
                             font.pointSize: root.sizes.h2; font.weight: Font.DemiBold
                         }
                     }

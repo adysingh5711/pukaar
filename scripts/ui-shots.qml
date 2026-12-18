@@ -65,17 +65,17 @@ Window {
             return (former ? ["r2", "gone"] : ["gone"]).map(function (w) { return Object.assign(member(w), revocations[w]) })
         }
         function marked(i) { return Object.assign({}, i, { former: former && i.reporter === keys.r2 }) }
-        function loc(code, label, group, extra) {
-            return Object.assign({ code: code, label: label, group: group, state: "active", retired: false, retired_reason: "",
+        function loc(code, label, area, extra) {
+            return Object.assign({ code: code, label: label, area: area, state: "active", retired: false, retired_reason: "",
                 removal_reason: "", removes_at: 0, renamed_from: null, ever_used: true, open_issues: 0 }, extra || {})
         }
         readonly property var locations: [
-            loc("W1", "Water tap by the community hall", "Water points", { open_issues: 2 }),
-            loc("W2", "Tank by the school", "Water points", { renamed_from: "Old school tank" }),
-            loc("B1", "Bin at the market gate", "Bins", { open_issues: 1 }),
-            loc("P1", "Drain on Street 4", "Paths", { open_issues: 1 }),
-            loc("P2", "Path behind the clinic", "Paths", { state: "retired", retired: true, retired_reason: "Path closed for construction" }),
-            loc("L1", "Streetlight pole 17", "Paths", { ever_used: false })
+            loc("W1", "Water tap by the community hall", "Community hall", { open_issues: 2 }),
+            loc("W2", "Tank by the school", "School lane", { renamed_from: "Old school tank" }),
+            loc("B1", "Bin at the market gate", "Market", { open_issues: 1 }),
+            loc("P1", "Drain on Street 4", "Street 4", { open_issues: 1 }),
+            loc("P2", "Path behind the clinic", "Street 4", { state: "retired", retired: true, retired_reason: "Path closed for construction" }),
+            loc("L1", "Streetlight pole 17", "", { ever_used: false })
         ]
         // community_info place_log: every kind, newest first, one over the 20 shown before "+N older".
         function pc(kind, code, age, reason, extra) {
@@ -173,9 +173,9 @@ Window {
                      socials: full && who === "admin" ? links : [] }
         }
         function communityInfo() {
-            return { community: community, name: "Riverside Camp", categories: ["Water", "Garbage", "Drainage", "Streetlight"],
+            return { community: community, name: "Riverside Camp", categories: ["Water", "Garbage", "Drainage", "Streetlight", "other"],
                 locations: locations,
-                removed_locations: [{ code: "T9", label: "Old toilet block", group: "Rooms", by: keys.admin, by_name: names.admin,
+                removed_locations: [{ code: "T9", label: "Old toilet block", area: "Market", by: keys.admin, by_name: names.admin,
                                       reason: "Demolished", since: h(1000), removed_at: h(280) }],
                 place_log: placeLog,
                 members: ["admin", "admin2", "steward", "resident"].concat(former ? [] : ["r2"]).map(function (w) { var m = member(w); m.role = roles[w]; return m }),
