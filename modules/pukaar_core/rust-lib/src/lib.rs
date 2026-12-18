@@ -15,7 +15,7 @@ use pukaar_logic::chatbook::ChatBook;
 use pukaar_logic::event::{sha256, Body, Event, Key, SigningKey};
 use pukaar_logic::fetch::{sync_once, Fetched, Store as _};
 use pukaar_logic::identity;
-use pukaar_logic::lezkey::{derive_lez_secret, lez_account_id};
+use pukaar_logic::lezkey::{derive_lez_secret, lez_account_id, lez_initial_key_hex};
 use pukaar_logic::meet::{check_lead_min, check_len_ms, Act, Meetings};
 use pukaar_logic::node::{action_body, parse_id, Node};
 use pukaar_logic::ops::{self, Place, SuperKind};
@@ -53,6 +53,8 @@ pub trait PukaarCoreModule: Send + 'static {
     /// Drop this device's copy of the community (no event is published); the key stays, so
     /// rejoining is the same person. `ok` or `error: …`.
     fn leave_community(&mut self) -> String;
+    /// Our identity (`Node::identity_json`), plus `account` (base58) and `initial_key` (hex), both also
+    /// before any community, `pending`, `request_until`, `request_left` and `delivery`.
     fn my_identity(&mut self) -> String;
     /// A password-sealed backup of this identity: one `pukaar-id-1:…` line, or `error: …`.
     fn export_identity(&mut self, password: String) -> String;
@@ -355,6 +357,14 @@ fn now() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+/// The one LEZ account of the user: it pays the fee of every write, so the user funds it. A first transfer
+/// must name it by its initial key (LEZ v0.4); later ones, and a bridge deposit, by the account (base58).
+fn set_funding(v: &mut serde_json::Value, key: &SigningKey) {
+    let secret = derive_lez_secret(&key.to_bytes());
+    v["account"] = pukaar_logic::chain::b58(&lez_account_id(&secret)).into();
+    v["initial_key"] = lez_initial_key_hex(&secret).into();
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -1304,8 +1314,7 @@ impl PukaarCoreModule for Pukaar {
                     }
                 }
             }
-            // The one LEZ account of the user (base58): it pays the fee of every write, so the user funds it.
-            v["account"] = pukaar_logic::chain::b58(&n.account).into();
+            set_funding(&mut v, &n.key);
             Some(v)
         })
         .ok()
@@ -1313,12 +1322,14 @@ impl PukaarCoreModule for Pukaar {
         .unwrap_or_else(|| serde_json::json!({ "community": null }));
         // No community yet: the account still shows, so the user can fund it before the first write.
         if v["account"].is_null() {
-            v["account"] = SHARED
+            let key = SHARED
                 .lock()
                 .unwrap()
                 .as_ref()
-                .and_then(|sh| persist::account_b58(&sh.dir).ok())
-                .into();
+                .and_then(|sh| persist::load_or_create_key(&sh.dir).ok());
+            if let Some(key) = key {
+                set_funding(&mut v, &key);
+            }
         }
         v["delivery"] = delivery_status().into();
         v.to_string()

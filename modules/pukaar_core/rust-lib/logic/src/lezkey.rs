@@ -59,6 +59,20 @@ pub fn lez_public_key(secret: &[u8; 32]) -> [u8; 32] {
     x_only(&lez_signing_key(secret, 0))
 }
 
+/// The key state that LEZ keeps for an x-only Schnorr key: `KeyType::Schnorr` (0) ‖ its commitment.
+fn key_state(pk: &[u8; 32]) -> [u8; 33] {
+    let mut out = [0u8; 33];
+    out[1..].copy_from_slice(&pukaar_communities_rules::lez_key_commitment(pk));
+    out
+}
+
+/// The initial key of the account (66 hex chars): the key state of its nonce-0 key. Since LEZ v0.4 a sender
+/// must name an account that has never received anything by it (`wallet ... --to-initial-key`).
+#[must_use]
+pub fn lez_initial_key_hex(secret: &[u8; 32]) -> String {
+    hex::encode(key_state(&lez_public_key(secret)))
+}
+
 /// The public account id; the wallet prints it as `Public/<base58 of these bytes>`.
 #[must_use]
 pub fn lez_account_id(secret: &[u8; 32]) -> [u8; 32] {
@@ -152,15 +166,19 @@ mod tests {
             WALLET_ACCOUNT_B58
         );
         let pk3 = x_only(&lez_signing_key(&wallet, 3));
-        let state = [
-            &[0u8][..],
-            &pukaar_communities_rules::lez_key_commitment(&pk3),
-        ]
-        .concat();
         assert_eq!(
-            hex::encode(state),
+            hex::encode(key_state(&pk3)),
             WALLET_KEY_STATE,
             "the key at nonce 3 is the one the chain holds"
+        );
+    }
+
+    #[test]
+    fn the_initial_key_is_the_key_type_and_the_commitment_of_the_nonce_0_key() {
+        // Python: "00" + sha256(b"/LEE/v0.3/KeyCommitment/Schnorr/" + pk0 of [7; 32]).hexdigest()
+        assert_eq!(
+            lez_initial_key_hex(&[7; 32]),
+            "000a0588525aa0471d8e1d76e883b30a5f1446cb16e3005ab3f6380b94f14165ff"
         );
     }
 

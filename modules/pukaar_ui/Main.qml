@@ -1470,7 +1470,8 @@ Item {
             text: itp.tip
             x: -8; y: itp.height + 6
             padding: 10
-            contentItem: Label { text: bubble.text; width: 300; color: root.t.tipFg; font.pointSize: root.smallSize; wrapMode: Text.Wrap }
+            width: Math.min(implicitWidth, 300 + leftPadding + rightPadding)   // a popup sizes its label, so the cap goes here: text wraps at 300
+            contentItem: Label { text: bubble.text; color: root.t.tipFg; font.pointSize: root.smallSize; wrapMode: Text.Wrap }
             background: Rectangle { radius: root.radii.tag; color: root.t.tipBg; border.color: root.t.tipBd }
         }
     }
@@ -2617,6 +2618,21 @@ Item {
                     font.family: "monospace"; Accessible.name: "Your network account"
                 }
                 FramedButton { text: "Copy"; iconName: "copy"; Accessible.name: "Copy your network account"; onClicked: root.copyText(root.me.account) }
+            }
+        }
+        // LEZ v0.4: a first transfer to an account that has never received anything names it by this key.
+        FormRow {
+            visible: !!root.me.initial_key
+            label: "Initial key"
+            tip: "Give this to someone who wants to send you LEZ before your account has ever received anything."
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                FramedField {
+                    Layout.fillWidth: true; readOnly: true; text: root.me.initial_key || ""
+                    font.family: "monospace"; Accessible.name: "Initial key"
+                }
+                FramedButton { text: "Copy"; iconName: "copy"; Accessible.name: "Copy your initial key"; onClicked: root.copyText(root.me.initial_key) }
             }
         }
         Help {
