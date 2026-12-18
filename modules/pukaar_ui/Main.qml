@@ -3840,7 +3840,9 @@ Item {
                             for (var r = 0; r < rules.length; r++)
                                 if (!/^[1-9][0-9]*$/.test(rules[r].text)) return "Service rules: " + rules[r].label.toLowerCase() + " needs a whole number, 1 or more."
                                 var seen = {}
-                                var ps = edits >= 0 && places.count >= 0 ? draft() : []      // reads both, so any change re-runs this
+                                // Reads both, so any change re-runs this. `setup.` is needed: an unqualified call has no `this`
+                                // here and throws, and a binding that throws keeps its last value (the button never enabled).
+                                var ps = edits >= 0 && places.count >= 0 ? setup.draft() : []
                                 for (var i = 0; i < ps.length; i++) {
                                     var p = ps[i], n = "Place " + (i + 1)
                                     if (p.code === "") return n + " needs a code."
