@@ -513,15 +513,13 @@ impl Node {
             .collect();
         people["revoked"] = json!(gone);
         // O5: a staff name that carries the signature of an admin gets a marker for the UI.
-        for list in ["members", "super_admins"] {
-            for row in people[list].as_array_mut().into_iter().flatten() {
-                let by_admin = row["key"]
-                    .as_str()
-                    .and_then(|k| hex::decode(k).ok())
-                    .and_then(|k| <Key>::try_from(k).ok())
-                    .is_some_and(|k| self.signed.contains(&k));
-                row["name_signed_by_admin"] = by_admin.into();
-            }
+        for row in people_rows(&mut people) {
+            let by_admin = row["key"]
+                .as_str()
+                .and_then(|k| hex::decode(k).ok())
+                .and_then(|k| <Key>::try_from(k).ok())
+                .is_some_and(|k| self.signed.contains(&k));
+            row["name_signed_by_admin"] = by_admin.into();
         }
         let storage = self
             .fetched
@@ -691,6 +689,15 @@ pub fn action_body(
         },
         other => return Err(format!("unknown action {other}")),
     })
+}
+
+/// The rows of the `members` and `super_admins` lists of `community_info` (a super admin is in both).
+pub fn people_rows(info: &mut Value) -> impl Iterator<Item = &mut Value> {
+    info.as_object_mut()
+        .into_iter()
+        .flat_map(|o| o.iter_mut())
+        .filter(|(k, _)| *k == "members" || *k == "super_admins")
+        .flat_map(|(_, v)| v.as_array_mut().into_iter().flatten())
 }
 
 /// 6 hex chars, read aloud at check-in to match a pending member.

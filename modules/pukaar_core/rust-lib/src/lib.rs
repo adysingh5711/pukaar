@@ -1552,6 +1552,7 @@ impl PukaarCoreModule for Pukaar {
             storage::merge_status(&mut v["storage"], ready, error);
             let q = sh.queue.lock().unwrap();
             v["pending"] = ops::pending_rows(node, &q, now_ms()).into();
+            ops::my_rows(node, &q, &mut v);
             // The anchor that this device saw land: the record of the chain has no time, this has.
             if let Some(a) =
                 ops::last_anchor(node, &q, v["last_anchor"]["ts"].as_u64().unwrap_or(0))

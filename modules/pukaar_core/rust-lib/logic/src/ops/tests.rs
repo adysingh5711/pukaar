@@ -2148,3 +2148,46 @@ fn the_name_typed_at_creation_is_ours_before_the_profile_is_read_back() {
     }
     assert_eq!(my_name(&n, &locked(&w)), None);
 }
+
+#[test]
+fn the_people_page_shows_our_queued_name_and_nobody_elses() {
+    let w = World::new();
+    w.put_member(&w.member(2, Role::Resident));
+    w.put_member(&w.member(3, Role::Steward));
+    let rows = |n: &Node| {
+        let mut v: Value = serde_json::from_str(&n.community_info_json()).unwrap();
+        my_rows(n, &locked(&w), &mut v);
+        let pick = |list: &str, k: u8| {
+            let r = v[list]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["key"] == hexk(k))
+                .unwrap();
+            (r["name"].clone(), r["name_signed_by_admin"].clone())
+        };
+        (
+            pick("members", 1),
+            pick("super_admins", 1),
+            pick("members", 2),
+            pick("members", 3),
+        )
+    };
+    let (none, unsigned) = (Value::Null, json!(false));
+    let blank = (none.clone(), unsigned.clone());
+    let n1 = node(&w, 1);
+    // No name read back and none queued: "No name yet" stays true.
+    assert_eq!(
+        rows(&n1),
+        (blank.clone(), blank.clone(), blank.clone(), blank.clone())
+    );
+    // The creator's own name counts as signed by an admin (O5), in both lists; the others stay as they were.
+    set_profile(&n1, &mut locked(&w), "Ravi", &About::default(), NOW).unwrap();
+    let ravi = (json!("Ravi"), json!(true));
+    assert_eq!(
+        rows(&n1),
+        (ravi.clone(), ravi, blank.clone(), blank.clone())
+    );
+    // A steward's queued name never shows: only an admin signs it.
+    assert_eq!(rows(&node(&w, 3)).3, blank);
+}

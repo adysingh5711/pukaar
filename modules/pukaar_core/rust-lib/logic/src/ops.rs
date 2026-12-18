@@ -11,7 +11,7 @@ use crate::event::{Key, Location, MAX_TEXT};
 use crate::fetch::{is_staff, takes_announce};
 use crate::joinreq;
 use crate::lezkey::{derive_lez_secret, lez_account_id};
-use crate::node::{fingerprint, parse_id, Node};
+use crate::node::{fingerprint, parse_id, people_rows, Node};
 use crate::profile::{self, About};
 use crate::queue::{
     ApproveReq, Blob, Intent, Prof, ProfReq, Queue, RevokeReq, St, REQUEST_VALID_MS,
@@ -1264,6 +1264,22 @@ pub fn my_name(node: &Node, q: &Queue) -> Option<String> {
         })
         .filter(|n| !n.is_empty())
         .map(str::to_owned)
+}
+
+/// `community_info`: our own People rows take `my_name` too, so the typed name shows before Storage reads it
+/// back. Our own name counts as signed by an admin when we are one, as the read-back marks it (O5).
+pub fn my_rows(node: &Node, q: &Queue, info: &mut Value) {
+    let me = node.me();
+    if node.names.contains_key(&me) {
+        return; // the rows hold the name read back and its mark
+    }
+    let Some(name) = my_name(node, q) else { return };
+    let by_admin = node.role_now(&me).is_some_and(|r| r >= Rank::Admin);
+    let me = hex::encode(me);
+    for row in people_rows(info).filter(|r| r["key"] == me.as_str()) {
+        row["name"] = name.as_str().into();
+        row["name_signed_by_admin"] = by_admin.into();
+    }
 }
 
 /// Tell the chain cache about the accounts that the queue knows, so it reads them again after a restart.
