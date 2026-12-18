@@ -1530,14 +1530,25 @@ Item {
         focusPolicy: Qt.StrongFocus
         Accessible.role: Accessible.Button
         Accessible.name: text + (detail ? ". " + detail : "")
-        HoverHandler { cursorShape: Qt.PointingHandCursor }
+        HoverHandler { id: hh; cursorShape: Qt.PointingHandCursor }
         Keys.onReturnPressed: clicked()
         Keys.onEnterPressed: clicked()
+        // Hover shows only while the pointer really is over the row. A Flickable moving under a still pointer may not send the
+        // hover-exit, so `hovered` can go stale; the pointer's scene position is exact, so test it again whenever the page scrolls.
+        property Item scroller: null
+        Component.onCompleted: { for (var p = row.parent; p && !row.scroller; p = p.parent) if (p.contentY !== undefined) row.scroller = p }
+        function pointerIn() { return row.contains(row.mapFromItem(null, hh.point.scenePosition)) }
+        readonly property bool lit: row.hovered && (row.scroller ? (row.scroller.contentY, pointerIn()) : true)
         background: Item {
-            Rectangle {   // the hover fill fades by opacity, never by colour: a ColorAnimation to "transparent" dips through black, a grey smear on the light page
-                anchors.fill: parent; radius: root.radii.box; color: root.t.hoverSoft
-                opacity: row.hovered ? 1 : 0
+            // Hover lifts the row onto the card colour with a hairline, which reads on the light page where a grey fill (hoverSoft) does not;
+            // it fades by opacity, never by colour to "transparent", which dips through black. Pressed: the control fill.
+            Rectangle {
+                anchors { fill: parent; leftMargin: -8; rightMargin: -8 }   // outset, so the text keeps its place and gains room inside the lift
+                radius: root.radii.box; color: row.down ? root.t.hover : root.t.card
+                border.width: 1; border.color: root.t.bd
+                opacity: row.lit ? 1 : 0
                 Behavior on opacity { Eased { duration: root.motion.fast } }
+                Behavior on color { EasedColor { duration: root.motion.fast } }
             }
             Rectangle { anchors.fill: parent; radius: root.radii.box; color: "transparent"; border.width: row.visualFocus ? 2 : 0; border.color: root.t.focus }
             Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: 1; color: root.t.bd }
@@ -1551,7 +1562,7 @@ Item {
                 RowLayout {
                     Layout.fillWidth: true; spacing: 6
                     Label { Layout.fillWidth: row.flat; wrapMode: Text.Wrap; text: row.text; font.weight: Font.Medium; font.pointSize: root.sizes.lead }
-                    Label { visible: !row.flat; text: "→"; color: root.t.accent; font.pointSize: root.sizes.lead }
+                    Label { visible: !row.flat; text: "→"; color: root.t.accent; font.pointSize: root.sizes.lead; transform: Translate { x: row.lit ? 3 : 0; Behavior on x { Eased { duration: root.motion.fast } } } }
                     Item { visible: !row.flat; Layout.fillWidth: true }
                 }
                 Label { visible: !row.flat && row.detail !== ""; Layout.fillWidth: true; wrapMode: Text.Wrap; text: row.detail; color: root.t.muted; font.pointSize: root.sizes.small }
@@ -1560,7 +1571,7 @@ Item {
                 visible: row.flat && row.detail !== ""; text: row.detail.toUpperCase(); color: root.t.muted
                 font.family: "monospace"; font.pointSize: root.px(11); font.letterSpacing: 1.2
             }
-            Label { visible: row.flat; text: "→"; color: root.t.accent; font.pointSize: root.sizes.lead }
+            Label { visible: row.flat; text: "→"; color: root.t.accent; font.pointSize: root.sizes.lead; transform: Translate { x: row.lit ? 3 : 0; Behavior on x { Eased { duration: root.motion.fast } } } }
         }
     }
     // One of Home's four steps: a hairline with a short accent segment at its left end, "01" in monospace, a medium title, then the step's own text.
