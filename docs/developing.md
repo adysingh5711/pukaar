@@ -74,7 +74,7 @@ The app and the program are ported to LEZ v0.4.1. The deploy to the public testn
 
 1. Make sure that Docker runs and that `cargo-risczero` 3.1.0 is installed.
 2. Build the guest in `programs/pukaar_communities` with `./build.sh`. Do not use `--fast`. The fast build gives a different image ID and must never go to the testnet.
-3. Get a v0.4.1 wallet home for the testnet, and a funded public account in it. The public testnet has no faucet, so fund the account by a transfer from another account or by an L1 bridge. The deploy costs about 9.6 million lepta (0.0096 LEZ) in 6 transactions.
+3. Get a v0.4.1 wallet home for the testnet, and a funded public account in it. The public testnet has no faucet, so fund the account with an L1 bridge deposit, which needs only the address. A transfer works only after the account has received something. A first transfer must name the account by its initial key (see `send-testnet.sh` below). The deploy costs about 9.6 million lepta (0.0096 LEZ) in 6 transactions.
 4. Deploy with the wallet program loader, as `tests/deploy.sh` does: `wallet program-loader deploy --elf pukaar_communities.bin --header Public/<header> --segments <segment accounts> --payer Public/<payer>`. Use `scripts/lez-testnet.sh` as the wallet, with `I_APPROVE_TESTNET_WRITE=1` and `LEE_WALLET_PASSWORD` set. `scripts/deploy-testnet.sh` does steps 3 and 4 from a copy of the Basecamp wallet (run `I_APPROVE_TESTNET_WRITE=1 scripts/deploy-testnet.sh` from the repo root; it refuses an ELF that is older than the program sources). The command prints the program ID. It is the header account ID, not the image ID, so every new deploy gives a new ID.
 5. Paste that program ID into `PROGRAM_ID` in `modules/pukaar_core/rust-lib/src/endpoint.rs`, replacing the old one.
 6. Run `I_APPROVE_TESTNET_WRITE=1 PUKAAR_PROGRAM_ID=<id> PAYER=<payer> LEE_WALLET_PASSWORD=<password> tests/testnet.sh` in `programs/pukaar_communities`. The script stops at the first failed step.
@@ -106,6 +106,7 @@ All scripts are in `scripts/`. Run them from the repository root.
 | `ui-shots-chain.sh [out dir]` | Offscreen screenshots of the connection status, light and dark | Nix |
 | `lez-local.sh start\|stop\|status` | Starts, stops or checks a local LEZ sequencer. It has paths set for the author's machine, so set `LEZ` and `LEZ_HOMES` first | A LEZ checkout |
 | `lez-testnet.sh` | A guarded wallet for the public LEZ testnet. It refuses writes unless `I_APPROVE_TESTNET_WRITE=1` is set | `wallet` |
+| `send-testnet.sh <initial-key> <lepta>` | For developers. Sends LEZ on the public testnet to an account that has never received anything, named by its initial key. Needs `PAYER`, `LEZ_V041` and `I_APPROVE_TESTNET_WRITE=1`. It asks for the wallet password. A normal person uses the wallet app and bridges in. Example: `PAYER=<your public account id> LEZ_V041=<checkout> I_APPROVE_TESTNET_WRITE=1 scripts/send-testnet.sh <initial-key> <lepta>` | A v0.4.1 wallet, a copy of the Basecamp wallet in `$HOME/.local/share/pukaar-deploy/wallet` |
 | `storage-direct.sh a\|spr\|b\|check` | Prints commands for a local two-node Storage test. It reads the two Basecamp logs | macOS |
 
 `ui-shots.qml` and `ui-shots-chain.qml` hold the fixture data that the two screenshot scripts load.

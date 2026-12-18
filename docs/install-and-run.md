@@ -80,7 +80,7 @@ Writes to LEZ cost a fee. The app targets LEZ v0.4.1 (Testnet v0.4). The `pukaar
 - A write that the program refuses still pays the full gas that it declared, about 0.0045 LEZ.
 - The app sends a write only when the balance is at least 0.0046 LEZ. It warns under 0.0106 LEZ.
 - The team measured these fees on a local v0.4.1 chain. The public testnet can charge a different base fee.
-- The public testnet has no faucet. You fund an account by a transfer from another account, or by an L1 bridge.
+- The public testnet has no faucet. An account that has never received anything has no funds to start with. A first transfer to it must name it by its initial key, which the Profile page shows. Or the person can bridge in with an L1 bridge deposit, which needs only the address. After the first funds arrive, a transfer by address works.
 - Connection status on the Profile page shows the balance of your network account.
 - A testnet can be reset, so an anchor lasts only as long as the testnet.
 
