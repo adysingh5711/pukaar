@@ -879,6 +879,7 @@ Item {
         tick: "M20 6 9 17l-5-5",
         warn: "M21.73 18l-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4M12 17h.01",
         info: "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M12 16v-4M12 8h.01",
+        compass: "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M16.24 7.76l-1.804 5.411a2 2 0 0 1-1.265 1.265L7.76 16.24l1.804-5.411a2 2 0 0 1 1.265-1.265z",   // Lucide "compass", ISC (the start-the-guide button)
         bell: "M10.268 21a2 2 0 0 0 3.464 0M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326",
         rep: "M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0",
         await: "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M12 6v6l4 2",
@@ -4180,6 +4181,45 @@ Item {
                                 GradientStop { position: 0; color: root.fade(root.t.page, 0) }
                                 GradientStop { position: 0.7; color: root.fade(root.t.page, 0) }
                                 GradientStop { position: 1; color: root.t.page }
+                            }
+                        }
+                        AbstractButton {   // start the guided tour (the same action as Profile's "Take the tour"): icon only, the words are in its tip
+                            id: guideBtn
+                            objectName: "guideButton"
+                            anchors { top: parent.top; topMargin: root.compactRows ? 16 : 24; right: parent.right; rightMargin: homeHero.textX }
+                            implicitWidth: 40; implicitHeight: 40; padding: 0
+                            enabled: !root.touring
+                            hoverEnabled: true
+                            focusPolicy: Qt.StrongFocus
+                            Accessible.role: Accessible.Button; Accessible.name: "Start the guide"
+                            Accessible.description: "A one-minute walk through the app, on sample data."
+                            HoverHandler { cursorShape: Qt.PointingHandCursor }
+                            Keys.onReturnPressed: clicked()
+                            Keys.onEnterPressed: clicked()
+                            onClicked: root.startTour()
+                            readonly property bool lit: hovered || visualFocus
+                            scale: down ? 0.94 : 1
+                            Behavior on scale { Eased { duration: 100 } }
+                            contentItem: Item { Icon { anchors.centerIn: parent; name: "compass"; size: 20; color: guideBtn.lit || guideBtn.down ? root.t.accent : root.t.muted } }
+                            background: Item {
+                                // At rest a hairline ring over a page-coloured veil (it reads on the photo). Hover lifts onto the card colour with the
+                                // control border, which shows on the light page where hover / hoverSoft (1.1 : 1) do not; it fades by opacity, never
+                                // through "transparent".
+                                Rectangle { anchors.fill: parent; radius: width / 2; color: root.fade(root.t.page, 0.72); border.width: 1; border.color: root.t.bd }
+                                Rectangle {
+                                    anchors.fill: parent; radius: width / 2; color: guideBtn.down ? root.t.hover : root.t.card
+                                    border.width: 1; border.color: root.t.ctlBd
+                                    opacity: guideBtn.lit ? 1 : 0
+                                    Behavior on opacity { Eased { duration: root.motion.fast } }
+                                }
+                                Rectangle { anchors { fill: parent; margins: -3 } radius: width / 2; color: "transparent"; border.width: guideBtn.visualFocus ? 2 : 0; border.color: root.t.focus }
+                            }
+                            Tip {   // wraps at 240 px, opens below, ends at the button's right edge, and is kept inside the window by Tip's margins
+                                id: guideTip
+                                visible: guideBtn.hovered || guideBtn.visualFocus
+                                text: "Start the guide\nA one-minute walk through the app, on sample data."
+                                width: Math.min(implicitWidth, 240 + leftPadding + rightPadding)
+                                padding: 10; x: guideBtn.width - width; y: guideBtn.height + 8
                             }
                         }
                         ColumnLayout {   // greeting, the community's name, what Pukaar is for, who you are here, the two ways in
