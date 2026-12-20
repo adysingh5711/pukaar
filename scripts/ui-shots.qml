@@ -11,6 +11,9 @@ Window {
     readonly property var args: Qt.application.arguments.slice(Qt.application.arguments.indexOf("--") + 1)
     readonly property var widths: [800, 1280, 1400]
     readonly property real shotScale: Number(args[2] || 1)
+    readonly property int waitMs: Number(args[3] || 450)   // ms before each shot (SHOT_WAIT): raise it to tell a slow layout from a wrong one
+    readonly property string only: args[4] || ""            // SHOT_ONLY: a regex on the PNG's name, to shoot just those
+    function fileName(j) { return j.state + "-" + j.page + (j.anchor ? "-anchor-" + j.anchor : "") + (j.former ? "-former" : "") + (j.rows ? "-rows" : "") + (j.tag ? "-" + j.tag : "") + "-" + j.width + ".png" }
     // "admin" is a regular admin (Daniel is the super admin); "superadmin" is Asha as the only one.
     readonly property var states: ["none", "pending", "resident", "steward", "admin", "superadmin"]
     readonly property var pages: ["home", "board", "history", "report", "people", "places", "proof", "profile", "issue", "issue-new"]
@@ -314,6 +317,12 @@ Window {
             [800, 1400].forEach(function (w) { ["proof", "board", "history"].forEach(function (p) { out.push({ state: "resident", width: w, page: p, anchor: a }) }) })
         })
         ;[800, 1400].forEach(function (w) { out.push({ state: "admin", width: w, page: "places", rows: true, panels: confirmJobs }) })
+        // Places' add form and a row's edit step; the setup form's places table, from the sample (a click on its button).
+        ;[800, 1400].forEach(function (w) {
+            out.push({ state: "admin", width: w, page: "places", adding: true, tag: "add" })
+            out.push({ state: "admin", width: w, page: "places", panels: [["placeRow-W2", "edit"]], tag: "edit" })
+            out.push({ state: "none", width: w, page: "first-run", firstRun: "create", click: "Start from the Dhun sample", tag: "create-places" })
+        })
         // Showcase: the collection, a project's details, the form of our own project, and a joiner who waits.
         ;[800, 1400].forEach(function (w) {
             out.push({ state: "admin", width: w, page: "showcase" })
@@ -333,12 +342,17 @@ Window {
             out.push({ state: "none", width: w, page: "first-run", firstRun: "create", tip: "places", tag: "create-tip" })
             out.push({ state: "resident", width: w, page: "home", tour: true, tag: "tour" })
         })
-        return out
+        return only ? out.filter(function (j) { return new RegExp(only).test(fileName(j)) }) : out
     }
     property int job: -1
     function find(item, name) {
         if (item.objectName === name) return item
         for (var i = 0; i < item.children.length; i++) { var f = find(item.children[i], name); if (f) return f }
+        return null
+    }
+    function findText(item, text) {
+        if (item.text === text && item.clicked) return item
+        for (var i = 0; i < item.children.length; i++) { var f = findText(item.children[i], text); if (f) return f }
         return null
     }
     function next() {
@@ -371,6 +385,7 @@ Window {
         if (j.page === "proof") v.checkpoint = logos.reply("checkpoint_now")
         var rows = find(v, "placesPage")
         if (rows) find(rows, "showRetired").checked = !!j.rows
+        if (rows) rows.adding = !!j.adding   // the add form above the list
         var members = find(v, "memberList")
         if (members) members.open = j.page === "people"   // an admin's opens collapsed: show its rows
         var backup = find(v, "meetBackup")
@@ -380,7 +395,7 @@ Window {
         shot.start()
     }
     Timer {
-        id: shot; interval: 450   // past the page swap (120 ms out, 160 ms in)
+        id: shot; interval: win.waitMs   // past the page swap (120 ms out, 160 ms in)
         onTriggered: {
             var j = win.jobs[win.job]
             j.waits = (j.waits || 0) + 1
@@ -388,6 +403,11 @@ Window {
             if (j.panels && !j.armed) {   // the rows exist now: open their panels, then wait for the layout
                 j.armed = true
                 j.panels.forEach(function (c) { win.find(view.item, c[0]).panel = c[1] })
+                return shot.restart()
+            }
+            if (j.click && !j.clicked) {   // a button of the page, by its text
+                j.clicked = true
+                win.findText(view.item, j.click).clicked()
                 return shot.restart()
             }
             if (j.rows) {   // scrolled to the end of the page: the last row's confirm step
@@ -401,7 +421,7 @@ Window {
             }
             focusSink.forceActiveFocus()   // again: an opened panel puts the cursor in its field
             ;(j.tip ? win.contentItem : view).grabToImage(function (r) {   // a tip is a popup, on the window's overlay
-                r.saveToFile(win.args[1] + "/" + j.state + "-" + j.page + (j.anchor ? "-anchor-" + j.anchor : "") + (j.former ? "-former" : "") + (j.rows ? "-rows" : "") + (j.tag ? "-" + j.tag : "") + "-" + j.width + ".png")
+                r.saveToFile(win.args[1] + "/" + win.fileName(j))
                 win.next()
             }, Qt.size(view.width * win.shotScale, view.height * win.shotScale))
         }

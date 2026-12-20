@@ -2532,6 +2532,9 @@ Item {
                 visible: section.open
                 Layout.fillWidth: true
                 Layout.margins: section.pad
+                // Rows that run edge to edge (pad 0) would square the box's rounded bottom corners and cover its border:
+                // keep a strip under the last one, as deep as the arc is wide.
+                Layout.bottomMargin: section.pad === 0 && !section.inner ? 12 : section.pad
                 spacing: section.pad > 0 ? 12 : 0
             }
         }
@@ -3169,16 +3172,21 @@ Item {
                                          : pb.places.length + " of " + pb.total + " places"
         }
         Frame {
+            id: listBox
             Layout.fillWidth: true
             Layout.topMargin: pb.bare ? 0 : 2
             Layout.preferredHeight: Math.min(list.contentHeight, pb.maxHeight)
-            radius: 0
-            border.width: 0
+            // A picker that is cut at maxHeight sits in a hairline box with a visible scroll bar, so the last row shows it goes on
+            // (the table of `bare` runs edge to edge in its panel: no box).
+            readonly property bool boxed: !pb.bare && list.contentHeight > pb.maxHeight
+            radius: boxed ? root.radii.ctl : 0
+            border.width: boxed ? 1 : 0
+            border.color: root.t.bd
             color: "transparent"
             ListView {
                 id: list
                 property int pad: pb.bare ? 16 : 12       // row inset, read by SectionHeader
-                anchors.fill: parent
+                anchors.fill: parent; anchors.margins: listBox.boxed ? 1 : 0   // inside the hairline: the clip must not cover it
                 clip: true
                 cacheBuffer: 100000      // keep every row alive: text typed into a row survives scrolling
                 model: pb.places
@@ -3186,7 +3194,7 @@ Item {
                 section.property: pb.bare ? "" : "areaTitle"   // a table has an Area column instead
                 section.delegate: SectionHeader { off: !pb.hasAreas }
                 header: Loader { width: list.width; sourceComponent: pb.listHeader }
-                ScrollBar.vertical: ScrollBar {}
+                ScrollBar.vertical: ScrollBar { policy: list.contentHeight > list.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
             }
         }
         Flash {
@@ -4584,6 +4592,7 @@ Item {
                                         clip: true
                                         spacing: root.gaps.gutter
                                         model: col.over > 0 && !col.showAll ? col.cards.slice(0, root.boardCap) : col.cards
+                                        ScrollBar.vertical: ScrollBar { policy: cardList.contentHeight > cardList.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }   // a card cut at the lane's foot: there is more
                                         delegate: IssueCard {
                                             required property var modelData
                                             issue: modelData
@@ -6951,7 +6960,9 @@ Item {
                                     required property var modelData
                                     project: modelData
                                     Layout.fillHeight: true
-                                    Layout.preferredWidth: (showGrid.room - (showGrid.columns - 1) * root.gaps.gutter) / showGrid.columns
+                                    // Whole pixels, rounded down: the layout rounds a fixed width up, three of them then outgrow the
+                                    // page by a pixel or two and the last column's border is cut by the page's clip.
+                                    Layout.preferredWidth: Math.floor((showGrid.room - (showGrid.columns - 1) * root.gaps.gutter) / showGrid.columns)
                                     onClicked: root.openProject(modelData.id)
                                 }
                             }
