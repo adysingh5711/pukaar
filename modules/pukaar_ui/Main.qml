@@ -38,14 +38,21 @@ Item {
     property string boardArea: ""        // the Issue Tracker's Area filter: an area, "" = every area
     property string notice: ""           // an info banner after an action: where a reopened issue went
     // ---- Notifications: every banner worth keeping lands here, newest first, until the app closes ----
-    property var inbox: []               // [{ms, text, tone}], at most 50
+    // A ListModel, not an array: a new array resets the list, which throws the scroll back to the top and rebuilds every row.
+    property ListModel inbox: ListModel {}   // rows {ms, text, level}, newest first, at most 50
     property int unread: 0               // notices added since the panel was last open: the bell's badge
     property bool inboxOpen: false
     property double inboxClosedAt: 0     // ms: a press on the bell closes the panel first, and its click must not open it again
     function addNotice(text, tone) {
         if (demo && text.indexOf("This is a sample community") < 0) return   // only the refusal of a write is news on sample data
-        if (inbox.length && inbox[0].text === text) return      // the same banner twice in a row is one notice
-        inbox = [{ ms: Date.now(), text: text, tone: tone }].concat(inbox.slice(0, 49))
+        if (!text) return
+        // One row per text: the same notice again moves up and takes the new time, it does not pile up.
+        for (var i = 0; i < inbox.count; i++) if (inbox.get(i).text === text) {
+            if (i === 0 && inbox.get(0).ms > Date.now() - 2000) return     // the same banner twice at once
+            inbox.remove(i); break
+        }
+        inbox.insert(0, { ms: Date.now(), text: text, level: tone || "info" })
+        if (inbox.count > 50) inbox.remove(50)
         if (!inboxOpen) unread++
     }
     property bool busy: false            // a call is running: every action button waits (no double submit)
@@ -343,7 +350,8 @@ Item {
         // what the sample community left in the views: the next real poll refills them
         issues = []; meets = ({ meetings: [], share: true, lead_min: 10, backup: ({}) }); chat = ({ threads: [], known: [], chat: ({}) }); chatMessages = []
         showcase = ({ projects: [], mine: 0, max: 6, can_add: false })
-        inbox = inbox.filter(function (n) { return n.text.indexOf("This is a sample community") < 0 }); unread = 0
+        for (var i = inbox.count - 1; i >= 0; i--) if (inbox.get(i).text.indexOf("This is a sample community") >= 0) inbox.remove(i)
+        unread = 0
         info = noInfo; keep("categories", []); keep("locations", []); keep("retiredLocations", []); keep("members", []); keep("pending", []); keep("revoked", [])
         page = "home"; refresh()
     }
@@ -2597,10 +2605,20 @@ Item {
         property bool log: false
         property bool inline: !log         // false: the banner lives in the Notifications panel only
         readonly property string said: (lead ? lead + " " : "") + text
-        function keep() { if (log && gate.shown) root.addNotice(said, tone) }
+        // `shown`, `said` and `log` change one after the other when a banner switches state: keep once, after they settle,
+        // and only what was not kept already (else a half-changed text, or the same text twice, lands in the panel).
+        property string kept
+        function keep() {
+            if (!gate.shown) { kept = ""; return }
+            if (!log || !said || said === kept) return
+            kept = said
+            root.addNotice(said, tone)
+        }
+        Timer { id: keepSoon; interval: 0; onTriggered: flash.keep() }
         visible: gate.shown && inline
-        onShownChanged: keep()
-        onSaidChanged: keep()
+        onShownChanged: keepSoon.restart()
+        onSaidChanged: keepSoon.restart()
+        onLogChanged: keepSoon.restart()
         readonly property bool shown: gate.shown
         Settled { id: gate; when: flash.when; delay: flash.delay; expire: flash.expire }
         property string text
@@ -3447,20 +3465,27 @@ Item {
                 Layout.margins: 8; Layout.bottomMargin: 0
                 spacing: 12
                 Label { Layout.fillWidth: true; text: "Notifications"; font.weight: Font.DemiBold; font.pointSize: root.sizes.title; color: root.t.fg }
-                LinkButton { visible: root.inbox.length > 0; text: "Clear all"; onClicked: root.inbox = [] }
+                LinkButton { visible: root.inbox.count > 0; text: "Clear all"; onClicked: root.inbox.clear() }
                 IconLink { iconName: "x"; Accessible.name: "Close the notifications"; onClicked: root.inboxOpen = false }
             }
-            Help { Layout.margins: 8; when: root.inbox.length === 0; text: "Nothing here. Notices that go away by themselves are kept here." }
+            Help { Layout.margins: 8; when: root.inbox.count === 0; text: "Nothing here. Notices that go away by themselves are kept here." }
             ListView {
                 Layout.fillWidth: true; Layout.fillHeight: true
                 clip: true; spacing: 2
+                boundsBehavior: Flickable.StopAtBounds
                 model: root.inbox
                 ScrollBar.vertical: ScrollBar {}
+                // Rows ease to their place when one comes in or is dismissed, instead of jumping.
+                add: Transition { Eased { property: "opacity"; from: 0; to: 1 } }
+                remove: Transition { Eased { property: "opacity"; to: 0; duration: root.motion.fast } }
+                displaced: Transition { Eased { property: "y"; duration: root.motion.base } }
                 delegate: Rectangle {
                     id: item
-                    required property var modelData
+                    required property real ms
+                    required property string text
+                    required property string level
                     required property int index
-                    readonly property color tone: modelData.tone === "err" ? root.t.danger : modelData.tone === "warn" ? root.t.warn : root.t.accent
+                    readonly property color tone: level === "err" ? root.t.danger : level === "warn" ? root.t.warn : root.t.accent
                     width: ListView.view.width
                     implicitHeight: row.implicitHeight + 24
                     radius: root.radii.card
@@ -3474,18 +3499,18 @@ Item {
                         Rectangle {   // the tone's icon on its own wash
                             Layout.alignment: Qt.AlignTop
                             implicitWidth: 34; implicitHeight: 34; radius: 11; color: root.wash(item.tone, root.t.card)
-                            Icon { anchors.centerIn: parent; name: item.modelData.tone === "info" ? "info" : "warn"; size: 16; color: item.tone }
+                            Icon { anchors.centerIn: parent; name: item.level === "info" ? "info" : "warn"; size: 16; color: item.tone }
                         }
                         ColumnLayout {
                             Layout.fillWidth: true; spacing: 2
-                            Label { text: root.when(item.modelData.ms / 1000, "HH:mm"); color: root.t.muted; font.pointSize: root.sizes.cap }
-                            Note { text: item.modelData.text; color: root.t.fg }
+                            Label { text: root.when(item.ms / 1000, "HH:mm"); color: root.t.muted; font.pointSize: root.sizes.cap }
+                            Note { text: item.text; color: root.t.fg }
                         }
-                        IconLink { Layout.alignment: Qt.AlignTop; iconName: "copy"; Accessible.name: "Copy this notice"; onClicked: root.copyText(item.modelData.text) }
+                        IconLink { Layout.alignment: Qt.AlignTop; iconName: "copy"; Accessible.name: "Copy this notice"; onClicked: root.copyText(item.text) }
                         IconLink {
                             Layout.alignment: Qt.AlignTop
                             iconName: "x"; Accessible.name: "Dismiss this notice"
-                            onClicked: root.inbox = root.inbox.filter(function (n, i) { return i !== item.index })
+                            onClicked: root.inbox.remove(item.index)
                         }
                     }
                 }
