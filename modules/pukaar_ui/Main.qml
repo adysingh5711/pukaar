@@ -588,7 +588,11 @@ Item {
         if (w.state === "rejected") return w.kind === "create_community" || (w.age_s || 0) < 600
         return (w.kind === "create_community" ? true
             : (w.accounts || []).length === 0 && w.kind !== "profile" && w.kind !== "showcase" && isLive(w))
-    }).slice(-3)
+    }).slice(-3).map(function (w) {
+        // Only what a banner shows. age_s and waited_s tick every second, and any change here rebuilds every banner:
+        // a waiting one never reached its delay, and a finished one re-posted its notice each second.
+        return { id: w.id, kind: w.kind, state: w.state, reason: w.reason }
+    })
     function dismiss(id) { var d = Object.assign({}, dismissed); d[id] = true; dismissed = d }
     // Delivery, chain and Storage as one status each: {name, community, tone, state, detail}. The tone is "ok" (green),
     // "conn" (amber: working or not known yet), "idle" (grey: nothing to read yet) or "off" (red: a real problem).
@@ -3623,7 +3627,7 @@ Item {
                 readonly property bool community: modelData.kind === "create_community"
                 readonly property bool rejected: modelData.state === "rejected"
                 readonly property bool included: modelData.state === "included"
-                delay: rejected || included ? 0 : 3000      // a write on its way shows only if it takes a while
+                delay: rejected || included || community ? 0 : 3000      // a write on its way shows only if it takes a while; the community always, it is slow
                 expire: included ? 6000 : 0                 // "on the chain" is good news: it goes by itself
                 log: rejected || included
                 inline: community && rejected                    // "Start again" has no button in the panel
@@ -3635,7 +3639,8 @@ Item {
                            : root.kindText[modelData.kind] + (rejected ? " was rejected." : " is on its way to the chain.")
                 text: rejected ? "Reason: " + String(modelData.reason || "none given").replace(/\.$/, "") + "."
                                  + (root.rejectHint(modelData.reason) ? " " + root.rejectHint(modelData.reason) : "") + (community ? " You can start again." : " Nothing changed.")
-                               : "Status: " + root.stateText[modelData.state] + "."
+                               : (community && !included ? "Putting your community on the chain. This can take a few minutes. Keep the app open. " : "")
+                                 + "Status: " + root.stateText[modelData.state] + "."
                 buttonText: community && rejected ? "Start again" : ""
                 buttonIcon: community && rejected ? "" : "x"; buttonName: community && rejected ? "Start again" : "Close this message"
                 onActivated: community && rejected ? root.leave() : root.dismiss(modelData.id)
@@ -3949,7 +3954,8 @@ Item {
                                                     "Start with fewer places, then add the rest after creating, via Places → Add a place.")
                             }
                             Help {   // what still blocks it, or what pressing it does
-                                text: advanced.open && setup.jsonError !== "" ? "The settings text is not valid JSON yet. Fix it, or close that section, to turn this button on."
+                                text: root.busy ? "Putting your community on the chain. This can take a few minutes. Keep the app open."
+                                    : advanced.open && setup.jsonError !== "" ? "The settings text is not valid JSON yet. Fix it, or close that section, to turn this button on."
                                     : !advanced.open && setup.problem !== "" ? setup.problem
                                     : "Nothing is sent until you press Create community. Then the community goes to the chain, and that can take a minute or two. Places can be added later too, on the Places page."
                             }
