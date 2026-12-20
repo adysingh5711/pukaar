@@ -7,10 +7,12 @@ import { aboutGraph, pageMeta } from "@/lib/seo";
 import { status, statusLabels } from "@/lib/status";
 
 const title = "About Pukaar";
+// The <title> tag is longer than the visible heading so it carries what the page covers.
+const metaTitle = "About Pukaar: who made it and what it cannot do yet";
 const description =
-  "Pukaar is a community app and tool for any shared place. A fix counts only when the reporter, or two other residents, confirm it. Read who made it, how it is built, what ran so far and what it cannot do yet.";
+  "Pukaar is a community app and tool for any shared place. A fix counts only when residents confirm it. See who made it, how it works and its limits.";
 
-export const metadata: Metadata = pageMeta({ title, description, path: routes.about, ownImage: true });
+export const metadata: Metadata = pageMeta({ title: metaTitle, description, path: routes.about, ownImage: true });
 
 export default function AboutPage() {
   return (

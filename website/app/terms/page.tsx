@@ -5,7 +5,7 @@ import { links, routes } from "@/lib/content";
 import { pageMeta } from "@/lib/seo";
 
 export const metadata: Metadata = pageMeta({
-  title: "Terms of use",
+  title: "Pukaar terms of use: open source, no warranty",
   description:
     "The terms for using the Pukaar website and app. Pukaar is open source under MIT or Apache-2.0, comes with no warranty and is an unaudited pilot.",
   path: routes.terms,

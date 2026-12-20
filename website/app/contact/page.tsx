@@ -6,10 +6,12 @@ import { links, routes } from "@/lib/content";
 import { contactGraph, pageMeta } from "@/lib/seo";
 
 const title = "Contact Pukaar";
+// The <title> tag is longer than the visible heading so it carries what the page covers.
+const metaTitle = "Contact Pukaar: GitHub issues and security advisories";
 const description =
   "How to reach the maker of Pukaar. Use GitHub issues for bugs and questions and a private GitHub advisory for security problems. There is no support email yet.";
 
-export const metadata: Metadata = pageMeta({ title, description, path: routes.contact, ownImage: true });
+export const metadata: Metadata = pageMeta({ title: metaTitle, description, path: routes.contact, ownImage: true });
 
 export default function ContactPage() {
   return (

@@ -6,9 +6,9 @@ import { pageMeta } from "@/lib/seo";
 import { ahrefsKey, gaId } from "@/lib/site-url";
 
 export const metadata: Metadata = pageMeta({
-  title: "Privacy policy",
+  title: "Pukaar privacy policy",
   description:
-    "What the Pukaar website and the Pukaar app do with your data. The website counts visits without cookies. The app keeps its data on member devices.",
+    "What the Pukaar website and app do with your data. The website uses Google Analytics, which sets cookies. The app keeps its data on member devices.",
   path: routes.privacy,
   ownImage: true,
 });
@@ -43,7 +43,7 @@ export default function PrivacyPage() {
       <h2>Our host</h2>
       <p>
         <a href="https://vercel.com">Vercel</a> hosts the website at pukaar-logos.vercel.app. Vercel handles standard request data when you load a page. That includes your IP address, your browser user agent, the page you asked for and the time. The site code does not read or store this data. Read the{" "}
-        <a href="https://vercel.com/legal/privacy-policy">Vercel privacy policy</a> to learn how Vercel treats it.
+        <a href="https://vercel.com/legal/privacy-notice">Vercel privacy policy</a> to learn how Vercel treats it.
       </p>
 
       <h2>Page views and page speed</h2>
