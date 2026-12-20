@@ -7,7 +7,7 @@ import { siteUrl } from "./site-url";
 
 // Bump this by hand to today's date (YYYY-MM-DD) in the same commit that changes page content people read.
 // Do not bump it for code-only changes: sitemap lastmod and dateModified stay honest that way. Used by sitemap.xml and dateModified.
-export const lastModified = "2026-12-17";
+export const lastModified = "2026-12-21";
 
 const origin = siteUrl.replace(/\/$/, "");
 // The home page is the origin itself, which is also what Next writes for its canonical.
@@ -50,7 +50,7 @@ export const siteGraph = {
       name: site.name,
       url: abs("/"),
       logo: abs("/brand/pukaar-logo-color.svg"),
-      sameAs: [links.repo],
+      sameAs: [links.repo, links.wiki],
       founder: ref("maker"),
       contactPoint: {
         "@type": "ContactPoint",

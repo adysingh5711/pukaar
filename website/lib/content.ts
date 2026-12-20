@@ -9,6 +9,7 @@ export const links = {
   security: "https://github.com/adysingh5711/pukaar/blob/main/docs/security.md",
   basecamp: "https://github.com/logos-co/logos-basecamp",
   logos: "https://logos.co",
+  wiki: "https://parallelwiki.org/wiki/projects/pukaar",
   repoSource: "https://pukaar-logos.vercel.app/basecamp",
   advisory: "https://github.com/adysingh5711/pukaar/security/advisories/new",
   signerEntry: "https://github.com/adysingh5711/pukaar/blob/main/public/install/logos-repo.json",

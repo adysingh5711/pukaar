@@ -84,6 +84,7 @@ export default function AboutPage() {
           <li><a href={links.repo}>Pukaar on GitHub</a></li>
           <li><a href={links.release}>Release {site.version}</a></li>
           <li><a href={links.docs}>Documentation on GitHub</a></li>
+          <li><a href={links.wiki}>Pukaar on the Parallel Wiki</a>, the project page written by the maker</li>
           <li><Link href={routes.security}>Security</Link></li>
           <li><Link href={routes.contact}>Contact</Link></li>
           <li><a href={links.logos}>Logos</a></li>
