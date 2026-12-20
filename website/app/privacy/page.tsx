@@ -3,7 +3,7 @@ import Link from "next/link";
 import { LegalPage } from "@/components/LegalPage";
 import { links, routes } from "@/lib/content";
 import { pageMeta } from "@/lib/seo";
-import { gaId } from "@/lib/site-url";
+import { ahrefsKey, gaId } from "@/lib/site-url";
 
 export const metadata: Metadata = pageMeta({
   title: "Privacy policy",
@@ -34,7 +34,7 @@ export default function PrivacyPage() {
           <li>It sets no cookies and stores nothing in your browser.</li>
         )}
         <li>It runs no advertising. The only measuring tools are the ones named in the next sections.</li>
-        <li>It has no third-party embeds.{gaId ? " Every image comes from this site." : " Every image and script comes from this site."}</li>
+        <li>It has no third-party embeds.{gaId || ahrefsKey ? " Every image comes from this site." : " Every image and script comes from this site."}</li>
         <li>
           Fonts come from this site as well. The build downloads them from Google Fonts once and then serves them itself. Your browser never contacts Google for them.
         </li>
@@ -52,6 +52,12 @@ export default function PrivacyPage() {
         <a href="https://vercel.com/docs/analytics/privacy-policy">Web Analytics</a> and{" "}
         <a href="https://vercel.com/docs/speed-insights/privacy-policy">Speed Insights</a>.
       </p>
+      {ahrefsKey && (
+        <p>
+          Ahrefs Web Analytics also counts visits. Ahrefs says it uses no cookies and does not store IP addresses with the analytics data. Read the{" "}
+          <a href="https://help.ahrefs.com/en/articles/10247870-about-ahrefs-web-analytics">Ahrefs Web Analytics help page</a>.
+        </p>
+      )}
       {gaId && (
         <>
           <h2>Google Analytics</h2>

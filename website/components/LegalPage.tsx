@@ -1,6 +1,6 @@
 // Shared layout for the policy pages: serif title, dated line, readable body.
 // Pages write plain h2, p, ul and a. The classes below style them.
-export const legalUpdated = "11 December 2026";
+export const legalUpdated = "21 December 2026";
 
 const body = [
   "mt-10 max-w-[68ch] text-[1.0625rem] leading-[1.7]",

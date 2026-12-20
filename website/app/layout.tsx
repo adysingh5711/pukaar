@@ -8,7 +8,7 @@ import { Footer } from "@/components/Footer";
 import { JsonLd } from "@/components/JsonLd";
 import { site } from "@/lib/content";
 import { siteGraph } from "@/lib/seo";
-import { gaId, siteUrl } from "@/lib/site-url";
+import { ahrefsKey, gaId, siteUrl } from "@/lib/site-url";
 import "./globals.css";
 
 const serif = Instrument_Serif({ variable: "--font-instrument", weight: "400", style: ["normal", "italic"], subsets: ["latin"] });
@@ -39,17 +39,21 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`${serif.variable} ${sans.variable} ${mono.variable}`}>
-      {/* Direct gtag.js in the head: Search Console ownership check looks for it there. Loads only when an id is set. */}
-      {gaId && (
-        <head>
-          <script async src={`https://www.googletagmanager.com/gtag/js?id=${gaId}`} />
-          <script
-            dangerouslySetInnerHTML={{
-              __html: `window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${gaId}');`,
-            }}
-          />
-        </head>
-      )}
+      <head>
+        {/* Direct gtag.js in the head: Search Console ownership check looks for it there. Loads only when an id is set. */}
+        {gaId && (
+          <>
+            <script async src={`https://www.googletagmanager.com/gtag/js?id=${gaId}`} />
+            <script
+              dangerouslySetInnerHTML={{
+                __html: `window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${gaId}');`,
+              }}
+            />
+          </>
+        )}
+        {/* Ahrefs Web Analytics, a separate tool from Google's. A direct tag, not Google Tag Manager. Loads only when a key is set. */}
+        {ahrefsKey && <script async src="https://analytics.ahrefs.com/analytics.js" data-key={ahrefsKey} />}
+      </head>
       <body className="min-h-dvh">
         <JsonLd data={siteGraph} />
         <noscript>
