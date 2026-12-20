@@ -9,7 +9,7 @@ export function Header() {
       <div aria-hidden className="progress absolute inset-x-0 top-0 h-px bg-signal" />
       <div className="mx-auto grid max-w-7xl grid-cols-1 items-center gap-4 px-5 py-4 sm:px-8 md:grid-cols-[1fr_auto_1fr]">
         <Link href="/" className="-my-2 flex items-center gap-2.5 justify-self-start rounded-md py-2">
-          <Image src="/brand/pukaar-logo-color.svg" width={18} height={29} alt="" unoptimized />
+          <Image src="/brand/pukaar-logo-color.svg" width={18} height={29} alt="Pukaar logo" unoptimized />
           <span className="font-serif text-2xl leading-none">{site.name}</span>
           <span className="hidden max-w-[12rem] border-l border-line pl-3 text-xs leading-snug text-dim lg:block">{site.liner}</span>
         </Link>
